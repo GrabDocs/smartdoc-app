@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { useScrollRestoresHeaderProps } from '../../contexts/HeaderVisibilityContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { apiClient } from '../../services/api';
+import { apiClient, fileShareRequestError } from '../../services/api';
+import { respondToFolderShare } from '../../services/folderApi';
 import { resolveSignatureRoute } from '../../utils/signatureRouteResolver';
 import { useAuth } from '../context/auth';
 import { getNotificationScreen, parseNotificationPath, getEmailReplyComposeScreen } from '../services/pushNotifications';
@@ -173,7 +174,20 @@ export function NotificationsInboxContent({
     );
   };
 
+  const folderShareRef = (n: AppNotification): { kind: 'internal' | 'external'; id: number } | null => {
+    const meta = n.metadata;
+    if (meta?.action_type !== 'folder_share' || meta?.folder_share_id == null) return null;
+    const kind = meta.folder_share_kind;
+    if (kind !== 'internal' && kind !== 'external') return null;
+    return { kind, id: Number(meta.folder_share_id) };
+  };
+
   const isDraftOrFileInvite = (n: AppNotification) => {
+    if (folderShareRef(n)) {
+      const status = n.metadata?.action_status;
+      if (status === 'accepted' || status === 'rejected' || status === 'unavailable') return false;
+      return Boolean(n.metadata?.has_actions);
+    }
     const isInvite =
       n.type === 'draft_invite' ||
       n.type === 'file_invite' ||
@@ -343,11 +357,18 @@ export function NotificationsInboxContent({
 
   const handleAcceptFileInvite = useCallback(
     async (n: AppNotification) => {
+      const folderShare = folderShareRef(n);
       const shareId = n.metadata?.share_id;
-      if (shareId == null || actionState[n.id]) return;
+      if ((shareId == null && !folderShare) || actionState[n.id]) return;
       setActionState((prev) => ({ ...prev, [n.id]: 'accepting' }));
       try {
-        await apiClient.acceptFileShare(shareId);
+        if (folderShare) {
+          await respondToFolderShare(apiClient.client, folderShare.kind, folderShare.id, 'accept').catch((e) => {
+            throw fileShareRequestError(e, 'Failed to accept invite');
+          });
+        } else {
+          await apiClient.acceptFileShare(shareId as number);
+        }
         try {
           await apiClient.markNotificationRead(n.id);
         } catch {
@@ -376,11 +397,18 @@ export function NotificationsInboxContent({
 
   const handleRejectFileInvite = useCallback(
     async (n: AppNotification) => {
+      const folderShare = folderShareRef(n);
       const shareId = n.metadata?.share_id;
-      if (shareId == null || actionState[n.id]) return;
+      if ((shareId == null && !folderShare) || actionState[n.id]) return;
       setActionState((prev) => ({ ...prev, [n.id]: 'rejecting' }));
       try {
-        await apiClient.rejectFileShare(shareId);
+        if (folderShare) {
+          await respondToFolderShare(apiClient.client, folderShare.kind, folderShare.id, 'reject').catch((e) => {
+            throw fileShareRequestError(e, 'Failed to reject invite');
+          });
+        } else {
+          await apiClient.rejectFileShare(shareId as number);
+        }
         try {
           await apiClient.markNotificationRead(n.id);
         } catch {

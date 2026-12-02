@@ -220,4 +220,168 @@ export async function getDeletedFilesWithFolders(
   };
 }
 
+// --- Folder subtree sharing -------------------------------------------------
+
+export type FolderSharePermission = 'view' | 'download' | 'edit';
+export type FolderLinkRole = 'viewer' | 'editor';
+export type FolderShareKind = 'internal' | 'external';
+
+export interface SharedFolderSummary {
+  id: number;
+  name: string;
+  owner: { id: number; name: string };
+  share_permission: FolderSharePermission | null;
+  updated_at?: string | null;
+}
+
+export interface PendingFolderInvite {
+  kind: FolderShareKind;
+  share_id: number;
+  folder_id: number;
+  folder_name: string;
+  permission: string;
+  sender: { id: number; name: string };
+}
+
+export async function getFoldersSharedWithMe(client: AxiosInstance) {
+  const response = await client.get(`${WEB}/folder-shares/shared-with-me`);
+  const data = response.data ?? {};
+  return {
+    folders: (data.folders ?? []) as SharedFolderSummary[],
+    pending: (data.pending ?? []) as PendingFolderInvite[],
+  };
+}
+
+export async function respondToFolderShare(
+  client: AxiosInstance,
+  kind: FolderShareKind,
+  shareId: number,
+  action: 'accept' | 'reject' | 'exit'
+) {
+  const response = await client.post(`${WEB}/folder-shares/${kind}/${shareId}/${action}`, {});
+  return response.data;
+}
+
+export async function getFolderShares(client: AxiosInstance, folderId: number) {
+  const response = await client.get(`${WEB}/folders/${folderId}/shares`);
+  return response.data;
+}
+
+export async function shareFolderWithPeople(
+  client: AxiosInstance,
+  folderId: number,
+  body: { shared_with_ids: number[]; permissions: FolderSharePermission; message?: string; expires_in_days?: number }
+) {
+  const response = await client.post(`${WEB}/folders/${folderId}/share`, body);
+  return response.data;
+}
+
+export async function updateInternalFolderShare(client: AxiosInstance, shareId: number, permissions: FolderSharePermission) {
+  const response = await client.patch(`${WEB}/folder-shares/internal/${shareId}`, { permissions });
+  return response.data;
+}
+
+export async function revokeInternalFolderShare(client: AxiosInstance, shareId: number) {
+  const response = await client.delete(`${WEB}/folder-shares/internal/${shareId}`);
+  return response.data;
+}
+
+export async function createFolderShareLink(
+  client: AxiosInstance,
+  folderId: number,
+  body: {
+    role?: FolderLinkRole;
+    general_access?: 'anyone' | 'restricted';
+    rotate?: boolean;
+    expires_in_days?: number;
+    phone_verification_required?: boolean;
+    phone_number?: string;
+  }
+) {
+  const response = await client.post(`${WEB}/folders/${folderId}/create-link`, body);
+  return response.data;
+}
+
+export async function sendFolderShareEmails(
+  client: AxiosInstance,
+  folderId: number,
+  body: { emails: string[]; role?: FolderLinkRole; message?: string }
+) {
+  const response = await client.post(`${WEB}/folders/${folderId}/send-share-link`, body);
+  return response.data;
+}
+
+export async function updateExternalFolderShare(
+  client: AxiosInstance,
+  shareId: number,
+  body: {
+    role?: FolderLinkRole;
+    general_access?: 'anyone' | 'restricted';
+    phone_verification_required?: boolean;
+    phone_number?: string;
+  }
+) {
+  const response = await client.patch(`${WEB}/folder-shares/external/${shareId}`, body);
+  return response.data;
+}
+
+export async function revokeExternalFolderShare(client: AxiosInstance, shareId: number) {
+  const response = await client.delete(`${WEB}/folder-shares/external/${shareId}`);
+  return response.data;
+}
+
+export async function setFolderWorkspaceVisibility(client: AxiosInstance, folderId: number, workspaceIds: number[]) {
+  const response = await client.put(`${WEB}/folders/${folderId}/workspace-visibility`, { workspace_ids: workspaceIds });
+  return response.data;
+}
+
+/** Download a folder subtree as a zip (session/Bearer auth). Returns local-ready blob + name. */
+export async function downloadFolderZip(client: AxiosInstance, folderId: number, folderName?: string) {
+  try {
+    const response = await client.get(`${WEB}/folders/${folderId}/download-zip`, {
+      responseType: 'blob',
+    });
+    const cd = String(response.headers?.['content-disposition'] || '');
+    const match = /filename\*?=(?:UTF-8''|")?([^\";]+)/i.exec(cd);
+    const headerName = match ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : null;
+    const safe = (folderName || 'folder').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'folder';
+    return {
+      blob: response.data as Blob,
+      filename: headerName || `${safe}.zip`,
+    };
+  } catch (err: any) {
+    const data = err?.response?.data;
+    if (data && typeof Blob !== 'undefined' && data instanceof Blob) {
+      try {
+        const text = await data.text();
+        const parsed = JSON.parse(text);
+        throw new Error(parsed.error || parsed.message || 'Could not download folder');
+      } catch (inner: any) {
+        if (inner?.message && inner.message !== 'Could not download folder') throw inner;
+      }
+    }
+    throw new Error(err?.response?.data?.error || err?.message || 'Could not download folder');
+  }
+}
+
+/** Recipient removes a shared root from My Files by exiting every grant on that exact folder. */
+export async function leaveSharedFolder(client: AxiosInstance, folderId: number) {
+  const res = await client.get(`${WEB}/folders/${folderId}`);
+  const grants = ((res.data?.capabilities?.grants ?? []) as {
+    folder_id: number;
+    source: 'internal' | 'email' | 'link' | 'workspace';
+    share_id: number;
+    workspace_id?: number | null;
+  }[]).filter((g) => g.folder_id === folderId);
+  for (const g of grants) {
+    if (g.source === 'internal') {
+      await respondToFolderShare(client, 'internal', g.share_id, 'exit');
+    } else if (g.source === 'workspace') {
+      await client.post(`${WEB}/folders/${folderId}/workspace-visibility/${g.workspace_id}/exit`, {});
+    } else {
+      await respondToFolderShare(client, 'external', g.share_id, 'exit');
+    }
+  }
+}
+
 export type { FileListScope, GetWebFilesParams };

@@ -1,0 +1,366 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useThemeColors } from '../../../hooks/useThemeColors';
+import {
+  meetingPollCancel,
+  meetingPollConfirm,
+  meetingPollGet,
+  meetingPollInvite,
+  meetingPollRemoveInvitees,
+  meetingPollRotateShareLink,
+} from '../../../services/meetingPollApi';
+
+function formatAnswer(value: unknown): string {
+  if (value == null) return '—';
+  if (typeof value === 'string') return value || '—';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return value.map((v) => formatAnswer(v)).join(', ');
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+export default function MeetingPollDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const pollId = Number(id);
+  const colors = useThemeColors();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [poll, setPoll] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [inviteInput, setInviteInput] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!pollId) return;
+    setLoading(true);
+    try {
+      const data = await meetingPollGet(pollId);
+      setPoll(data.poll);
+    } catch {
+      Alert.alert('Meeting poll', 'Could not load poll');
+    } finally {
+      setLoading(false);
+    }
+  }, [pollId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const copyShare = async () => {
+    if (!poll?.share_url) {
+      Alert.alert('Share link', 'No share link available. Rotate to create one.');
+      return;
+    }
+    await Clipboard.setStringAsync(poll.share_url);
+    Alert.alert('Copied', 'Share link copied to clipboard.');
+  };
+
+  const rotateShare = () => {
+    Alert.alert('Rotate share link', 'The previous public link will stop working.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Rotate',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            const data = await meetingPollRotateShareLink(pollId);
+            setPoll(data.poll);
+            if (data.share_url) {
+              await Clipboard.setStringAsync(data.share_url);
+              Alert.alert('New link', 'New share link copied.');
+            }
+          } catch (e: any) {
+            Alert.alert('Meeting poll', e?.response?.data?.error || 'Could not rotate link');
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  const invite = async () => {
+    const emails = inviteInput.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
+    if (!emails.length) return;
+    setBusy(true);
+    try {
+      const data = await meetingPollInvite(pollId, emails);
+      setPoll(data.poll);
+      setInviteInput('');
+      Alert.alert('Invitees', `Added ${data.added?.length || 0}`);
+    } catch (e: any) {
+      Alert.alert('Meeting poll', e?.response?.data?.error || 'Invite failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = (optionId: number) => {
+    Alert.alert('Confirm time', 'Lock this time and send calendar invites?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Confirm',
+        onPress: async () => {
+          try {
+            const data = await meetingPollConfirm(pollId, optionId);
+            setPoll(data.poll);
+          } catch (e: any) {
+            Alert.alert('Meeting poll', e?.response?.data?.error || 'Confirm failed');
+          }
+        },
+      },
+    ]);
+  };
+
+  const cancel = () => {
+    Alert.alert('Cancel poll', 'Close without scheduling?', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Cancel poll',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const data = await meetingPollCancel(pollId);
+            setPoll(data.poll);
+          } catch (e: any) {
+            Alert.alert('Meeting poll', e?.response?.data?.error || 'Cancel failed');
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()}>
+          <Ionicons name="chevron-back" size={24} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+          {poll?.title || 'Poll'}
+        </Text>
+        <View style={{ width: 24 }} />
+      </View>
+      {loading || !poll ? (
+        <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
+      ) : (
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 40 }}>
+          <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
+            {poll.phase} · {poll.status}
+            {poll.timezone ? ` · ${poll.timezone}` : ''}
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
+            Meeting link:{' '}
+            {poll.add_reach_link
+              ? 'Reach (on confirm)'
+              : poll.custom_meeting_url || 'None'}
+          </Text>
+
+          {poll.phase === 'voting_open' ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>Share link</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
+                {poll.share_url || 'No recoverable link — rotate to create one.'}
+              </Text>
+              <View style={styles.row}>
+                <TouchableOpacity
+                  style={[styles.secondaryBtn, { borderColor: colors.border, flex: 1 }]}
+                  onPress={copyShare}
+                  disabled={busy}
+                >
+                  <Text style={{ color: colors.text, textAlign: 'center' }}>Copy</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.secondaryBtn, { borderColor: colors.border, flex: 1 }]}
+                  onPress={rotateShare}
+                  disabled={busy}
+                >
+                  <Text style={{ color: colors.text, textAlign: 'center' }}>Rotate</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+
+          {(poll.options || []).map((o: any) => (
+            <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>
+                {new Date(o.start_time).toLocaleString(undefined, {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                  timeZone: poll.timezone || undefined,
+                  timeZoneName: poll.timezone ? 'short' : undefined,
+                })}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
+                {o.yes_count} available
+              </Text>
+              {poll.status === 'open' ? (
+                <TouchableOpacity
+                  style={[styles.btn, { backgroundColor: colors.primary }]}
+                  onPress={() => confirm(o.id)}
+                >
+                  <Text style={styles.btnText}>Confirm this time</Text>
+                </TouchableOpacity>
+              ) : poll.winning_option_id === o.id ? (
+                <Text style={{ color: '#15803D', marginTop: 8, fontWeight: '600' }}>Selected</Text>
+              ) : null}
+            </View>
+          ))}
+
+          {(poll.invitees || []).length > 0 ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 8 }}>Invitees</Text>
+              {(poll.invitees || []).map((email: string) => (
+                <View key={email} style={styles.row}>
+                  <Text style={{ color: colors.text, flex: 1 }}>{email}</Text>
+                  {poll.phase === 'voting_open' ? (
+                    <TouchableOpacity
+                      disabled={busy}
+                      onPress={() => {
+                        Alert.alert('Remove invitee', `${email} will lose access.`, [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Remove',
+                            style: 'destructive',
+                            onPress: async () => {
+                              setBusy(true);
+                              try {
+                                const data = await meetingPollRemoveInvitees(pollId, [email]);
+                                setPoll(data.poll);
+                              } catch (e: any) {
+                                Alert.alert('Meeting poll', e?.response?.data?.error || 'Remove failed');
+                              } finally {
+                                setBusy(false);
+                              }
+                            },
+                          },
+                        ]);
+                      }}
+                    >
+                      <Text style={{ color: '#B91C1C' }}>Remove</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {poll.phase === 'voting_open' ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 8 }}>Add invitees</Text>
+              <TextInput
+                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                value={inviteInput}
+                onChangeText={setInviteInput}
+                placeholder="a@x.com, b@y.com"
+                placeholderTextColor={colors.textSecondary}
+                autoCapitalize="none"
+              />
+              <TouchableOpacity
+                style={[styles.btn, { backgroundColor: colors.primary, marginTop: 10 }]}
+                onPress={invite}
+                disabled={busy}
+              >
+                <Text style={styles.btnText}>Invite</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {(poll.ballots || []).length > 0 ? (
+            <View style={{ marginTop: 8 }}>
+              <Text style={{ color: colors.textSecondary, marginBottom: 8, fontWeight: '600' }}>Ballots</Text>
+              {(poll.ballots || []).map((b: any) => (
+                <View key={b.id} style={[styles.card, { borderColor: colors.border }]}>
+                  <Text style={{ color: colors.text, fontWeight: '600' }}>
+                    {b.voter_name} ({b.normalized_voter_email})
+                  </Text>
+                  {(poll.options || []).map((o: any) => (
+                    <Text key={o.id} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                      {new Date(o.start_time).toLocaleString()}: {b.votes?.[o.id] ? 'yes' : 'no'}
+                    </Text>
+                  ))}
+                  {b.form_answers && Object.keys(b.form_answers).length > 0 ? (
+                    <View style={{ marginTop: 8 }}>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                        Form answers
+                      </Text>
+                      {Object.entries(b.form_answers).map(([key, value]) => (
+                        <Text key={key} style={{ color: colors.textSecondary, fontSize: 12 }}>
+                          {key}: {formatAnswer(value)}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {poll.status === 'open' ? (
+            <TouchableOpacity onPress={cancel} style={{ marginTop: 16 }}>
+              <Text style={{ color: '#B91C1C', textAlign: 'center' }}>Cancel poll</Text>
+            </TouchableOpacity>
+          ) : null}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  title: { fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center', marginHorizontal: 8 },
+  card: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+  },
+  btn: {
+    marginTop: 10,
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  btnText: { color: '#fff', fontWeight: '700' },
+  secondaryBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 10,
+  },
+  row: { flexDirection: 'row', gap: 10 },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+});

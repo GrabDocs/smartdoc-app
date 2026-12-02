@@ -40,6 +40,8 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   const [searchScope, setSearchScope] = useState<FileListScope>(fileListScope);
   const [filesPage, setFilesPage] = useState(1);
   const [filesHasMore, setFilesHasMore] = useState(false);
+  /** Null at My Files root. False inside a shared folder the user cannot edit. */
+  const [currentFolderCanEdit, setCurrentFolderCanEdit] = useState<boolean | null>(null);
 
   const cacheRef = useRef<Map<string, FolderListingSnapshot>>(new Map());
   const cacheOrderRef = useRef<string[]>([]);
@@ -82,6 +84,8 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
       setCurrentFolderWorkspaceId(snap.workspaceId);
     }
   }, []);
+
+  const loadFolderViewRef = useRef<(folderId: number | null) => Promise<void>>(async () => {});
 
   const loadFolderView = useCallback(
     async (
@@ -148,6 +152,25 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
           const foldersResult = results[0];
           const filesResult = results[1];
           const detailResult = folderId != null ? results[2] : null;
+
+          const accessLost = (result: PromiseSettledResult<unknown> | null) => {
+            if (!result || result.status !== 'rejected') return false;
+            const response = (result.reason as { response?: { status?: number; data?: { code?: string } } })?.response;
+            return response?.status === 403 || response?.status === 404 || response?.status === 410
+              || response?.data?.code === 'folder_access_lost';
+          };
+          if (folderId != null && (accessLost(detailResult) || accessLost(foldersResult))) {
+            cacheRef.current.delete(key);
+            setCurrentFolderId(null);
+            setCurrentFolderCanEdit(null);
+            Alert.alert('Folder unavailable', 'You no longer have access to that folder.');
+            void loadFolderViewRef.current(null);
+            return;
+          }
+          if (folderId == null) setCurrentFolderCanEdit(null);
+          else if (detailResult?.status === 'fulfilled') {
+            setCurrentFolderCanEdit(detailResult.value.folder?.can_edit !== false);
+          }
 
           let nextFolders: FolderRowModel[] = cached?.folders ?? [];
           if (foldersResult.status === 'fulfilled') {
@@ -229,6 +252,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
       touchCacheKey,
     ]
   );
+  loadFolderViewRef.current = (id) => loadFolderView(id);
 
   const openFolder = useCallback(
     (folderId: number) => {
@@ -273,6 +297,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
 
   const createFolder = useCallback(
     async (name: string) => {
+      if (currentFolderCanEdit === false) throw new Error('This shared folder is view only.');
       const ws =
         currentFolderWorkspaceId ??
         (await apiService.resolveEffectiveWorkspaceId({
@@ -291,7 +316,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
       ]);
       await syncFromServer();
     },
-    [currentFolderId, currentFolderWorkspaceId, workspaceId, invalidateKeys, syncFromServer]
+    [currentFolderCanEdit, currentFolderId, currentFolderWorkspaceId, workspaceId, invalidateKeys, syncFromServer]
   );
 
   const renameFolderById = useCallback(
@@ -355,6 +380,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   return {
     currentFolderId,
     currentFolderWorkspaceId,
+    currentFolderCanEdit,
     folders,
     files,
     breadcrumb,

@@ -1,11 +1,11 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { FOLDER_ICON_COLOR } from '../../constants/folderTheme';
+import { folderIconColors } from '../../constants/folderTheme';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { FolderRowModel } from '../../types/folder';
 
-export type FolderKebabAction = 'open' | 'rename' | 'move' | 'details' | 'delete';
+export type FolderKebabAction = 'open' | 'share' | 'download' | 'rename' | 'move' | 'details' | 'delete' | 'leave';
 
 interface Props {
   visible: boolean;
@@ -18,6 +18,10 @@ export default function FolderKebabMenu({ visible, folder, onClose, onAction }: 
   const colors = useThemeColors();
 
   if (!folder) return null;
+
+  const canShare = !!(folder.can_manage_shares || folder.can_revoke_descendant_shares);
+  const canModify = folder.can_delete_root !== false;
+  const canLeave = !!folder.is_shared && folder.shared_root_id === folder.id;
 
   const run = (action: FolderKebabAction) => {
     onClose();
@@ -32,17 +36,46 @@ export default function FolderKebabMenu({ visible, folder, onClose, onAction }: 
             {folder.name}
           </Text>
 
-          <MenuRow mdiIcon="folder-open-outline" color={FOLDER_ICON_COLOR} label="Open" onPress={() => run('open')} />
-          <MenuRow icon="pencil-outline" color="#6B7280" label="Rename" onPress={() => run('rename')} />
-          <MenuRow icon="arrow-forward-outline" color="#007AFF" label="Move to" onPress={() => run('move')} />
-          <MenuRow icon="information-circle-outline" color="#5856D6" label="Details" onPress={() => run('details')} />
           <MenuRow
-            icon="trash-outline"
-            color="#EF4444"
-            label="Delete"
-            onPress={() => run('delete')}
-            destructive
+            mdiIcon="folder-open-outline"
+            color={folderIconColors(!!folder.is_shared).color}
+            label="Open"
+            onPress={() => run('open')}
           />
+          {canShare ? (
+            <MenuRow
+              icon="share-social-outline"
+              color="#007AFF"
+              label={folder.can_manage_shares ? 'Share' : 'Manage shares'}
+              onPress={() => run('share')}
+            />
+          ) : null}
+          <MenuRow icon="download-outline" color="#007AFF" label="Download" onPress={() => run('download')} />
+          {canModify ? (
+            <>
+              <MenuRow icon="pencil-outline" color="#6B7280" label="Rename" onPress={() => run('rename')} />
+              <MenuRow icon="arrow-forward-outline" color="#007AFF" label="Move to" onPress={() => run('move')} />
+            </>
+          ) : null}
+          <MenuRow icon="information-circle-outline" color="#5856D6" label="Details" onPress={() => run('details')} />
+          {canModify ? (
+            <MenuRow
+              icon="trash-outline"
+              color="#EF4444"
+              label="Delete"
+              onPress={() => run('delete')}
+              destructive
+            />
+          ) : null}
+          {canLeave ? (
+            <MenuRow
+              icon="exit-outline"
+              color="#EF4444"
+              label="Remove from My Files"
+              onPress={() => run('leave')}
+              destructive
+            />
+          ) : null}
         </View>
       </TouchableOpacity>
     </Modal>

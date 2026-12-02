@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiClient } from '../../services/api';
 import ActionMenuModal, { type ActionMenuItem } from '../ActionMenuModal';
 import DocumentViewer from '../DocumentViewer';
+import SharedFoldersHeader, { type SharedFoldersHeaderHandle } from './SharedFoldersHeader';
 
 type Pane = 'with-me' | 'links';
 
@@ -174,8 +175,9 @@ function linkSearchText(link: SharedLink): string {
   );
 }
 
-export default function FilesSharedSection() {
+export default function FilesSharedSection({ onOpenFolder }: { onOpenFolder?: (folderId: number) => void } = {}) {
   const colors = useThemeColors();
+  const foldersHeaderRef = useRef<SharedFoldersHeaderHandle>(null);
   const [pane, setPane] = useState<Pane>('links');
   const [linksOpened, setLinksOpened] = useState(true);
   const [search, setSearch] = useState('');
@@ -271,7 +273,7 @@ export default function FilesSharedSection() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     if (pane === 'links') await loadLinks();
-    else await loadShared();
+    else await Promise.all([loadShared(), foldersHeaderRef.current?.reload()]);
     setRefreshing(false);
   }, [pane, loadLinks, loadShared]);
 
@@ -649,6 +651,7 @@ export default function FilesSharedSection() {
           renderItem={renderShared}
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+          ListHeaderComponent={<SharedFoldersHeader ref={foldersHeaderRef} search={search} onOpenFolder={onOpenFolder} />}
           ListEmptyComponent={
             !sharedSettled && sharedLoading ? (
               <ActivityIndicator style={styles.loader} color={colors.primary} />

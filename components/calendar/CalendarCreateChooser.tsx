@@ -11,6 +11,7 @@ interface Props {
   onClose: () => void;
   onCreateEvent: () => void;
   onScheduleEvent: () => void;
+  onMeetingPoll?: () => void;
   /** Bump on every open so a minimized sheet expands again. */
   expandNonce?: number;
 }
@@ -20,6 +21,7 @@ export default function CalendarCreateChooser({
   onClose,
   onCreateEvent,
   onScheduleEvent,
+  onMeetingPoll,
   expandNonce = 0,
 }: Props) {
   const colors = useThemeColors();
@@ -97,7 +99,7 @@ export default function CalendarCreateChooser({
           title="Create"
           fitContent
           minimizable={false}
-          heightRatio={0.55}
+          heightRatio={0.62}
           paddingBottom={bottomPad}
         >
           <View style={styles.body}>
@@ -125,7 +127,7 @@ export default function CalendarCreateChooser({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.option, styles.optionLast]}
+              style={styles.option}
               onPress={() => {
                 onClose();
                 onScheduleEvent();
@@ -140,6 +142,27 @@ export default function CalendarCreateChooser({
                 <Text style={styles.optionTitle}>Booking page</Text>
                 <Text style={styles.optionDesc}>
                   Open a booking page so someone else can pick a time.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.option, styles.optionLast]}
+              onPress={() => {
+                onClose();
+                onMeetingPoll?.();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Meeting poll"
+            >
+              <View style={[styles.optionIcon, { backgroundColor: '#DCFCE7' }]}>
+                <Ionicons name="people-outline" size={24} color="#15803D" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionTitle}>Meeting poll</Text>
+                <Text style={styles.optionDesc}>
+                  Propose times and find one that works for everyone.
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />

@@ -615,6 +615,13 @@ function isActionableInboxInvite(data: Record<string, any>): boolean {
   if ((type === 'file_received' || action === 'file_share') && data?.has_actions && data?.share_id != null) {
     return true;
   }
+  if (
+    type === 'folder_shared' ||
+    action === 'folder_share' ||
+    ((type === 'folder_share' || action === 'folder_shared') && data?.folder_share_id != null)
+  ) {
+    return true;
+  }
   if (type === 'info' && (action === 'workspace_invitation' || action === 'workspace_invite')) {
     return true;
   }

@@ -20,6 +20,7 @@ export interface MappedDocumentRow {
   is_editable_text?: boolean;
   file_type?: string;
   user_id?: number;
+  can_edit?: boolean;
   in_locked_bookmark?: boolean;
 }
 
@@ -59,5 +60,7 @@ export function mapFileRowToDocument(
     is_editable_text: doc.is_editable_text,
     file_type: doc.file_type,
     in_locked_bookmark: doc.in_locked_bookmark,
+    user_id: doc.user_id,
+    can_edit: doc.can_edit,
   };
 }

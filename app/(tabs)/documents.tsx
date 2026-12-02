@@ -44,6 +44,7 @@ import { buildRecapAskAndShare, parseNumericId } from '../../components/meeting/
 import QuickFormViewer from '../../components/QuickFormViewer';
 import ReceiptEditSheet from '../../components/receipts/ReceiptEditSheet';
 import { createFileSetShareAdapter, createFileShareAdapter } from '../../components/share/fileShareAdapter';
+import { createFolderShareAdapter } from '../../components/share/folderShareAdapter';
 import ShareAccessSheet from '../../components/share/ShareAccessSheet';
 import { AI_FM_ICON_COLOR } from '../../constants/aiFileManagerHelp';
 import { useOpenChatGD } from '../../contexts/ChatGDSheetContext';
@@ -53,7 +54,8 @@ import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import { useFolderSystem } from '../../hooks/useFolderSystem';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { apiClient } from '../../services/api';
+import { apiClient, apiService } from '../../services/api';
+import { leaveSharedFolder } from '../../services/folderApi';
 import { ExternalFile } from '../../services/externalFileServices';
 import { useFileStore } from '../../stores/fileStore';
 import type { DeletedFolderGroup, FolderRowModel } from '../../types/folder';
@@ -350,6 +352,11 @@ export default function QuickFilesScreen() {
   // Kebab menu state
   const [showKebabMenu, setShowKebabMenu] = useState(false);
   const [accessShareFiles, setAccessShareFiles] = useState<{ id: number; name: string }[] | null>(null);
+  const [accessShareFolder, setAccessShareFolder] = useState<{ id: number; name: string } | null>(null);
+  const folderShareAdapter = useMemo(
+    () => (accessShareFolder ? createFolderShareAdapter(accessShareFolder) : null),
+    [accessShareFolder]
+  );
   const [selectingFiles, setSelectingFiles] = useState(false);
   const [selectedFileIds, setSelectedFileIds] = useState<Set<string>>(new Set());
   const [selectedDocumentForMenu, setSelectedDocumentForMenu] = useState<Document | null>(null);
@@ -471,6 +478,10 @@ export default function QuickFilesScreen() {
   }, [user?.id]);
 
   const handleGalleryUpload = async () => {
+    if (folderSystem.currentFolderCanEdit === false) {
+      Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to upload.');
+      return;
+    }
     try {
       console.log('🖼️ Starting gallery upload from files screen...');
       
@@ -2460,6 +2471,10 @@ export default function QuickFilesScreen() {
   };
 
   const handleUploadFromFiles = async () => {
+    if (folderSystem.currentFolderCanEdit === false) {
+      Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to upload.');
+      return;
+    }
     try {
       // Use the fileStore's built-in upload method which handles state properly
       const fileStore = useFileStore.getState();
@@ -3323,6 +3338,44 @@ export default function QuickFilesScreen() {
     setShowDeletedKebabMenu(true);
   }, []);
 
+  const downloadFolderArchive = useCallback(async (folderId: number, folderName: string) => {
+    try {
+      const { API_BASE_URL, STORAGE_KEYS } = await import('../../constants/Config');
+      const { secureStorage } = await import('../../utils/storage');
+      const FileSystem = await import('expo-file-system/legacy');
+      const Sharing = await import('expo-sharing');
+      const base = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+      if (!base) {
+        Alert.alert('Download', 'Could not save the zip on this device.');
+        return;
+      }
+      const token = await secureStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
+      const safe = (folderName || 'folder').replace(/[^\w.\- ()]+/g, '_').trim() || 'folder';
+      const dest = `${base}grabdocs_folder_${folderId}_${Date.now()}_${safe}.zip`;
+      const headers: Record<string, string> = { 'X-Platform': Platform.OS };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const result = await FileSystem.downloadAsync(
+        `${API_BASE_URL}/api/v1/web/folders/${folderId}/download-zip`,
+        dest,
+        { headers },
+      );
+      if (result.status !== 200) {
+        throw new Error('Could not download folder');
+      }
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(result.uri, {
+          mimeType: 'application/zip',
+          dialogTitle: folderName,
+          UTI: 'public.zip-archive',
+        });
+      } else {
+        Alert.alert('Downloaded', `Saved ${safe}.zip`);
+      }
+    } catch (e: any) {
+      Alert.alert('Download', toAlertMessage(e?.message, 'Could not download folder'));
+    }
+  }, []);
+
   const handleFolderMenuPress = useCallback((folder: FolderRowModel) => {
     setFolderMenuTarget(folder);
     setShowFolderKebabMenu(true);
@@ -3338,6 +3391,33 @@ export default function QuickFilesScreen() {
       switch (action) {
         case 'open':
           folderSystem.openFolder(folder.id);
+          break;
+        case 'share':
+          setAccessShareFolder({ id: folder.id, name: folder.name });
+          break;
+        case 'download':
+          void downloadFolderArchive(folder.id, folder.name);
+          break;
+        case 'leave':
+          Alert.alert(
+            'Remove shared folder?',
+            `"${folder.name}" will be removed from My Files. The owner can share it with you again later.`,
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Remove',
+                style: 'destructive',
+                onPress: async () => {
+                  try {
+                    await leaveSharedFolder(apiService.client, folder.id);
+                    await folderSystem.syncFromServer();
+                  } catch (e: any) {
+                    Alert.alert('Error', toAlertMessage(e?.response?.data?.error || e?.message, 'Could not remove folder'));
+                  }
+                },
+              },
+            ]
+          );
           break;
         case 'rename':
           setRenameFolderTarget(folder);
@@ -3389,7 +3469,7 @@ export default function QuickFilesScreen() {
           break;
       }
     },
-    [folderSystem]
+    [downloadFolderArchive, folderSystem]
   );
 
   const handleRestoreDeletedFolder = useCallback(
@@ -3727,7 +3807,12 @@ export default function QuickFilesScreen() {
 
       {/* Files List */}
       {filterBy === 'shared' ? (
-        <FilesSharedSection />
+        <FilesSharedSection
+          onOpenFolder={(folderId) => {
+            setFilterBy('all');
+            folderSystem.openFolder(folderId);
+          }}
+        />
       ) : (
       <FlatList
         key={filterBy === 'deleted' ? 'deleted-list' : gridView ? 'files-grid' : 'files-list'}
@@ -3796,7 +3881,24 @@ export default function QuickFilesScreen() {
               onBreadcrumbPress={folderSystem.goToBreadcrumb}
               onOpenFolder={folderSystem.openFolder}
               onFolderMenuPress={handleFolderMenuPress}
-              onNewFolder={() => setShowCreateFolder(true)}
+              onNewFolder={() => {
+                if (folderSystem.currentFolderCanEdit === false) {
+                  Alert.alert('View only', 'This shared folder is view only.');
+                  return;
+                }
+                setShowCreateFolder(true);
+              }}
+              onDownloadFolder={
+                folderSystem.currentFolderId != null
+                  ? () => {
+                      const id = folderSystem.currentFolderId;
+                      if (id == null) return;
+                      const name =
+                        folderSystem.breadcrumb.find((item) => item.id === id)?.name || 'folder';
+                      void downloadFolderArchive(id, name);
+                    }
+                  : undefined
+              }
             />
           ) : null
         }
@@ -4100,6 +4202,8 @@ export default function QuickFilesScreen() {
             )}
 
             {useFolderMode &&
+              folderSystem.currentFolderCanEdit !== false &&
+              selectedDocumentForMenu?.can_edit !== false &&
               selectedDocumentForMenu?.listKind !== 'bookmark' &&
               !isLockedBookmarkFile(
                 selectedDocumentForMenu?.id,
@@ -4162,7 +4266,10 @@ export default function QuickFilesScreen() {
             )}
 
             {/* Rename: only for files that are not receipt or invoice, and not in a locked bookmark */}
-            {!isLockedBookmarkFile(
+            {(folderSystem.currentFolderCanEdit !== false
+              ? selectedDocumentForMenu?.can_edit !== false
+              : selectedDocumentForMenu?.can_edit === true) &&
+            !isLockedBookmarkFile(
               selectedDocumentForMenu?.id,
               fileIdsInLockedBookmarks,
               selectedDocumentForMenu?.in_locked_bookmark
@@ -4181,7 +4288,10 @@ export default function QuickFilesScreen() {
               </TouchableOpacity>
             )}
 
-            {!isLockedBookmarkFile(
+            {folderSystem.currentFolderCanEdit !== false &&
+            (selectedDocumentForMenu?.can_edit !== false ||
+              (selectedDocumentForMenu?.user_id != null && user?.id != null && Number(selectedDocumentForMenu.user_id) === Number(user.id))) &&
+            !isLockedBookmarkFile(
               selectedDocumentForMenu?.id,
               fileIdsInLockedBookmarks,
               selectedDocumentForMenu?.in_locked_bookmark
@@ -4548,6 +4658,14 @@ export default function QuickFilesScreen() {
         }
         listedFiles={accessShareFiles && accessShareFiles.length > 1 ? accessShareFiles : undefined}
         onClose={() => setAccessShareFiles(null)}
+      />
+      <ShareAccessSheet
+        visible={accessShareFolder != null}
+        adapter={folderShareAdapter}
+        onClose={() => {
+          setAccessShareFolder(null);
+          void folderSystem.syncFromServer();
+        }}
       />
       </TapToToggleHeaderView>
     </SafeAreaView>

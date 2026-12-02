@@ -1803,6 +1803,7 @@ export default function CalendarHomeScreen() {
         onClose={createChooser.close}
         onCreateEvent={openCreate}
         onScheduleEvent={() => router.push('/calendar/scheduling')}
+        onMeetingPoll={() => router.push('/calendar/meeting-poll')}
       />
 
       <ConnectCalendarModal

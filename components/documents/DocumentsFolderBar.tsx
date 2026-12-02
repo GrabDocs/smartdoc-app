@@ -28,6 +28,8 @@ interface Props {
   onOpenFolder: (folderId: number) => void;
   onFolderMenuPress?: (folder: FolderRowModel) => void;
   onNewFolder: () => void;
+  /** Download the folder currently open (hidden at My Files root). */
+  onDownloadFolder?: () => void;
 }
 
 export default function DocumentsFolderBar({
@@ -44,6 +46,7 @@ export default function DocumentsFolderBar({
   onOpenFolder,
   onFolderMenuPress,
   onNewFolder,
+  onDownloadFolder,
 }: Props) {
   const colors = useThemeColors();
 
@@ -78,6 +81,16 @@ export default function DocumentsFolderBar({
             <Text style={[styles.selectBtnText, { color: colors.primary || '#007AFF' }]}>
               {selecting ? 'Done' : 'Select'}
             </Text>
+          </TouchableOpacity>
+        ) : null}
+        {onDownloadFolder ? (
+          <TouchableOpacity
+            onPress={onDownloadFolder}
+            style={styles.newBtn}
+            accessibilityLabel="Download this folder"
+            accessibilityRole="button"
+          >
+            <Ionicons name="download-outline" size={22} color={colors.primary || '#007AFF'} />
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity onPress={onNewFolder} style={styles.newBtn} accessibilityLabel="New folder">

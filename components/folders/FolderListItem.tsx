@@ -2,7 +2,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { FOLDER_ICON_BG, FOLDER_ICON_COLOR } from '../../constants/folderTheme';
+import { folderIconColors } from '../../constants/folderTheme';
 import type { FolderRowModel } from '../../types/folder';
 
 interface Props {
@@ -22,10 +22,17 @@ export default function FolderListItem({
   variant = 'list',
 }: Props) {
   const colors = useThemeColors();
+  const icon = folderIconColors(!!folder.is_shared);
+  const shareHint = folder.is_shared
+    ? folder.share_permission === 'edit'
+      ? 'Shared with you · can edit'
+      : 'Shared with you'
+    : null;
   const sub =
-    folder.subfolder_count != null || folder.file_count != null
+    shareHint ||
+    (folder.subfolder_count != null || folder.file_count != null
       ? `${folder.subfolder_count ?? 0} · ${folder.file_count ?? 0}`
-      : undefined;
+      : undefined);
 
   if (variant === 'tile') {
     return (
@@ -47,10 +54,12 @@ export default function FolderListItem({
           onLongPress={onMenuPress ?? onLongPress}
           delayLongPress={400}
           accessibilityRole="button"
-          accessibilityLabel={`Open folder ${folder.name}`}
+          accessibilityLabel={
+            shareHint ? `Open shared folder ${folder.name}` : `Open folder ${folder.name}`
+          }
         >
-          <View style={[styles.tileIconWrap, { backgroundColor: FOLDER_ICON_BG }]}>
-            <MaterialCommunityIcons name="folder" size={24} color={FOLDER_ICON_COLOR} />
+          <View style={[styles.tileIconWrap, { backgroundColor: icon.backgroundColor }]}>
+            <MaterialCommunityIcons name="folder" size={24} color={icon.color} />
           </View>
           <Text
             style={[styles.tileName, { color: colors.text }]}
@@ -72,10 +81,12 @@ export default function FolderListItem({
         onLongPress={onMenuPress ?? onLongPress}
         delayLongPress={400}
         accessibilityRole="button"
-        accessibilityLabel={`Open folder ${folder.name}`}
+        accessibilityLabel={
+          shareHint ? `Open shared folder ${folder.name}` : `Open folder ${folder.name}`
+        }
       >
-        <View style={[styles.iconWrap, { backgroundColor: FOLDER_ICON_BG }]}>
-          <MaterialCommunityIcons name="folder" size={22} color={FOLDER_ICON_COLOR} />
+        <View style={[styles.iconWrap, { backgroundColor: icon.backgroundColor }]}>
+          <MaterialCommunityIcons name="folder" size={22} color={icon.color} />
         </View>
         <View style={styles.body}>
           <Text style={[styles.name, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
