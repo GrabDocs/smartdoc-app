@@ -12,6 +12,7 @@ import type {
     FmPhase,
     GateType,
     HistoryRow,
+    IncompleteContentWarning,
     PendingPlanState,
     PlanResponse,
     ScheduledRow,
@@ -43,6 +44,19 @@ export interface GateDraft {
   renameBatchConfirmed?: boolean;
   renamePickFileId?: number;
   forceScheduleOverride?: boolean;
+}
+
+/** Present on both a ready plan and a cannot_perform response. Empty message means no banner. */
+function readIncompleteContentWarning(payload: unknown): IncompleteContentWarning | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw = (payload as { incomplete_content_warning?: unknown }).incomplete_content_warning;
+  if (!raw || typeof raw !== 'object') return null;
+  const message = (raw as { message?: unknown }).message;
+  if (typeof message !== 'string' || !message.trim()) return null;
+  return {
+    count: Number((raw as { count?: unknown }).count) || 0,
+    message: message.trim(),
+  };
 }
 
 function reportPlanLimit(payload: unknown): boolean {
@@ -85,6 +99,7 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
   const [gateDraft, setGateDraft] = useState<GateDraft>({});
   const [lastUserMessage, setLastUserMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [incompleteContentWarning, setIncompleteContentWarning] = useState<IncompleteContentWarning | null>(null);
 
   const latestClientRequestIdRef = useRef(0);
   const planningRef = useRef(false);
@@ -101,6 +116,10 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
       setPhase('idle');
     }
   }, [phase]);
+
+  const dismissIncompleteContentWarning = useCallback(() => {
+    setIncompleteContentWarning(null);
+  }, []);
 
   const startNewCommand = useCallback(() => {
     setThread([]);
@@ -272,6 +291,10 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
 
         if (requestId !== latestClientRequestIdRef.current) return;
 
+        // Re-show on every command that includes still-processing files, even after dismiss.
+        const warning = readIncompleteContentWarning(res);
+        if (warning) setIncompleteContentWarning(warning);
+
         if (res.success === false) {
           if (reportPlanLimit(res)) {
             setPhase('idle');
@@ -287,6 +310,8 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
         applyPlanResponse(res, requestId, trimmed);
       } catch (e: any) {
         if (requestId !== latestClientRequestIdRef.current) return;
+        const warning = readIncompleteContentWarning(e?.response?.data);
+        if (warning) setIncompleteContentWarning(warning);
         if (reportPlanLimit(e)) {
           setPhase('idle');
           return;
@@ -590,6 +615,8 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
     config,
     sessionId,
     error,
+    incompleteContentWarning,
+    dismissIncompleteContentWarning,
     sendPlan,
     confirmScope,
     confirmFolderScope,

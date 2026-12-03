@@ -76,9 +76,16 @@ export interface PlanRequestBody {
   force_schedule_override?: boolean;
 }
 
+export interface IncompleteContentWarning {
+  count: number;
+  message: string;
+}
+
 export interface PlanResponse {
   success?: boolean;
+  cannot_perform?: boolean;
   message?: string;
+  incomplete_content_warning?: IncompleteContentWarning | null;
   plan?: AiFmPlanPayload;
   execution_token?: string;
   plan_hash?: string;

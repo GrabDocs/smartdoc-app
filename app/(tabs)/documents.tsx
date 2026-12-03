@@ -3617,6 +3617,12 @@ export default function QuickFilesScreen() {
           onClose={() => setShowAiFmSheet(false)}
           workspaceId={aiFmWorkspaceId ?? workspaceId ?? folderSystem.currentFolderWorkspaceId}
           currentFolderId={folderSystem.currentFolderId}
+          currentFolderName={
+            folderSystem.currentFolderId == null
+              ? null
+              : folderSystem.breadcrumb.find((item) => item.id === folderSystem.currentFolderId)?.name ||
+                'Folder'
+          }
           onExecuted={onFmExecuted}
           expandNonce={aiFmExpandNonce}
         />
@@ -4620,6 +4626,12 @@ export default function QuickFilesScreen() {
         onClose={() => setShowAiFmSheet(false)}
         workspaceId={aiFmWorkspaceId ?? workspaceId ?? folderSystem.currentFolderWorkspaceId}
         currentFolderId={folderSystem.currentFolderId}
+        currentFolderName={
+          folderSystem.currentFolderId == null
+            ? null
+            : folderSystem.breadcrumb.find((item) => item.id === folderSystem.currentFolderId)?.name ||
+              'Folder'
+        }
         onExecuted={onFmExecuted}
         expandNonce={aiFmExpandNonce}
       />

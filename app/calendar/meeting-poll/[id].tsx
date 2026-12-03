@@ -22,6 +22,18 @@ import {
   meetingPollRemoveInvitees,
   meetingPollRotateShareLink,
 } from '../../../services/meetingPollApi';
+import { getDeviceIanaTimezone } from '../../../utils/calendarTime';
+
+function formatLocal(iso: string) {
+  return new Date(iso).toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
 
 function formatAnswer(value: unknown): string {
   if (value == null) return '—';
@@ -113,7 +125,7 @@ export default function MeetingPollDetailScreen() {
   };
 
   const confirm = (optionId: number) => {
-    Alert.alert('Confirm time', 'Lock this time and send calendar invites?', [
+    Alert.alert('Confirm time', 'Lock this time? People who said yes get a calendar invite; people who said no are notified.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Confirm',
@@ -162,9 +174,12 @@ export default function MeetingPollDetailScreen() {
         <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 40 }}>
-          <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
+          <Text style={{ color: colors.textSecondary, marginBottom: 4 }}>
             {poll.phase} · {poll.status}
-            {poll.timezone ? ` · ${poll.timezone}` : ''}
+            {poll.closes_at ? ` · Closes ${formatLocal(poll.closes_at)}` : ''}
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+            Times shown in your time zone ({getDeviceIanaTimezone()})
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
             Meeting link:{' '}
@@ -200,17 +215,7 @@ export default function MeetingPollDetailScreen() {
 
           {(poll.options || []).map((o: any) => (
             <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>
-                {new Date(o.start_time).toLocaleString(undefined, {
-                  weekday: 'short',
-                  month: 'short',
-                  day: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  timeZone: poll.timezone || undefined,
-                  timeZoneName: poll.timezone ? 'short' : undefined,
-                })}
-              </Text>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>{formatLocal(o.start_time)}</Text>
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
                 {o.yes_count} available
               </Text>
@@ -233,7 +238,7 @@ export default function MeetingPollDetailScreen() {
               {(poll.invitees || []).map((email: string) => (
                 <View key={email} style={styles.row}>
                   <Text style={{ color: colors.text, flex: 1 }}>{email}</Text>
-                  {poll.phase === 'voting_open' ? (
+                  {poll.phase === 'voting_open' && (poll.ballots || []).length === 0 ? (
                     <TouchableOpacity
                       disabled={busy}
                       onPress={() => {
@@ -296,7 +301,7 @@ export default function MeetingPollDetailScreen() {
                   </Text>
                   {(poll.options || []).map((o: any) => (
                     <Text key={o.id} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                      {new Date(o.start_time).toLocaleString()}: {b.votes?.[o.id] ? 'yes' : 'no'}
+                      {formatLocal(o.start_time)}: {b.votes?.[o.id] ? 'yes' : 'no'}
                     </Text>
                   ))}
                   {b.form_answers && Object.keys(b.form_answers).length > 0 ? (

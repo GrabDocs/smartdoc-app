@@ -31,6 +31,8 @@ export interface AiFileManagerBottomSheetProps {
   onClose: () => void;
   workspaceId?: number | null;
   currentFolderId?: number | null;
+  /** Name of the folder open in Files. Null at My Files root. */
+  currentFolderName?: string | null;
   onExecuted?: () => void | Promise<void>;
   expandNonce?: number;
 }
@@ -40,6 +42,7 @@ export default function AiFileManagerBottomSheet({
   onClose,
   workspaceId,
   currentFolderId,
+  currentFolderName,
   onExecuted,
   expandNonce = 0,
 }: AiFileManagerBottomSheetProps) {
@@ -78,6 +81,9 @@ export default function AiFileManagerBottomSheet({
     [onClose, router]
   );
 
+  const runningIn =
+    currentFolderId == null ? 'My Files (workspace root)' : currentFolderName || 'Folder';
+
   const fm = useAiFileManager({
     workspaceId,
     currentFolderId,
@@ -115,8 +121,9 @@ export default function AiFileManagerBottomSheet({
               <FolderCogIcon size={20} color={AI_FM_ICON_COLOR} />
               <View style={styles.headerTitles}>
                 <AppHeaderTitle fill={false}>AI File Manager</AppHeaderTitle>
-                <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                  {minimized ? 'Swipe up to continue' : 'Quick file actions · owned files only'}
+                <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+                  Running in <Text style={{ fontWeight: '600', color: colors.text }}>{runningIn}</Text>
+                  {minimized ? ' · swipe up' : ''}
                 </Text>
               </View>
             </View>
@@ -180,6 +187,28 @@ export default function AiFileManagerBottomSheet({
                 </TouchableOpacity>
               ))}
             </View>
+            {fm.incompleteContentWarning ? (
+              <View
+                style={[
+                  styles.warningBanner,
+                  {
+                    backgroundColor: colors.isDark ? '#422006' : '#fffbeb',
+                    borderBottomColor: colors.isDark ? '#92400e' : '#fde68a',
+                  },
+                ]}
+              >
+                <Text style={[styles.warningText, { color: colors.isDark ? '#fef3c7' : '#78350f' }]}>
+                  {fm.incompleteContentWarning.message}
+                </Text>
+                <TouchableOpacity
+                  onPress={fm.dismissIncompleteContentWarning}
+                  hitSlop={8}
+                  accessibilityLabel="Dismiss processing warning"
+                >
+                  <Ionicons name="close" size={18} color={colors.isDark ? '#fde68a' : '#92400e'} />
+                </TouchableOpacity>
+              </View>
+            ) : null}
             <View style={styles.tabBody}>
               {tab === 'command' ? (
                 <CommandTab fm={fm} onOpenHistoryTab={() => setTab('history')} />
@@ -220,6 +249,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
   },
+  warningBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  warningText: { flex: 1, fontSize: 12, lineHeight: 16 },
   tabBody: { flex: 1 },
   noWs: { flex: 1, justifyContent: 'center', padding: 24 },
 });
