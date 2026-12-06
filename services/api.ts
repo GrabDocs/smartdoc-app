@@ -117,6 +117,7 @@ const MOBILE_ENDPOINTS = {
   USER: '/api/v1/mobile/user',
   USER_DATA_RIGHTS_CONSENT: '/api/v1/mobile/user/data-rights-consent',
   USER_WELCOME_SETUP: '/api/v1/mobile/user/welcome-setup',
+  USER_DRIVE_CONNECT_SETUP: '/api/v1/mobile/user/drive-connect-setup',
   USER_REQUEST_EMAIL_CHANGE: '/api/v1/mobile/user/request-email-change',
   USER_CANCEL_EMAIL_CHANGE: '/api/v1/mobile/user/cancel-email-change',
   USER_VERIFY_EMAIL_CHANGE: '/api/v1/mobile/user/verify-email-change',
@@ -1120,9 +1121,26 @@ class ApiService {
   async completeWelcomeSetup(data: {
     dataRightsConsent?: boolean;
     enabledApps: string[];
-  }): Promise<ApiResponse & { hiddenApps?: Record<string, boolean>; hidden_apps?: Record<string, boolean> }> {
+  }): Promise<ApiResponse & {
+    hiddenApps?: Record<string, boolean>;
+    hidden_apps?: Record<string, boolean>;
+    needsDriveConnectSetup?: boolean;
+  }> {
     try {
       const response = await this.client.post(MOBILE_ENDPOINTS.USER_WELCOME_SETUP, data);
+      return response.data;
+    } catch (error: any) {
+      throw new Error(error.response?.data?.message || 'Failed to save setup');
+    }
+  }
+
+  async completeDriveConnectSetup(data?: {
+    skipped?: boolean;
+  }): Promise<ApiResponse & { needsDriveConnectSetup?: boolean }> {
+    try {
+      const response = await this.client.post(MOBILE_ENDPOINTS.USER_DRIVE_CONNECT_SETUP, {
+        skipped: !!data?.skipped,
+      });
       return response.data;
     } catch (error: any) {
       throw new Error(error.response?.data?.message || 'Failed to save setup');

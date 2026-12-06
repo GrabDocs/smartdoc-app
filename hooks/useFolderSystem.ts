@@ -124,7 +124,12 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
           const scope = opts?.scope ?? searchScopeRef.current;
           const search = opts?.search ?? searchQueryRef.current;
 
-          const promises: Promise<unknown>[] = [
+          const detailPromise: Promise<Awaited<ReturnType<typeof apiService.getFolderDetail>> | null> =
+            folderId != null
+              ? apiService.getFolderDetail(folderId, signal)
+              : Promise.resolve(null);
+
+          const [foldersResult, filesResult, detailSettled] = await Promise.allSettled([
             apiService.listFolders({
               parentId: folderId,
               workspaceId,
@@ -139,21 +144,13 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
               perPage: FILES_PAGE_SIZE,
               signal,
             }),
-          ];
-
-          let folderDetail: Awaited<ReturnType<typeof apiService.getFolderDetail>> | null = null;
-          if (folderId != null) {
-            promises.push(apiService.getFolderDetail(folderId, signal));
-          }
-
-          const results = await Promise.allSettled(promises);
+            detailPromise,
+          ]);
           if (token !== navigationTokenRef.current) return;
 
-          const foldersResult = results[0];
-          const filesResult = results[1];
-          const detailResult = folderId != null ? results[2] : null;
+          const detailResult = folderId != null ? detailSettled : null;
 
-          const accessLost = (result: PromiseSettledResult<unknown> | null) => {
+          const accessLost = (result: { status: string; reason?: unknown } | null) => {
             if (!result || result.status !== 'rejected') return false;
             const response = (result.reason as { response?: { status?: number; data?: { code?: string } } })?.response;
             return response?.status === 403 || response?.status === 404 || response?.status === 410
@@ -168,7 +165,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
             return;
           }
           if (folderId == null) setCurrentFolderCanEdit(null);
-          else if (detailResult?.status === 'fulfilled') {
+          else if (detailResult?.status === 'fulfilled' && detailResult.value) {
             setCurrentFolderCanEdit(detailResult.value.folder?.can_edit !== false);
           }
 
@@ -192,7 +189,7 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
 
           let nextBreadcrumb: BreadcrumbItem[] = ROOT_BREADCRUMB;
           let wsId = workspaceId ?? currentFolderWorkspaceIdRef.current;
-          if (folderId != null && detailResult?.status === 'fulfilled') {
+          if (folderId != null && detailResult?.status === 'fulfilled' && detailResult.value) {
             const detail = detailResult.value;
             if (detail.folder?.id === folderId) {
               const trail = detail.breadcrumb?.length

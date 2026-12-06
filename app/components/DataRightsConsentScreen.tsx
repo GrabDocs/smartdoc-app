@@ -28,9 +28,13 @@ interface DataRightsConsentScreenProps {
   userId?: string | number | null;
   needsConsent?: boolean;
   needsAppsSetup?: boolean;
+  needsDriveConnectSetup?: boolean;
   registry?: AppFeatureFromApi[];
   hiddenApps?: Record<string, boolean>;
-  onAccepted: (hiddenApps?: Record<string, boolean>) => void;
+  onAccepted: (detail?: {
+    hiddenApps?: Record<string, boolean>;
+    goToDriveConnect?: boolean;
+  }) => void;
 }
 
 function initialEnabled(
@@ -52,6 +56,7 @@ export default function DataRightsConsentScreen({
   userId,
   needsConsent = false,
   needsAppsSetup = true,
+  needsDriveConnectSetup = false,
   registry,
   hiddenApps = {},
   onAccepted,
@@ -102,7 +107,13 @@ export default function DataRightsConsentScreen({
         return;
       }
       if (userId != null) await writeVisibleAppsSetupLocal(userId);
-      onAccepted((res as any)?.hiddenApps ?? (res as any)?.hidden_apps);
+      const nextHidden = (res as any)?.hiddenApps ?? (res as any)?.hidden_apps;
+      const stillNeedsDrive =
+        needsDriveConnectSetup || !!(res as any)?.needsDriveConnectSetup;
+      onAccepted({
+        hiddenApps: nextHidden,
+        goToDriveConnect: stillNeedsDrive,
+      });
     } catch (err: any) {
       setError(err?.message || 'Failed to save');
     } finally {
@@ -227,7 +238,13 @@ export default function DataRightsConsentScreen({
           disabled={saving || loggingOut}
           activeOpacity={0.8}
         >
-          <Text style={styles.buttonText}>{saving ? 'Saving...' : 'Continue'}</Text>
+          <Text style={styles.buttonText}>
+            {saving
+              ? 'Saving...'
+              : needsDriveConnectSetup
+                ? 'Next'
+                : 'Continue'}
+          </Text>
         </TouchableOpacity>
         {needsConsent ? (
           <TouchableOpacity

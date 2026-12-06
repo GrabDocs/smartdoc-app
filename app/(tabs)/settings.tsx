@@ -154,6 +154,7 @@ export default function SettingsScreen() {
   const [signingOut, setSigningOut] = useState(false);
   const [clearingDeviceTrust, setClearingDeviceTrust] = useState(false);
   const [planDisplayName, setPlanDisplayName] = useState<string | null>(null);
+  const [showDriveConnect, setShowDriveConnect] = useState(false);
   const [phoneVerifyOpen, setPhoneVerifyOpen] = useState(false);
   const [editFirstName, setEditFirstName] = useState('');
   const [editLastName, setEditLastName] = useState('');
@@ -230,6 +231,31 @@ export default function SettingsScreen() {
 
   // Deep-link from secure-message invite / email confirm: open Profile Settings.
   // Otherwise expand About on focus.
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      (async () => {
+        try {
+          const status = await api.client.get('/api/v1/web/grabdocs-connect/status');
+          if (cancelled) return;
+          if (status.data?.enabled) {
+            setShowDriveConnect(true);
+            return;
+          }
+          const conns = await api.client.get('/api/v1/web/grabdocs-connect/connections');
+          if (!cancelled) {
+            setShowDriveConnect((conns.data?.connections || []).length > 0);
+          }
+        } catch {
+          if (!cancelled) setShowDriveConnect(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, []),
+  );
+
   useFocusEffect(
     useCallback(() => {
       const section = typeof params.section === 'string' ? params.section : '';
@@ -1815,6 +1841,15 @@ export default function SettingsScreen() {
           value={planDisplayName || 'View plan, usage, and invoices'}
           onPress={() => router.push('/billing' as any)}
         />
+
+        {showDriveConnect ? (
+          <InfoItem
+            icon="cloud-outline"
+            title="Drive Connect"
+            value="Google Drive, Dropbox, OneDrive"
+            onPress={() => router.push('/grabdocs-connect' as any)}
+          />
+        ) : null}
 
         {/* Profile — name, email, phone verify */}
         <CollapsibleSection

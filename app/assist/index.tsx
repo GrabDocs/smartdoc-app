@@ -60,7 +60,7 @@ function briefGenerateErrorMessage(error: any): string {
 
 const LIST_PREVIEW = 5;
 
-const TYPE_STYLES: Record<string, { bg: string; fg: string }> = {
+const TYPE_STYLES_LIGHT: Record<string, { bg: string; fg: string }> = {
   todo: { bg: '#E0F2FE', fg: '#075985' },
   appointment: { bg: '#EDE9FE', fg: '#5B21B6' },
   commitment_by_me: { bg: '#FEF3C7', fg: '#92400E' },
@@ -69,14 +69,24 @@ const TYPE_STYLES: Record<string, { bg: string; fg: string }> = {
   call_followup: { bg: '#FFE4E6', fg: '#9F1239' },
 };
 
+const TYPE_STYLES_DARK: Record<string, { bg: string; fg: string }> = {
+  todo: { bg: 'rgba(12, 74, 110, 0.55)', fg: '#BAE6FD' },
+  appointment: { bg: 'rgba(76, 29, 149, 0.5)', fg: '#DDD6FE' },
+  commitment_by_me: { bg: 'rgba(120, 53, 15, 0.55)', fg: '#FDE68A' },
+  commitment_to_me: { bg: 'rgba(124, 45, 18, 0.55)', fg: '#FED7AA' },
+  bill_payment: { bg: 'rgba(6, 78, 59, 0.55)', fg: '#A7F3D0' },
+  call_followup: { bg: 'rgba(136, 19, 54, 0.5)', fg: '#FECDD3' },
+};
+
 type SectionKey = 'new_today' | 'still_open' | 'done' | 'dismissed';
 
 function typeLabel(raw: string): string {
   return (raw || 'todo').replace(/_/g, ' ');
 }
 
-function typeStyle(raw: string) {
-  return TYPE_STYLES[raw] || { bg: '#F3F4F6', fg: '#374151' };
+function typeStyle(raw: string, isDark: boolean) {
+  const table = isDark ? TYPE_STYLES_DARK : TYPE_STYLES_LIGHT;
+  return table[raw] || (isDark ? { bg: '#374151', fg: '#E5E7EB' } : { bg: '#F3F4F6', fg: '#374151' });
 }
 
 function formatDue(due?: string | null): string | null {
@@ -504,7 +514,7 @@ export default function AssistTodayScreen() {
 
   const renderItem = (item: AssistBriefItem) => {
     const due = formatDue(item.due_at);
-    const chip = typeStyle(item.item_type);
+    const chip = typeStyle(item.item_type, colors.isDark);
     return (
       <View
         key={item.id}
@@ -611,7 +621,7 @@ export default function AssistTodayScreen() {
             {preview.map(renderItem)}
             {hasMore ? (
               <TouchableOpacity
-                style={styles.viewAllBtn}
+                style={[styles.viewAllBtn, { borderColor: colors.isDark ? '#075985' : '#BAE6FD' }]}
                 onPress={() => setSectionPanel({ key, title, items })}
               >
                 <Text style={styles.viewAll}>View all {items.length} items</Text>
@@ -676,44 +686,104 @@ export default function AssistTodayScreen() {
             <TouchableOpacity
               disabled={Boolean(ownerId)}
               onPress={() => router.push('/email-sync/mailbox' as any)}
-              style={{ backgroundColor: '#FEF3C7', borderRadius: 12, padding: 12, marginBottom: 12 }}
+              style={{
+                backgroundColor: colors.isDark ? '#451A03' : '#FEF3C7',
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 12,
+                borderWidth: 1,
+                borderColor: colors.isDark ? '#92400E' : '#FDE68A',
+              }}
             >
-              <Text style={{ color: '#92400E', fontWeight: '700' }}>{mailboxIssue}</Text>
+              <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontWeight: '700' }}>
+                {mailboxIssue}
+              </Text>
               {ownerId ? null : (
-                <Text style={{ color: '#92400E', marginTop: 4 }}>Open mailbox</Text>
+                <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', marginTop: 4 }}>
+                  Open mailbox
+                </Text>
               )}
             </TouchableOpacity>
           ) : null}
           {syncStatus ? (
             <View
               style={{
-                backgroundColor: syncActive ? '#F0F9FF' : '#ECFDF5',
+                backgroundColor: colors.isDark
+                  ? syncActive
+                    ? '#082F49'
+                    : '#022C22'
+                  : syncActive
+                    ? '#F0F9FF'
+                    : '#ECFDF5',
                 borderRadius: 12,
                 padding: 12,
                 marginBottom: 12,
                 borderWidth: 1,
-                borderColor: syncActive ? '#BAE6FD' : '#A7F3D0',
+                borderColor: colors.isDark
+                  ? syncActive
+                    ? '#075985'
+                    : '#065F46'
+                  : syncActive
+                    ? '#BAE6FD'
+                    : '#A7F3D0',
               }}
             >
-              <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>
+              <Text
+                style={{
+                  color: colors.isDark
+                    ? syncActive
+                      ? '#E0F2FE'
+                      : '#D1FAE5'
+                    : syncActive
+                      ? '#0C4A6E'
+                      : '#064E3B',
+                  fontWeight: '700',
+                  marginBottom: 4,
+                }}
+              >
                 {syncActive ? 'Syncing mailbox' : 'Mailbox connected'}
               </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{syncStatus}</Text>
+              <Text
+                style={{
+                  color: colors.isDark
+                    ? syncActive
+                      ? '#BAE6FD'
+                      : '#A7F3D0'
+                    : syncActive
+                      ? '#0369A1'
+                      : '#065F46',
+                  fontSize: 13,
+                }}
+              >
+                {syncStatus}
+              </Text>
             </View>
           ) : null}
           <View style={styles.strip}>
-            <View style={styles.stat}>
-              <Text style={styles.statNum}>{counts.new_today}</Text>
-              <Text style={styles.statLabel}>New today</Text>
-            </View>
-            <View style={styles.stat}>
-              <Text style={styles.statNum}>{counts.still_open}</Text>
-              <Text style={styles.statLabel}>Still open</Text>
-            </View>
-            <View style={styles.stat}>
-              <Text style={styles.statNum}>{counts.done}</Text>
-              <Text style={styles.statLabel}>Done</Text>
-            </View>
+            {(
+              [
+                ['New today', counts.new_today],
+                ['Still open', counts.still_open],
+                ['Done', counts.done],
+              ] as const
+            ).map(([label, n]) => (
+              <View
+                key={label}
+                style={[
+                  styles.stat,
+                  {
+                    backgroundColor: colors.isDark ? '#082F49' : '#E0F2FE',
+                    borderWidth: 1,
+                    borderColor: colors.isDark ? '#0C4A6E' : '#E0F2FE',
+                  },
+                ]}
+              >
+                <Text style={[styles.statNum, { color: colors.isDark ? '#7DD3FC' : '#0369A1' }]}>{n}</Text>
+                <Text style={[styles.statLabel, { color: colors.isDark ? '#7DD3FC' : '#0369A1' }]}>
+                  {label}
+                </Text>
+              </View>
+            ))}
           </View>
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
             {canGenerateBrief
@@ -793,7 +863,7 @@ export default function AssistTodayScreen() {
               </TouchableOpacity>
               {availableTypes.map((t) => {
                 const active = typeFilter === t;
-                const chip = typeStyle(t);
+                const chip = typeStyle(t, colors.isDark);
                 return (
                   <TouchableOpacity
                     key={t}

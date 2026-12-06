@@ -263,7 +263,7 @@ export default function AssistSetupScreen() {
         {loadingConns ? (
           <ActivityIndicator color="#0284C7" />
         ) : connections.length === 0 ? (
-          <View style={styles.emptyBox}>
+          <View style={[styles.emptyBox, { borderColor: colors.border }]}>
             <Text style={{ color: colors.textSecondary, marginBottom: 10 }}>
               No mailbox connected yet.
             </Text>
@@ -281,7 +281,11 @@ export default function AssistSetupScreen() {
               return (
                 <TouchableOpacity
                   key={c.id}
-                  style={[styles.connRow, on && styles.connRowOn]}
+                  style={[
+                    styles.connRow,
+                    { backgroundColor: colors.isDark ? colors.surface : '#E2E8F0' },
+                    on && styles.connRowOn,
+                  ]}
                   onPress={() => setConnectionId(c.id)}
                 >
                   <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>
@@ -303,7 +307,11 @@ export default function AssistSetupScreen() {
           {LOOKBACKS.map((l) => (
             <TouchableOpacity
               key={l.id}
-              style={[styles.chip, lookback === l.id && styles.chipOn]}
+              style={[
+                styles.chip,
+                { backgroundColor: colors.isDark ? colors.surface : '#E2E8F0' },
+                lookback === l.id && styles.chipOn,
+              ]}
               onPress={() => {
                 dirtyRef.current = true;
                 setLookback(l.id);
@@ -320,7 +328,14 @@ export default function AssistSetupScreen() {
           ))}
           {lookback === 'custom' ? (
             <TouchableOpacity
-              style={[styles.chip, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#CBD5E1' }]}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: colors.isDark ? colors.inputBackground : '#fff',
+                  borderWidth: 1,
+                  borderColor: colors.isDark ? colors.border : '#CBD5E1',
+                },
+              ]}
               onPress={openFromPicker}
             >
               <Text style={{ color: colors.text }}>
@@ -361,7 +376,14 @@ export default function AssistSetupScreen() {
 
         <Text style={[styles.label, { color: colors.text }]}>Daily Brief time</Text>
         <TouchableOpacity
-          style={[styles.input, { borderColor: colors.border, justifyContent: 'center' }]}
+          style={[
+            styles.input,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors.inputBackground,
+              justifyContent: 'center',
+            },
+          ]}
           onPress={openBriefPicker}
         >
           <Text style={{ color: colors.text }}>{displayBriefTime(briefTime)}</Text>

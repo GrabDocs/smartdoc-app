@@ -3,6 +3,7 @@
  * Connect link confirms leave-app and callers can persist form drafts via storageKey.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,7 +18,6 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FRONTEND_URL } from '../constants/Config';
 import { useThemeColors } from '../hooks/useThemeColors';
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../utils/dialogSurfaceStyles';
 import { apiService } from '../services/api';
@@ -106,12 +106,13 @@ export default function SaveToDestinationPicker({
   workspaceId?: number | null;
   grabdocsFolderName?: string;
   onGrabdocsFolderName?: (name: string) => void;
-  /** When opening Drive Connect in browser, persist form draft under this key. */
+  /** When opening Drive Connect, persist form draft under this key. */
   storageKey?: string;
   getFormDraft?: () => unknown;
 }) {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [connections, setConnections] = useState<DriveConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [destPickOpen, setDestPickOpen] = useState(false);
@@ -214,27 +215,10 @@ export default function SaveToDestinationPicker({
   }, [storageKey, loadConnections]);
 
   const openConnect = async () => {
-    const url = `${FRONTEND_URL.replace(/\/$/, '')}/grabdocs-connect`;
-    Alert.alert(
-      'Open Drive Connect',
-      'You’ll leave the app to connect a drive in the browser. Your form will be kept when you return.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Continue',
-          onPress: async () => {
-            if (storageKey && getFormDraft) {
-              await persistSaveToDraft(storageKey, getFormDraft());
-            }
-            try {
-              await Linking.openURL(url);
-            } catch {
-              Alert.alert('Could not open browser', url);
-            }
-          },
-        },
-      ],
-    );
+    if (storageKey && getFormDraft) {
+      await persistSaveToDraft(storageKey, getFormDraft());
+    }
+    router.push('/grabdocs-connect' as any);
   };
 
   const loadBrowse = async (connectionId: number, folderId = 'root') => {

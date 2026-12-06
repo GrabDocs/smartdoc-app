@@ -2334,9 +2334,10 @@ export default function EmailThreadScreen() {
                 </TouchableOpacity>
                 {showReplyAll ? (
                   <TouchableOpacity
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 }}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, paddingVertical: 6 }}
+                    hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
                     onPress={() => {
-                      if (drafting || busy || !draft) return;
+                      if (drafting || busy) return;
                       const next = !replyAll;
                       setReplyAll(next);
                       const mode = next ? 'reply_all' : 'reply';
@@ -2344,13 +2345,18 @@ export default function EmailThreadScreen() {
                       setTo(recips.to.join(', '));
                       setCc(recips.cc.join(', '));
                       if (recips.cc.length) setCcOpen(true);
-                      void patchMailboxDraft(draft.id, {
-                        reply_mode: mode,
-                        to: recips.to,
-                        cc: recips.cc,
-                      }).catch(() => {});
+                      if (draft) {
+                        void patchMailboxDraft(draft.id, {
+                          reply_mode: mode,
+                          to: recips.to,
+                          cc: recips.cc,
+                        }).catch(() => {});
+                      }
                     }}
-                    disabled={drafting || busy || !draft}
+                    disabled={drafting || busy}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: replyAll }}
+                    accessibilityLabel="Reply all"
                   >
                     <Ionicons
                       name={replyAll ? 'checkbox' : 'square-outline'}

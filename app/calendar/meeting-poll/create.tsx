@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -14,7 +15,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import MinimizableBottomSheet from '../../../components/MinimizableBottomSheet';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { meetingPollCreate, meetingPollPublishedForms } from '../../../services/meetingPollApi';
 import { combineLocalDateAndTimeStrings, getDeviceIanaTimezone } from '../../../utils/calendarTime';
@@ -75,11 +78,13 @@ export default function MeetingPollCreateScreen() {
   const [customMeetingUrl, setCustomMeetingUrl] = useState('');
   const [formId, setFormId] = useState<number | null>(null);
   const [forms, setForms] = useState<FormOption[]>([]);
+  const [formPickerOpen, setFormPickerOpen] = useState(false);
   const [closeDate, setCloseDate] = useState('');
   const [closeTime, setCloseTime] = useState('');
   const [saving, setSaving] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [iosPickerNonce, setIosPickerNonce] = useState(0);
+  const formSheetBottomPad = Math.max(insets.bottom, 12);
 
   useEffect(() => {
     (async () => {
@@ -291,17 +296,9 @@ export default function MeetingPollCreateScreen() {
         <Text style={[styles.label, { color: colors.textSecondary }]}>Optional form</Text>
         <TouchableOpacity
           style={[styles.pickerBtn, { borderColor: colors.border }]}
-          onPress={() => {
-            const choices = [{ id: null as number | null, title: 'No form' }, ...forms];
-            Alert.alert(
-              'Attach form',
-              undefined,
-              choices.map((f) => ({
-                text: f.title,
-                onPress: () => setFormId(f.id),
-              }))
-            );
-          }}
+          onPress={() => setFormPickerOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Attach optional form"
         >
           <Text style={{ color: colors.text }}>
             {formId ? forms.find((f) => f.id === formId)?.title || `Form ${formId}` : 'No form'}
@@ -390,6 +387,90 @@ export default function MeetingPollCreateScreen() {
           />
         </View>
       ) : null}
+
+      {formPickerOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          presentationStyle="overFullScreen"
+          statusBarTranslucent
+          onRequestClose={() => setFormPickerOpen(false)}
+        >
+          <GestureHandlerRootView style={styles.formSheetHost}>
+            <MinimizableBottomSheet
+              visible={formPickerOpen}
+              onClose={() => setFormPickerOpen(false)}
+              title="Attach form"
+              minimizable={false}
+              heightRatio={0.72}
+              paddingBottom={formSheetBottomPad}
+            >
+              <ScrollView
+                style={styles.formSheetScroll}
+                contentContainerStyle={styles.formSheetScrollContent}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator
+              >
+                <TouchableOpacity
+                  style={[
+                    styles.formOption,
+                    { borderColor: colors.border },
+                    formId == null ? { backgroundColor: `${colors.primary}12` } : null,
+                  ]}
+                  onPress={() => {
+                    setFormId(null);
+                    setFormPickerOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="No form"
+                >
+                  <Text style={{ color: colors.text, fontWeight: formId == null ? '700' : '500' }}>
+                    No form
+                  </Text>
+                  {formId == null ? (
+                    <Ionicons name="checkmark" size={20} color={colors.primary} />
+                  ) : null}
+                </TouchableOpacity>
+                {forms.map((f) => {
+                  const selected = formId === f.id;
+                  return (
+                    <TouchableOpacity
+                      key={f.id}
+                      style={[
+                        styles.formOption,
+                        { borderColor: colors.border },
+                        selected ? { backgroundColor: `${colors.primary}12` } : null,
+                      ]}
+                      onPress={() => {
+                        setFormId(f.id);
+                        setFormPickerOpen(false);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={f.title}
+                    >
+                      <Text
+                        style={{ color: colors.text, fontWeight: selected ? '700' : '500', flex: 1 }}
+                        numberOfLines={3}
+                      >
+                        {f.title}
+                      </Text>
+                      {selected ? (
+                        <Ionicons name="checkmark" size={20} color={colors.primary} />
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+                {forms.length === 0 ? (
+                  <Text style={{ color: colors.textSecondary, paddingVertical: 12 }}>
+                    No published forms available.
+                  </Text>
+                ) : null}
+              </ScrollView>
+            </MinimizableBottomSheet>
+          </GestureHandlerRootView>
+        </Modal>
+      ) : null}
     </View>
   );
 }
@@ -429,5 +510,21 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     paddingHorizontal: 16,
     paddingBottom: 12,
+  },
+  formSheetHost: { flex: 1 },
+  formSheetScroll: { flex: 1 },
+  formSheetScrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    gap: 10,
+  },
+  formOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
 });

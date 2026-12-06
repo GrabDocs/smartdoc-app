@@ -59,9 +59,11 @@ import {
   saveCalendarListCache,
 } from '../../utils/calendarCache';
 import {
+  calendarConnectionNeedsReconnect,
   calendarConnectionProvider,
   canConnectMoreCalendarProviders,
   connectionDisplayLabel,
+  firstCalendarConnectionNeedingReconnect,
 } from '../../utils/calendarConnections';
 import { isDeviceOfflineForCalendar } from '../../utils/calendarOffline';
 import { addCalendarPeriod, formatCalendarTitle, type CalendarSubView } from '../../utils/calendarRange';
@@ -161,6 +163,9 @@ export default function CalendarHomeScreen() {
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [oauthOpen, setOauthOpen] = useState(false);
   const [oauthProvider, setOauthProvider] = useState<CalendarProvider>('google');
+  /** Skip auto sign-in briefly after we already opened it (dismiss refocuses the screen). */
+  const lastAutoReconnectAtRef = useRef(0);
+  const oauthOpenRef = useRef(false);
   const connectionsFetchGenRef = useRef(0);
   const profileRef = useRef(profile);
   profileRef.current = profile;
@@ -485,13 +490,36 @@ export default function CalendarHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let cancelled = false;
       refreshProfile({ silent: true });
-      void refreshConnections();
+      void (async () => {
+        await refreshConnections();
+        if (cancelled || deviceOffline || oauthOpenRef.current) return;
+        // Returning from the auth browser refocuses this screen immediately.
+        if (Date.now() - lastAutoReconnectAtRef.current < 15000) return;
+        try {
+          const list = await calendarConnections();
+          if (cancelled || oauthOpenRef.current) return;
+          const dead = firstCalendarConnectionNeedingReconnect(list);
+          const provider = dead ? calendarConnectionProvider(dead) : null;
+          if (!provider) return;
+          lastAutoReconnectAtRef.current = Date.now();
+          oauthOpenRef.current = true;
+          setOauthProvider(provider);
+          setConnectModalOpen(false);
+          setOauthOpen(true);
+        } catch {
+          /* ignore — user can tap the chip */
+        }
+      })();
       if (!deviceOffline) {
         // Sync in background after connections paint — do not block chips/banner.
         calendarSyncGoogleWithStaleConnectionRecovery().catch(() => {});
       }
       reloadPendingRows();
+      return () => {
+        cancelled = true;
+      };
     }, [refreshProfile, refreshConnections, deviceOffline, reloadPendingRows])
   );
 
@@ -687,8 +715,23 @@ export default function CalendarHomeScreen() {
   const openConnectFlow = useCallback((provider: CalendarProvider) => {
     setOauthProvider(provider);
     setConnectModalOpen(false);
+    oauthOpenRef.current = true;
     setOauthOpen(true);
   }, []);
+
+  const handleReconnectCalendar = useCallback(
+    (connection: CalendarConnection) => {
+      if (deviceOffline) {
+        Alert.alert('Offline', 'Reconnecting your calendar requires a connection.');
+        return;
+      }
+      if (!calendarConnectionNeedsReconnect(connection)) return;
+      const provider = calendarConnectionProvider(connection);
+      if (!provider) return;
+      openConnectFlow(provider);
+    },
+    [deviceOffline, openConnectFlow]
+  );
 
   const handleSetDefaultCalendar = useCallback(
     async (connectionId: number) => {
@@ -1456,6 +1499,7 @@ export default function CalendarHomeScreen() {
           canConnectMore={canConnectMore}
           onSetDefault={handleSetDefaultCalendar}
           onDisconnect={handleDisconnectCalendar}
+          onReconnect={handleReconnectCalendar}
           onAddAnother={() => setConnectModalOpen(true)}
           busyConnectionId={busyConnectionId}
         />
@@ -1818,8 +1862,12 @@ export default function CalendarHomeScreen() {
       <CalendarOAuthWebView
         visible={oauthOpen}
         provider={oauthProvider}
-        onClose={() => setOauthOpen(false)}
+        onClose={() => {
+          oauthOpenRef.current = false;
+          setOauthOpen(false);
+        }}
         onSuccess={async () => {
+          oauthOpenRef.current = false;
           await refreshConnections();
           const result = await calendarSyncGoogleWithStaleConnectionRecovery({ silent: true }).catch(() => null);
           try {

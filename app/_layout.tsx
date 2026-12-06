@@ -46,6 +46,7 @@ import { runSignatureGCOnLaunch } from '../services/signatureFileGC';
 import { evictStaleSessions } from '../services/signatureSessionCache';
 import AppLockScreen from './components/AppLockScreen';
 import DataRightsConsentScreen from './components/DataRightsConsentScreen';
+import DriveConnectIntroModal from './components/DriveConnectIntroModal';
 import { useVisibleApps } from '../contexts/VisibleAppsContext';
 import {
   extractRegistryFromPayload,
@@ -100,6 +101,9 @@ function RootLayoutNav() {
   const { refresh: refreshVisibleApps } = useVisibleApps();
   const [needsDataRightsConsent, setNeedsDataRightsConsent] = useState(false);
   const [needsVisibleAppsSetup, setNeedsVisibleAppsSetup] = useState(false);
+  const [needsDriveConnectSetup, setNeedsDriveConnectSetup] = useState(false);
+  const [inMessageWorkspace, setInMessageWorkspace] = useState(false);
+  const [driveConnectIntroAccepted, setDriveConnectIntroAccepted] = useState(false);
   const [welcomeRegistry, setWelcomeRegistry] = useState<AppFeatureFromApi[]>([]);
   const [welcomeHiddenApps, setWelcomeHiddenApps] = useState<Record<string, boolean>>({});
   const [meetingStartedBanner, setMeetingStartedBanner] = useState<{
@@ -592,9 +596,20 @@ function RootLayoutNav() {
   }, [handleNotificationResponse]);
 
   useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('grabdocs:drive-connect-setup-done', () => {
+      setDriveConnectIntroAccepted(true);
+      setNeedsDriveConnectSetup(false);
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
     if (!user) {
       setNeedsDataRightsConsent(false);
       setNeedsVisibleAppsSetup(false);
+      setNeedsDriveConnectSetup(false);
+      setInMessageWorkspace(false);
+      setDriveConnectIntroAccepted(false);
       return;
     }
     let cancelled = false;
@@ -605,8 +620,13 @@ function RootLayoutNav() {
         if (cancelled) return;
         const needsConsent = !!data?.needsDataRightsConsent;
         const needsApps = !!data?.needsVisibleAppsSetup;
+        const needsDrive = !!data?.needsDriveConnectSetup;
+        const inMessage = !!data?.inMessageWorkspace;
         setNeedsDataRightsConsent(needsConsent);
         setNeedsVisibleAppsSetup(needsApps);
+        setNeedsDriveConnectSetup(needsDrive);
+        setInMessageWorkspace(inMessage);
+        setDriveConnectIntroAccepted(false);
         setWelcomeHiddenApps(normalizePreferenceMap(data?.hiddenApps ?? data?.hidden_apps));
         const fromPref = extractRegistryFromPayload(data);
         if (fromPref.length) setWelcomeRegistry(fromPref);
@@ -621,6 +641,8 @@ function RootLayoutNav() {
         if (!cancelled) {
           setNeedsDataRightsConsent(false);
           setNeedsVisibleAppsSetup(false);
+          setNeedsDriveConnectSetup(false);
+          setInMessageWorkspace(false);
         }
       }
     })();
@@ -667,21 +689,46 @@ function RootLayoutNav() {
   return (
     <>
       {showLock && <AppLockScreen />}
-      {!showLock && (needsDataRightsConsent || needsVisibleAppsSetup) && (
+      {!showLock &&
+        !inMessageWorkspace &&
+        (needsDataRightsConsent || needsVisibleAppsSetup) && (
         <DataRightsConsentScreen
           userId={user?.id}
           needsConsent={needsDataRightsConsent}
           needsAppsSetup={needsVisibleAppsSetup}
+          needsDriveConnectSetup={needsDriveConnectSetup}
           registry={welcomeRegistry}
           hiddenApps={welcomeHiddenApps}
-          onAccepted={(hidden) => {
+          onAccepted={(detail) => {
             setNeedsDataRightsConsent(false);
             setNeedsVisibleAppsSetup(false);
-            if (hidden) setWelcomeHiddenApps(normalizePreferenceMap(hidden));
+            if (detail?.hiddenApps) {
+              setWelcomeHiddenApps(normalizePreferenceMap(detail.hiddenApps));
+            }
             void refreshVisibleApps();
+            if (detail?.goToDriveConnect) {
+              router.push('/grabdocs-connect?onboarding=1');
+            } else if (!needsDriveConnectSetup) {
+              setDriveConnectIntroAccepted(true);
+            }
           }}
         />
       )}
+      {!showLock &&
+        !inMessageWorkspace &&
+        !needsDataRightsConsent &&
+        !needsVisibleAppsSetup &&
+        needsDriveConnectSetup &&
+        !driveConnectIntroAccepted &&
+        !(segments as string[]).includes('grabdocs-connect') && (
+          <DriveConnectIntroModal
+            visible
+            onDismissed={() => {
+              setDriveConnectIntroAccepted(true);
+              setNeedsDriveConnectSetup(false);
+            }}
+          />
+        )}
       <StatusBar style={isMeetingScreen ? "light" : isDark ? "light" : "dark"} />
       {meetingStartedBanner && !isMeetingScreen && !isJoinMeetingScreen && (
         <ReachMeetingStartedBanner
@@ -754,6 +801,7 @@ function RootLayoutNav() {
           <Stack.Screen name="signatures" options={{ headerShown: false }} />
           <Stack.Screen name="workspaces" options={{ headerShown: false }} />
           <Stack.Screen name="billing" options={{ headerShown: false }} />
+          <Stack.Screen name="grabdocs-connect" options={{ headerShown: false }} />
           <Stack.Screen name="scanner" options={{ headerShown: false }} />
           <Stack.Screen name="public-upload" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ headerShown: false }} />

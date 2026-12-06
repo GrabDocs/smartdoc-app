@@ -669,7 +669,29 @@ export default function MeetingCallScreen() {
       }
 
       const mergedRows = mergeMeetingRowsById(ownRows, invitedRows);
-      const uniqueMeetings = mergedRows.map(stripMeetingListInternals);
+      const stripped = mergedRows.map(stripMeetingListInternals);
+      const removedKeys = locallyRemovedMeetingKeysRef.current;
+
+      // Drop tombstones only after the server stops returning those meetings.
+      if (removedKeys.size > 0) {
+        const stillOnServer = new Set<string>();
+        for (const m of stripped) {
+          for (const v of [m.id, m.meetingId]) {
+            const k = normalizeMeetingIdForMerge(v);
+            if (k && removedKeys.has(k)) stillOnServer.add(k);
+          }
+        }
+        for (const k of [...removedKeys]) {
+          if (!stillOnServer.has(k)) removedKeys.delete(k);
+        }
+      }
+
+      const uniqueMeetings = stripped.filter((m) => {
+        const keys = [m.id, m.meetingId]
+          .map((v) => normalizeMeetingIdForMerge(v))
+          .filter(Boolean);
+        return !keys.some((k) => removedKeys.has(k));
+      });
 
       console.log(`📱 Meetings loaded in ${loadTime}ms`, {
         ownRawCount: allMeetings.length,
@@ -817,6 +839,8 @@ export default function MeetingCallScreen() {
   // Reload meetings when screen comes into focus (e.g., after creating a meeting)
   // Use a ref to track last load time to prevent excessive reloads
   const lastLoadTimeRef = useRef<number>(0);
+  /** Ids removed locally (delete/dismiss) so a lagging API refresh cannot resurrect them. */
+  const locallyRemovedMeetingKeysRef = useRef<Set<string>>(new Set());
   const RELOAD_DEBOUNCE_MS = 2000; // Don't reload if less than 2 seconds since last load
   
   useFocusEffect(
@@ -1315,6 +1339,34 @@ export default function MeetingCallScreen() {
     );
   };
 
+  const removeMeetingFromLocalList = useCallback((meeting: Meeting) => {
+    const targetKeys = new Set(
+      [meeting.id, meeting.meetingId]
+        .map((v) => normalizeMeetingIdForMerge(v))
+        .filter(Boolean)
+    );
+    if (targetKeys.size === 0) return;
+    for (const key of targetKeys) {
+      locallyRemovedMeetingKeysRef.current.add(key);
+    }
+    const keep = (m: Meeting) => {
+      const keys = [m.id, m.meetingId].map((v) => normalizeMeetingIdForMerge(v)).filter(Boolean);
+      return !keys.some((k) => targetKeys.has(k));
+    };
+    setMeetings((prev) => prev.filter(keep));
+    setUpcomingMeetings((prev) => prev.filter(keep));
+    setOngoingMeetings((prev) => prev.filter(keep));
+    setAssetPresenceMap((prev) => {
+      const next = { ...prev };
+      for (const key of targetKeys) {
+        delete next[`id:${key}`];
+      }
+      const titleKey = (meeting.title || '').toLowerCase().trim();
+      if (titleKey) delete next[`title:${titleKey}`];
+      return next;
+    });
+  }, []);
+
   const deleteMeeting = async (meeting: Meeting) => {
     const busyKey = `delete:${meeting.id}`;
     Alert.alert(
@@ -1331,8 +1383,9 @@ export default function MeetingCallScreen() {
               const response = await apiClient.deleteMeeting(meeting.id);
               
               if (response.success) {
-                Alert.alert('Success', 'Meeting deleted successfully');
-                loadMeetings(); // Refresh the list
+                removeMeetingFromLocalList(meeting);
+                Toast.show({ type: 'success', text1: 'Meeting deleted successfully' });
+                void loadMeetings({ silent: true });
               } else if (response.requires_confirmation) {
                 // Show confirmation dialog for meetings with assets
                 Alert.alert(
@@ -1348,8 +1401,12 @@ export default function MeetingCallScreen() {
                         try {
                           const confirmResponse = await apiClient.deleteMeeting(meeting.id, true);
                           if (confirmResponse.success) {
-                            Alert.alert('Success', 'Meeting and all assets deleted successfully');
-                            loadMeetings(); // Refresh the list
+                            removeMeetingFromLocalList(meeting);
+                            Toast.show({
+                              type: 'success',
+                              text1: 'Meeting and all assets deleted successfully',
+                            });
+                            void loadMeetings({ silent: true });
                           } else {
                             Alert.alert('Error', confirmResponse.message || 'Failed to delete meeting');
                           }
@@ -1391,8 +1448,9 @@ export default function MeetingCallScreen() {
             try {
               const res = await apiClient.dismissMeetingFromList(meeting.id);
               if (res.success) {
+                removeMeetingFromLocalList(meeting);
                 Toast.show({ type: 'success', text1: 'Meeting removed from your list' });
-                await loadMeetings({ silent: true });
+                void loadMeetings({ silent: true });
               } else {
                 Alert.alert('Error', res.message || 'Could not remove meeting');
               }
@@ -2095,7 +2153,7 @@ export default function MeetingCallScreen() {
       style={dynamicStyles.meetingCard}
       onPress={() => {
         if (isJoining) return;
-        joinMeeting(item);
+        void showMeetingInfo(item);
       }}
       onLongPress={() => {
         if (isJoining) return;

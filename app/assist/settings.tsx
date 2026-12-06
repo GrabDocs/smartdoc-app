@@ -267,12 +267,16 @@ export default function AssistSettingsScreen() {
               padding: 12,
               borderRadius: 12,
               borderWidth: 1,
-              borderColor: '#FCD34D',
-              backgroundColor: '#FFFBEB',
+              borderColor: colors.isDark ? '#92400E' : '#FCD34D',
+              backgroundColor: colors.isDark ? '#451A03' : '#FFFBEB',
             }}
           >
-            <Text style={{ color: '#92400E', fontWeight: '700', marginBottom: 4 }}>You’re offline</Text>
-            <Text style={{ color: '#92400E', fontSize: 13 }}>
+            <Text
+              style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontWeight: '700', marginBottom: 4 }}
+            >
+              You’re offline
+            </Text>
+            <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontSize: 13 }}>
               {setupCompleted
                 ? 'Showing the last known Assist setup. Archive progress may be out of date until you reconnect.'
                 : 'Connect to the internet to load Assist settings.'}
@@ -304,8 +308,20 @@ export default function AssistSettingsScreen() {
               padding: 12,
               borderRadius: 12,
               borderWidth: 1,
-              borderColor: connectionPills.some((p) => p.tone === 'warn') ? '#FDE68A' : '#A7F3D0',
-              backgroundColor: connectionPills.some((p) => p.tone === 'warn') ? '#FFFBEB' : '#ECFDF5',
+              borderColor: connectionPills.some((p) => p.tone === 'warn')
+                ? colors.isDark
+                  ? '#92400E'
+                  : '#FDE68A'
+                : colors.isDark
+                  ? '#065F46'
+                  : '#A7F3D0',
+              backgroundColor: connectionPills.some((p) => p.tone === 'warn')
+                ? colors.isDark
+                  ? '#451A03'
+                  : '#FFFBEB'
+                : colors.isDark
+                  ? '#022C22'
+                  : '#ECFDF5',
             }}
           >
             <View style={styles.statusRow}>
@@ -314,12 +330,29 @@ export default function AssistSettingsScreen() {
                   <Ionicons
                     name={p.tone === 'ok' ? 'checkmark-circle' : 'warning'}
                     size={14}
-                    color={p.tone === 'ok' ? '#16a34a' : '#D97706'}
+                    color={
+                      p.tone === 'ok'
+                        ? colors.isDark
+                          ? '#4ADE80'
+                          : '#16a34a'
+                        : colors.isDark
+                          ? '#FBBF24'
+                          : '#D97706'
+                    }
                   />
                   <Text
                     style={[
                       styles.statusOnText,
-                      p.tone === 'warn' ? { color: '#D97706' } : null,
+                      {
+                        color:
+                          p.tone === 'warn'
+                            ? colors.isDark
+                              ? '#FBBF24'
+                              : '#D97706'
+                            : colors.isDark
+                              ? '#4ADE80'
+                              : '#16a34a',
+                      },
                     ]}
                   >
                     {p.label}
@@ -328,11 +361,35 @@ export default function AssistSettingsScreen() {
               ))}
             </View>
             {syncSummary ? (
-              <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 8 }}>
+              <Text
+                style={{
+                  color: connectionPills.some((p) => p.tone === 'warn')
+                    ? colors.isDark
+                      ? '#FDE68A'
+                      : '#92400E'
+                    : colors.isDark
+                      ? '#A7F3D0'
+                      : colors.textSecondary,
+                  fontSize: 13,
+                  marginTop: 8,
+                }}
+              >
                 {syncSummary}
               </Text>
             ) : (
-              <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 8 }}>
+              <Text
+                style={{
+                  color: connectionPills.some((p) => p.tone === 'warn')
+                    ? colors.isDark
+                      ? '#FDE68A'
+                      : '#92400E'
+                    : colors.isDark
+                      ? '#A7F3D0'
+                      : colors.textSecondary,
+                  fontSize: 13,
+                  marginTop: 8,
+                }}
+              >
                 Mailbox is bound to Assist. Archive import and live sync run in the background.
               </Text>
             )}
@@ -707,14 +764,21 @@ export default function AssistSettingsScreen() {
             paddingHorizontal: 14,
             borderRadius: 12,
             borderWidth: 1,
-            borderColor: '#FCD34D',
-            backgroundColor: '#FFFBEB',
+            borderColor: colors.isDark ? '#92400E' : '#FCD34D',
+            backgroundColor: colors.isDark ? '#451A03' : '#FFFBEB',
             flexDirection: 'row',
             alignItems: 'center',
             gap: 12,
           }}
         >
-          <Text style={{ color: '#92400E', fontWeight: '700', fontSize: 13, flex: 1 }}>
+          <Text
+            style={{
+              color: colors.isDark ? '#FEF3C7' : '#92400E',
+              fontWeight: '700',
+              fontSize: 13,
+              flex: 1,
+            }}
+          >
             Unsaved schedule changes
           </Text>
           <TouchableOpacity onPress={discardScheduleDraft} hitSlop={8}>

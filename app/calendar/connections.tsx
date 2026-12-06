@@ -16,9 +16,11 @@ import {
   type CalendarProvider,
 } from '../../services/calendarApi';
 import {
+  calendarConnectionNeedsReconnect,
   calendarConnectionProvider,
   canConnectMoreCalendarProviders,
   connectionDisplayLabel,
+  firstCalendarConnectionNeedingReconnect,
 } from '../../utils/calendarConnections';
 import { CalendarOAuthWebView } from './_components/CalendarOAuthWebView';
 import { ConnectCalendarModal } from './_components/ConnectCalendarModal';
@@ -49,7 +51,15 @@ export default function CalendarConnectionsScreen() {
     (async () => {
       setLoading(true);
       try {
-        await load();
+        const c = await calendarConnections();
+        if (cancelled) return;
+        setList(c);
+        const dead = firstCalendarConnectionNeedingReconnect(c);
+        const provider = dead ? calendarConnectionProvider(dead) : null;
+        if (provider) {
+          setOauthProvider(provider);
+          setOauthOpen(true);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -57,7 +67,7 @@ export default function CalendarConnectionsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, []);
 
   const hasGoogle = useMemo(() => list.some((c) => calendarConnectionProvider(c) === 'google'), [list]);
   const hasMicrosoft = useMemo(
@@ -163,6 +173,12 @@ export default function CalendarConnectionsScreen() {
               Alert.alert('Error', e?.response?.data?.error || '');
             }
           }}
+          onReconnect={(connection) => {
+            if (!calendarConnectionNeedsReconnect(connection)) return;
+            const provider = calendarConnectionProvider(connection);
+            if (!provider) return;
+            openOAuth(provider);
+          }}
           onDisconnect={(connection) => {
             const label = connectionDisplayLabel(connection);
             Alert.alert(
@@ -206,15 +222,28 @@ export default function CalendarConnectionsScreen() {
                 spinnerColor="#007AFF"
                 disabled={cardBusyId != null}
                 onPress={async () => {
+                  if (calendarConnectionNeedsReconnect(c)) {
+                    const provider = calendarConnectionProvider(c);
+                    if (provider) openOAuth(provider);
+                    return;
+                  }
                   try {
                     await calendarResetConnection(Number(c.id));
                     await load();
                   } catch (e: any) {
+                    const requiresReconnect = e?.response?.data?.requires_reconnect;
+                    if (requiresReconnect) {
+                      const provider = calendarConnectionProvider(c);
+                      if (provider) openOAuth(provider);
+                      return;
+                    }
                     Alert.alert('Error', e?.response?.data?.error || '');
                   }
                 }}
               >
-                <Text style={{ color: '#007AFF' }}>Resume / reset</Text>
+                <Text style={{ color: '#007AFF' }}>
+                  {calendarConnectionNeedsReconnect(c) ? 'Reconnect' : 'Resume / reset'}
+                </Text>
               </FeedbackTouchable>
               <FeedbackTouchable
                 spinnerColor="#ef4444"

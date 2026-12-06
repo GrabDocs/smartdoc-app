@@ -126,6 +126,20 @@ export default function AssistCallsScreen() {
   const healthy = health?.status === 'Healthy';
   const needsAttention =
     health?.status === 'Needs attention' || health?.status === 'Not configured';
+  const bannerTitle = colors.isDark
+    ? healthy
+      ? '#D1FAE5'
+      : needsAttention
+        ? '#FEF3C7'
+        : colors.text
+    : colors.text;
+  const bannerMuted = colors.isDark
+    ? healthy
+      ? '#A7F3D0'
+      : needsAttention
+        ? '#FDE68A'
+        : colors.textSecondary
+    : colors.textSecondary;
 
   const placeOutbound = async () => {
     const to = dialTo.trim();
@@ -161,8 +175,28 @@ export default function AssistCallsScreen() {
           style={[
             styles.healthCard,
             {
-              borderColor: healthy ? '#A7F3D0' : needsAttention ? '#FDE68A' : colors.border,
-              backgroundColor: healthy ? '#ECFDF5' : needsAttention ? '#FFFBEB' : colors.card,
+              borderColor: colors.isDark
+                ? healthy
+                  ? '#065F46'
+                  : needsAttention
+                    ? '#92400E'
+                    : colors.border
+                : healthy
+                  ? '#A7F3D0'
+                  : needsAttention
+                    ? '#FDE68A'
+                    : colors.border,
+              backgroundColor: colors.isDark
+                ? healthy
+                  ? '#022C22'
+                  : needsAttention
+                    ? '#451A03'
+                    : colors.card
+                : healthy
+                  ? '#ECFDF5'
+                  : needsAttention
+                    ? '#FFFBEB'
+                    : colors.card,
             },
           ]}
         >
@@ -172,19 +206,19 @@ export default function AssistCallsScreen() {
             ) : needsAttention ? (
               <Ionicons name="warning" size={20} color="#D97706" />
             ) : null}
-            <Text style={{ fontWeight: '700', color: colors.text }}>
+            <Text style={{ fontWeight: '700', color: bannerTitle }}>
               {healthy ? 'Calls is set up' : `Status: ${health.status}`}
             </Text>
           </View>
           {health.phone ? (
             <>
-              <Text style={{ color: colors.textSecondary, marginTop: 8, fontSize: 12 }}>
+              <Text style={{ color: bannerMuted, marginTop: 8, fontSize: 12 }}>
                 GrabDocs capture number
               </Text>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 18, marginTop: 2 }}>
+              <Text style={{ color: bannerTitle, fontWeight: '700', fontSize: 18, marginTop: 2 }}>
                 {health.phone}
               </Text>
-              <Text style={{ color: colors.textSecondary, marginTop: 4, fontSize: 12 }}>
+              <Text style={{ color: bannerMuted, marginTop: 4, fontSize: 12 }}>
                 Forward your personal number here. Open setup instructions for eSIM and forwarding steps.
               </Text>
               <View style={{ flexDirection: 'row', gap: 16, marginTop: 8 }}>
@@ -202,22 +236,34 @@ export default function AssistCallsScreen() {
               </View>
             </>
           ) : health.status !== 'Disabled' ? (
-            <Text style={{ color: colors.textSecondary, marginTop: 4, fontSize: 12 }}>
+            <Text style={{ color: bannerMuted, marginTop: 4, fontSize: 12 }}>
               No capture number yet. An admin must assign one before you can forward calls.
             </Text>
           ) : null}
           {healthy ? (
-            <Text style={{ color: '#047857', marginTop: 8, fontSize: 13 }}>
+            <Text style={{ color: colors.isDark ? '#6EE7B7' : '#047857', marginTop: 8, fontSize: 13 }}>
               {health.message || 'Capture number, forwarding, and a recent ring check are in place.'}
             </Text>
           ) : health.message ? (
-            <Text style={{ color: needsAttention ? '#92400E' : colors.textSecondary, marginTop: 8 }}>
+            <Text
+              style={{
+                color: needsAttention ? (colors.isDark ? '#FDE68A' : '#92400E') : colors.textSecondary,
+                marginTop: 8,
+              }}
+            >
               {health.message}
             </Text>
           ) : null}
           {health.status !== 'Disabled' && health.phone && !healthy ? (
             <TouchableOpacity onPress={() => void placeTestCall()} disabled={testing}>
-              <Text style={{ color: '#B45309', fontWeight: '700', marginTop: 8, opacity: testing ? 0.5 : 1 }}>
+              <Text
+                style={{
+                  color: colors.isDark ? '#FBBF24' : '#B45309',
+                  fontWeight: '700',
+                  marginTop: 8,
+                  opacity: testing ? 0.5 : 1,
+                }}
+              >
                 {testing ? 'Waiting for test call…' : 'Re-test'}
               </Text>
             </TouchableOpacity>
