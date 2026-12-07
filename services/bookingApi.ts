@@ -89,6 +89,18 @@ export async function bookingRequestReschedule(
   return response.data;
 }
 
+export async function bookingSendLinkEmail(typeId: number, emails: string[], message?: string) {
+  const response = await client().post(`/api/v1/booking/event-types/${typeId}/send-email`, {
+    recipient_emails: emails,
+    message: message || '',
+  });
+  const failed = Array.isArray(response.data?.failed_emails) ? response.data.failed_emails : [];
+  if (failed.length) {
+    throw new Error(`Could not send to ${failed.join(', ')}`);
+  }
+  return response.data;
+}
+
 export async function bookingListForCalendarEvent(eventId: number) {
   const response = await client().get(`/api/v1/booking/calendar-events/${eventId}/bookings`);
   return response.data;

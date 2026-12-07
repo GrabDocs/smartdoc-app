@@ -198,6 +198,7 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
   }, [snapshot?.phoneVerification?.required, snapshot?.phoneVerification?.phoneNumber]);
   const showLink = !!adapter?.getShareUrl && !!snapshot?.shareUrl;
   const showEmail = !!adapter?.sendLinkEmail && !!snapshot?.shareUrl;
+  const showSystemShare = showLink && adapter?.systemShare !== false && Platform.OS !== 'web';
 
   const showCopyNote = (message: string) => {
     if (copyNoteTimer.current) clearTimeout(copyNoteTimer.current);
@@ -442,7 +443,7 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
                 <TouchableOpacity style={styles.row} onPress={() => setManage(true)}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.name}>Manage access</Text>
-                    <Text style={styles.detail}>Who can use this</Text>
+                    <Text style={styles.detail}>{snapshot?.accessSummary || 'Who can use this'}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
                 </TouchableOpacity>
@@ -610,7 +611,7 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
                   <TouchableOpacity onPress={() => void copyLink()} style={styles.button}>
                     <Text style={styles.buttonText}>Copy link</Text>
                   </TouchableOpacity>
-                  {Platform.OS !== 'web' ? (
+                  {showSystemShare ? (
                     <TouchableOpacity onPress={() => void sendLink()} disabled={!!pending} style={styles.button}>
                       <Text style={styles.buttonText}>Send link</Text>
                     </TouchableOpacity>
@@ -619,7 +620,7 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
               ) : null}
               {showEmail ? (
                 <View>
-                  <Text style={styles.name}>Email the link</Text>
+                  <Text style={styles.name}>{showSystemShare ? 'Email the link' : 'Send the link'}</Text>
                   <TextInput
                     value={emailDraft}
                     onChangeText={(value) => {
@@ -646,7 +647,9 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
                     }}
                   />
                   <Text style={[styles.detail, styles.emailHint]}>
-                    Separate multiple addresses with commas or new lines.
+                    {showSystemShare
+                      ? 'Separate multiple addresses with commas or new lines.'
+                      : 'GrabDocs emails the link. Separate addresses with commas or new lines.'}
                   </Text>
                 </View>
               ) : null}
@@ -668,7 +671,9 @@ export default function ShareAccessSheet({ visible, adapter, onClose, listedFile
                   })
                 }
               >
-                <Text style={styles.emailButtonText}>{pending === 'email' ? 'Sending…' : 'Email link'}</Text>
+                <Text style={styles.emailButtonText}>
+                  {pending === 'email' ? 'Sending…' : showSystemShare ? 'Email link' : 'Send link'}
+                </Text>
               </TouchableOpacity>
             </View>
           ) : null}

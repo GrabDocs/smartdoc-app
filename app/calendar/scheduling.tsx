@@ -67,7 +67,7 @@ const DAY_LABELS: Record<(typeof DAYS)[number], string> = {
   sat: 'Sat',
   sun: 'Sun',
 };
-const INTERVALS = [15, 30, 60];
+const INTERVALS = [15, 30, 45, 60];
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_GUEST_FILES = 5;
 
@@ -1357,29 +1357,27 @@ export default function CalendarSchedulingScreen() {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Booking rules</Text>
           <View style={styles.grid}>
-            <View style={styles.pair}>
-              <View style={styles.pairField}>
-                <Text style={styles.label}>Timezone</Text>
-                <View style={[styles.pickerField, styles.inputDisabled]}>
-                  <Text style={styles.pickerValue} numberOfLines={1}>{timezone}</Text>
-                </View>
+            <View style={styles.field}>
+              <Text style={styles.label}>Timezone</Text>
+              <View style={[styles.pickerField, styles.inputDisabled]}>
+                <Text style={styles.pickerValue} numberOfLines={1}>{timezone}</Text>
               </View>
-              <View style={styles.pairField}>
-                <Text style={styles.label}>Offer starts every</Text>
-                <View style={styles.chipRow}>
-                  {INTERVALS.map((minutes) => {
-                    const on = interval === String(minutes);
-                    return (
-                      <TouchableOpacity
-                        key={minutes}
-                        style={[styles.chip, on && styles.chipOn]}
-                        onPress={() => setInterval(String(minutes))}
-                      >
-                        <Text style={[styles.chipText, on && styles.chipTextOn]}>{minutes}m</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+            </View>
+            <View style={[styles.field, { width: '100%' }]}>
+              <Text style={styles.label}>Offer starts every</Text>
+              <View style={styles.chipRow}>
+                {INTERVALS.map((minutes) => {
+                  const on = interval === String(minutes);
+                  return (
+                    <TouchableOpacity
+                      key={minutes}
+                      style={[styles.chip, on && styles.chipOn]}
+                      onPress={() => setInterval(String(minutes))}
+                    >
+                      <Text style={[styles.chipText, on && styles.chipTextOn]}>{minutes}m</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
             <View style={styles.field}>
@@ -1456,11 +1454,11 @@ export default function CalendarSchedulingScreen() {
 
         <View style={styles.card}>
           <View style={styles.hoursActions}>
-            <TouchableOpacity style={styles.button} onPress={() => void saveHours()} disabled={savingHours}>
-              <Text style={styles.buttonText}>{savingHours ? 'Saving…' : 'Save schedule'}</Text>
+            <TouchableOpacity style={[styles.button, styles.hoursAction]} onPress={() => void saveHours()} disabled={savingHours}>
+              <Text style={styles.buttonText} numberOfLines={1}>{savingHours ? 'Saving…' : 'Save schedule'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.secondaryButton} onPress={() => setPreviewOpen(true)}>
-              <Text style={styles.secondaryButtonText}>Preview guest calendar</Text>
+            <TouchableOpacity style={[styles.secondaryButton, styles.hoursAction]} onPress={() => setPreviewOpen(true)}>
+              <Text style={styles.secondaryButtonText} numberOfLines={1}>Preview calendar</Text>
             </TouchableOpacity>
           </View>
           <Text style={styles.unavailable}>
@@ -2177,7 +2175,8 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
     conflictTextBlocking: { color: colors.isDark ? '#fecaca' : '#991b1b' },
     conflictDates: { fontSize: 14, lineHeight: 20, color: colors.textSecondary, marginTop: 4 },
     healthRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-    hoursActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+    hoursActions: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 4 },
+    hoursAction: { flex: 1, alignItems: 'center', alignSelf: 'auto', paddingHorizontal: 8 },
     secondaryButton: {
       borderWidth: 1,
       borderColor: colors.border,
@@ -2187,7 +2186,7 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
       alignSelf: 'flex-start',
       backgroundColor: colors.card,
     },
-    secondaryButtonText: { color: colors.text, fontSize: 16, fontWeight: '600' },
+    secondaryButtonText: { color: colors.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },
     previewModalCard: {
       width: '100%',
       maxWidth: 520,
@@ -2227,7 +2226,7 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
     chipTextOn: { color: '#2563eb', fontWeight: '700' },
     button: { backgroundColor: '#2563eb', borderRadius: 10, paddingVertical: 12, paddingHorizontal: 16, alignSelf: 'flex-start' },
     buttonDisabled: { opacity: 0.5 },
-    buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+    buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', textAlign: 'center' },
     slugError: { fontSize: 14, lineHeight: 20, color: '#dc2626' },
     pickerField: {
       flexDirection: 'row',

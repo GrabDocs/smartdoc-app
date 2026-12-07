@@ -1,6 +1,6 @@
 import { FRONTEND_URL } from '../../constants/Config';
 import { apiService } from '../../services/api';
-import { bookingListEventTypes, bookingUpdateEventType } from '../../services/bookingApi';
+import { bookingListEventTypes, bookingSendLinkEmail } from '../../services/bookingApi';
 import { isValidEmail } from '../../utils/emailValidation';
 import { buildUploadLinkUrl, getFullPublicUploadUrl } from '../../utils/uploadLinkHelpers';
 import type { ShareAccessAdapter, ShareAccessSnapshot, ShareRecipient } from './types';
@@ -172,7 +172,7 @@ export function createIntakeShareAdapter(intakeId: number): ShareAccessAdapter {
   };
 }
 
-/** Booking page active state and the scheduling facts the event type already stores. */
+/** Share an active booking link. Inactive pages have nothing to copy or send. */
 export function createBookingShareAdapter(eventTypeId: number): ShareAccessAdapter {
   const load = async () => {
     const response = await bookingListEventTypes();
@@ -182,52 +182,33 @@ export function createBookingShareAdapter(eventTypeId: number): ShareAccessAdapt
       slug?: string;
       public_path?: string;
       active?: boolean;
-      duration_minutes?: number;
-      kind?: string;
-      seat_limit?: number | null;
-      add_reach_link?: boolean;
-      custom_meeting_url?: string | null;
-      form_id?: number | null;
     }[];
     const eventType = types.find((item) => item.id === eventTypeId);
     if (!eventType) throw new Error('Booking page not found.');
     return eventType;
   };
+  const shareUrlFor = (eventType: { active?: boolean; public_path?: string }) =>
+    eventType.active === false || !eventType.public_path ? null : `${FRONTEND_URL}${eventType.public_path}`;
   return {
     async getState() {
       const eventType = await load();
-      const kind = eventType.kind === 'group' ? `Group · ${eventType.seat_limit || 1} seats` : 'One-on-one';
-      const reach = eventType.add_reach_link
-        ? 'Reach link on.'
-        : eventType.custom_meeting_url
-          ? 'Custom meeting link.'
-          : 'No meeting link.';
+      const shareUrl = shareUrlFor(eventType);
       return {
         title: eventType.name || 'Booking page',
         people: null,
-        choices: [
-          {
-            id: 'active',
-            label: 'Booking page',
-            detail: `${eventType.duration_minutes || 0} minutes · ${kind}. ${reach}`,
-            value: eventType.active === false ? 'inactive' : 'active',
-            options: [
-              { id: 'active', label: 'Active' },
-              { id: 'inactive', label: 'Inactive', confirm: 'Deactivate this booking page?' },
-            ],
-          },
-        ],
-        shareUrl: eventType.active === false || !eventType.public_path ? null : `${FRONTEND_URL}${eventType.public_path}`,
+        choices: null,
+        shareUrl,
+        readOnlyNote: shareUrl
+          ? undefined
+          : 'This booking page is off, so the link cannot be copied or sent. Activate the event to share it.',
       };
     },
-    async setChoice(_choiceId, optionId) {
-      const eventType = await load();
-      await bookingUpdateEventType(eventTypeId, { active: optionId === 'active', name: eventType.name, slug: eventType.slug });
-    },
     async getShareUrl() {
-      const eventType = await load();
-      if (eventType.active === false || !eventType.public_path) return null;
-      return `${FRONTEND_URL}${eventType.public_path}`;
+      return shareUrlFor(await load());
+    },
+    systemShare: false,
+    async sendLinkEmail(emails, message) {
+      await bookingSendLinkEmail(eventTypeId, emails, message);
     },
   };
 }

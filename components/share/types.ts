@@ -32,6 +32,8 @@ export type ShareAccessSnapshot = {
   choices: ShareChoice[] | null;
   /** Null means no usable URL. Distinct from a restricted link that still has a URL. */
   shareUrl: string | null;
+  /** Subtitle on the Manage access row. Defaults to who can use the item. */
+  accessSummary?: string;
   /** Null when this resource has no phone check. One phone covers every file on the link. */
   phoneVerification?: { required: boolean; phoneNumber: string } | null;
 };
@@ -54,6 +56,11 @@ export type ShareAccessAdapter = {
   setChoice?: (choiceId: string, optionId: string) => Promise<void>;
   setPhoneVerification?: (required: boolean, phoneNumber: string) => Promise<void>;
   getShareUrl?: () => Promise<string | null>;
+  /**
+   * When false, Send link stays in the app and emails the link.
+   * Omitted adapters still offer the system share sheet.
+   */
+  systemShare?: boolean;
   sendLinkEmail?: (emails: string[], message?: string) => Promise<void>;
 };
 
