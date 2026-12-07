@@ -1449,7 +1449,7 @@ export default function CalendarHomeScreen() {
             accessibilityRole="button"
             style={styles.headerIconBtn}
           >
-            <AppHeaderIcon name="link-outline" color={colors.tint ?? '#007AFF'} />
+            <AppHeaderIcon name="time-outline" color={colors.tint ?? '#007AFF'} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={openCreateChooser}

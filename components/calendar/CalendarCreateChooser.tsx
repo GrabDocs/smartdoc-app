@@ -136,7 +136,7 @@ export default function CalendarCreateChooser({
               accessibilityLabel="Booking page"
             >
               <View style={[styles.optionIcon, { backgroundColor: '#EDE9FE' }]}>
-                <Ionicons name="link-outline" size={24} color="#6D28D9" />
+                <Ionicons name="time-outline" size={24} color="#6D28D9" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.optionTitle}>Booking page</Text>
