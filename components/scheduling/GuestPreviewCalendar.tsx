@@ -183,7 +183,7 @@ export default function GuestPreviewCalendar({
         accessibilityLabel="Event type to preview"
       >
         <Text style={styles.dropdownText} numberOfLines={1}>{selectedLabel}</Text>
-        <Ionicons name="chevron-down" size={16} color={colors.textSecondary} />
+        <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
       </TouchableOpacity>
       <AdaptiveListPickerModal
         visible={typePickerOpen}
@@ -211,7 +211,7 @@ export default function GuestPreviewCalendar({
       </AdaptiveListPickerModal>
       <View style={styles.statusRow}>
         {loading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-        <Text style={styles.muted}>
+        <Text style={[styles.muted, { flex: 1 }]}>
           {loading
             ? 'Loading what guests see…'
             : `${slotsByDay.size} day${slotsByDay.size === 1 ? '' : 's'} with times this month · ${timezone}`}
@@ -280,7 +280,7 @@ export default function GuestPreviewCalendar({
 
 function createStyles(colors: ReturnType<typeof useThemeColors>) {
   return StyleSheet.create({
-    muted: { fontSize: 12, color: colors.textSecondary },
+    muted: { fontSize: 14, lineHeight: 20, color: colors.textSecondary },
     dropdown: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -290,44 +290,44 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
       borderColor: colors.border,
       borderRadius: 8,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: 12,
       marginBottom: 8,
       backgroundColor: colors.card,
     },
-    dropdownText: { flex: 1, fontSize: 14, color: colors.text, fontWeight: '500' },
+    dropdownText: { flex: 1, fontSize: 16, color: colors.text, fontWeight: '500' },
     pickerItem: { paddingHorizontal: 16, paddingVertical: 12 },
     pickerItemSelected: { backgroundColor: colors.isDark ? 'rgba(59,130,246,0.2)' : '#eff6ff' },
-    pickerItemText: { fontSize: 15, color: colors.text },
+    pickerItemText: { fontSize: 16, color: colors.text },
     pickerItemTextSelected: { fontWeight: '600', color: colors.isDark ? '#bfdbfe' : '#1d4ed8' },
     statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-    problem: { fontSize: 12, color: colors.isDark ? '#fecaca' : '#991b1b', marginBottom: 6 },
+    problem: { fontSize: 14, lineHeight: 20, color: colors.isDark ? '#fecaca' : '#991b1b', marginBottom: 8 },
     monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-    navButton: { paddingHorizontal: 12, paddingVertical: 4, borderWidth: 1, borderColor: colors.border, borderRadius: 6 },
+    navButton: { paddingHorizontal: 14, paddingVertical: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 8 },
     navButtonDisabled: { opacity: 0.4 },
-    navText: { fontSize: 16, color: colors.text },
+    navText: { fontSize: 20, color: colors.text },
     navTextDisabled: { color: colors.textSecondary },
-    monthLabel: { fontSize: 14, fontWeight: '600', color: colors.text },
-    limitHint: { fontSize: 11, color: colors.textSecondary, marginBottom: 6 },
+    monthLabel: { fontSize: 16, fontWeight: '600', color: colors.text },
+    limitHint: { fontSize: 14, lineHeight: 20, color: colors.textSecondary, marginBottom: 8 },
     grid: { flexDirection: 'row', flexWrap: 'wrap' },
-    cell: { width: `${100 / 7}%` as `${number}%`, alignItems: 'center', paddingVertical: 2 },
-    weekday: { fontSize: 11, color: colors.textSecondary, textAlign: 'center' },
-    dayInner: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+    cell: { width: `${100 / 7}%` as `${number}%`, alignItems: 'center', paddingVertical: 3 },
+    weekday: { fontSize: 13, color: colors.textSecondary, textAlign: 'center' },
+    dayInner: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
     dayOpen: { backgroundColor: colors.isDark ? 'rgba(59,130,246,0.25)' : '#eff6ff' },
     dayActive: { backgroundColor: colors.primary },
-    dayText: { fontSize: 13, color: colors.textSecondary },
+    dayText: { fontSize: 15, color: colors.textSecondary },
     dayOut: { opacity: 0.35 },
     dayOpenText: { color: colors.isDark ? '#bfdbfe' : '#1d4ed8', fontWeight: '600' },
     dayActiveText: { color: '#fff' },
-    dayHeading: { fontSize: 12, fontWeight: '600', color: colors.text, marginTop: 8 },
-    times: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+    dayHeading: { fontSize: 15, fontWeight: '600', color: colors.text, marginTop: 10 },
+    times: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
     time: {
-      fontSize: 12,
+      fontSize: 15,
       color: colors.text,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
     },
     dim: { opacity: 0.6 },
   });

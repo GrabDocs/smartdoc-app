@@ -96,25 +96,25 @@ export default function RescheduleReminderField({
       >
         <Ionicons
           name={enabled && window ? 'checkbox' : 'square-outline'}
-          size={20}
+          size={22}
           color={enabled && window ? '#2563eb' : secondaryColor}
         />
-        <Text style={{ color: textColor, flex: 1 }}>
+        <Text style={{ color: textColor, flex: 1, fontSize: 16, lineHeight: 22 }}>
           Remind them if they haven't rebooked
         </Text>
       </TouchableOpacity>
       {!window ? (
-        <Text style={{ color: secondaryColor, fontSize: 12, marginTop: 4 }}>
+        <Text style={{ color: secondaryColor, fontSize: 14, lineHeight: 20, marginTop: 6 }}>
           This appointment is too soon to schedule a reminder.
         </Text>
       ) : enabled ? (
         <View style={{ marginTop: 8 }}>
           <TouchableOpacity onPress={chooseTime} disabled={disabled} accessibilityRole="button">
-            <Text style={{ color: '#2563eb' }}>
+            <Text style={{ color: '#2563eb', fontSize: 16 }}>
               {value ? value.toLocaleString() : 'Choose a time'}
             </Text>
           </TouchableOpacity>
-          <Text style={{ color: secondaryColor, fontSize: 12, marginTop: 4 }}>
+          <Text style={{ color: secondaryColor, fontSize: 14, lineHeight: 20, marginTop: 6 }}>
             Sent only if they still haven't picked a new time. Must be before the current appointment.
           </Text>
           {Platform.OS === 'ios' && iosOpen ? (

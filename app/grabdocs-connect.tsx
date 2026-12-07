@@ -1341,16 +1341,6 @@ export default function GrabdocsConnectScreen() {
               AI credits remaining: {sharedCreditsRemaining.toLocaleString()}
             </Text>
           ) : null}
-          <View style={[styles.panel, { borderColor: colors.border, marginTop: 4 }]}>
-            <Text style={[styles.panelTitle, { color: colors.text }]}>Where new files are saved</Text>
-            <Text style={[styles.noteSmall, { color: muted }]}>
-              Eligible new uploads still appear in GrabDocs; their bytes go to a GrabDocs folder on the
-              drive you choose, not GrabDocs storage. Sync imports, drafts, fillable forms, and files
-              of 100 MB or more stay in GrabDocs storage. Each workspace can use only one drive;
-              workspaces already using another connected drive are listed only there. Move shared files
-              to GrabDocs before you leave a workspace.
-            </Text>
-          </View>
         </View>
 
         {PROVIDER_ORDER.map((p) => renderCard(p))}

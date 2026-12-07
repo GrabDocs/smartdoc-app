@@ -1178,27 +1178,28 @@ export default function CalendarSchedulingScreen() {
                 const intervals = hours[day] || [];
                 const open = intervals.length > 0;
                 return (
-                  <View key={day} style={styles.dayRow}>
-                    <TouchableOpacity
-                      style={styles.dayToggle}
-                      onPress={() => {
-                        if (open) setDayIntervals(day, []);
-                        else setDayIntervals(day, [{ start: '09:00', end: '17:00' }]);
-                      }}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: open }}
-                      accessibilityLabel={`${DAY_LABELS[day]} available`}
-                    >
-                      <Ionicons
-                        name={open ? 'checkbox' : 'square-outline'}
-                        size={18}
-                        color={open ? '#2563eb' : colors.textSecondary}
-                      />
-                      <Text style={styles.dayLabel}>{DAY_LABELS[day]}</Text>
-                    </TouchableOpacity>
-                    {!open ? (
-                      <Text style={styles.unavailable}>Unavailable</Text>
-                    ) : (
+                  <View key={day} style={styles.dayBlock}>
+                    <View style={styles.dayHeader}>
+                      <TouchableOpacity
+                        style={styles.dayToggle}
+                        onPress={() => {
+                          if (open) setDayIntervals(day, []);
+                          else setDayIntervals(day, [{ start: '09:00', end: '17:00' }]);
+                        }}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: open }}
+                        accessibilityLabel={`${DAY_LABELS[day]} available`}
+                      >
+                        <Ionicons
+                          name={open ? 'checkbox' : 'square-outline'}
+                          size={22}
+                          color={open ? '#2563eb' : colors.textSecondary}
+                        />
+                        <Text style={styles.dayLabel}>{DAY_LABELS[day]}</Text>
+                      </TouchableOpacity>
+                      {!open ? <Text style={styles.unavailable}>Unavailable</Text> : null}
+                    </View>
+                    {open ? (
                       <View style={styles.intervalCol}>
                         {intervals.map((row, index) => (
                           <View key={`${day}-${index}`} style={styles.intervalRow}>
@@ -1226,7 +1227,7 @@ export default function CalendarSchedulingScreen() {
                               accessibilityLabel={`Remove ${DAY_LABELS[day]} hours`}
                               style={styles.removeBtn}
                             >
-                              <Ionicons name="close" size={16} color={colors.textSecondary} />
+                              <Ionicons name="close" size={20} color={colors.textSecondary} />
                             </TouchableOpacity>
                           </View>
                         ))}
@@ -1236,7 +1237,7 @@ export default function CalendarSchedulingScreen() {
                           <Text style={styles.link}>Add hours</Text>
                         </TouchableOpacity>
                       </View>
-                    )}
+                    ) : null}
                   </View>
                 );
               })}
@@ -1285,7 +1286,7 @@ export default function CalendarSchedulingScreen() {
                   const intervals = dateHours[dayKey] || [];
                   const closed = intervals.length === 0;
                   return (
-                    <View key={dayKey} style={[styles.dayRow, { marginTop: 10 }]}>
+                    <View key={dayKey} style={styles.dateBlock}>
                       <View style={styles.dateLabelRow}>
                         <Text style={styles.dayLabel}>{dayKey}</Text>
                         <TouchableOpacity
@@ -1298,7 +1299,7 @@ export default function CalendarSchedulingScreen() {
                           accessibilityLabel={`Remove ${dayKey} and all hours on that date`}
                           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                          <Ionicons name="trash-outline" size={16} color="#dc2626" />
+                          <Ionicons name="trash-outline" size={18} color="#dc2626" />
                         </TouchableOpacity>
                       </View>
                       {availabilityMode === 'weekly_with_overrides' ? (
@@ -1543,7 +1544,7 @@ export default function CalendarSchedulingScreen() {
               <Text style={styles.label}>Form</Text>
               <View style={styles.pickerField}>
                 <Text style={styles.pickerValue} numberOfLines={1}>{formTitle}</Text>
-                <Ionicons name="chevron-down" size={16} color={colors.textSecondary} />
+                <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
               </View>
             </TouchableOpacity>
           </View>
@@ -1559,7 +1560,7 @@ export default function CalendarSchedulingScreen() {
             >
               <Ionicons
                 name={addReach ? 'checkbox' : 'square-outline'}
-                size={20}
+                size={22}
                 color={addReach ? '#2563eb' : colors.textSecondary}
               />
               <Text style={[styles.checkLabel, styles.reachLabel]} numberOfLines={2}>
@@ -1575,7 +1576,7 @@ export default function CalendarSchedulingScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Files for guests"
               >
-                <Ionicons name="attach" size={16} color={colors.text} />
+                <Ionicons name="attach" size={18} color={colors.text} />
                 <Text style={styles.filesButtonText} numberOfLines={1}>
                   {uploadingFiles
                     ? 'Uploading…'
@@ -1625,7 +1626,9 @@ export default function CalendarSchedulingScreen() {
                 </View>
                 <Text style={styles.path} numberOfLines={1}>{item.public_path}</Text>
                 {item.form_problem ? (
-                  <Text style={styles.conflictTextBlocking}>Form {item.form_problem} — guests can't book</Text>
+                  <Text style={[styles.conflictText, styles.conflictTextBlocking]}>
+                    Form {item.form_problem} — guests can't book
+                  </Text>
                 ) : null}
                 <View style={styles.actionRow}>
                   <TouchableOpacity
@@ -2070,7 +2073,7 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
     },
     scrollHost: { flex: 1 },
     scroll: { flex: 1 },
-    body: { paddingHorizontal: 16, paddingBottom: 32, gap: 12 },
+    body: { paddingHorizontal: 16, paddingBottom: 32, gap: 14 },
     tabs: {
       flexDirection: 'row',
       marginHorizontal: 16,
@@ -2081,7 +2084,7 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
       borderColor: colors.border,
       backgroundColor: colors.isDark ? '#111827' : '#e5e7eb',
     },
-    tab: { flex: 1, alignItems: 'center', borderRadius: 8, paddingVertical: 8 },
+    tab: { flex: 1, alignItems: 'center', borderRadius: 8, paddingVertical: 10 },
     tabOn: {
       backgroundColor: colors.isDark ? colors.surface : '#ffffff',
       borderWidth: StyleSheet.hairlineWidth,
@@ -2097,91 +2100,94 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
         default: {},
       }),
     },
-    tabText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+    tabText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
     tabTextOn: { color: colors.text, fontWeight: '700' },
     card: {
       borderRadius: 12,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       backgroundColor: colors.surface,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 14,
+      gap: 12,
     },
-    sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
-    sectionHint: { fontSize: 11, color: colors.textSecondary, marginTop: -4 },
-    dayRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 3 },
-    dayToggle: { width: 62, flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 4 },
-    dayLabel: { fontSize: 13, fontWeight: '600', color: colors.text },
-    dateLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    unavailable: { fontSize: 12, color: colors.textSecondary, paddingTop: 5 },
-    intervalCol: { flex: 1, gap: 4 },
-    intervalRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    sectionTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+    sectionHint: { fontSize: 14, lineHeight: 20, color: colors.textSecondary },
+    dayBlock: { gap: 8, paddingVertical: 4 },
+    dayHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    dayToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    dayLabel: { fontSize: 16, fontWeight: '600', color: colors.text },
+    dateBlock: { gap: 8, marginTop: 12 },
+    dateLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    unavailable: { fontSize: 15, color: colors.textSecondary },
+    intervalCol: { gap: 8 },
+    intervalRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     time: {
-      width: 96,
+      flex: 1,
+      minWidth: 0,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 6,
-      paddingVertical: 4,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
       backgroundColor: colors.background,
       alignItems: 'center',
       justifyContent: 'center',
     },
     timeText: {
-      fontSize: 13,
+      fontSize: 16,
       color: colors.text,
       textAlign: 'center',
     },
-    dash: { fontSize: 12, color: colors.textSecondary },
-    removeBtn: { padding: 2 },
-    link: { color: '#2563eb', fontSize: 12, fontWeight: '600' },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    pair: { flexDirection: 'row', gap: 8, width: '100%' },
-    field: { width: '48%', flexGrow: 1, gap: 2 },
-    pairField: { flex: 1, minWidth: 0, gap: 2 },
-    label: { fontSize: 11, fontWeight: '600', color: colors.textSecondary },
+    dash: { fontSize: 16, color: colors.textSecondary },
+    removeBtn: { padding: 4 },
+    link: { color: '#2563eb', fontSize: 15, fontWeight: '600' },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+    pair: { flexDirection: 'row', gap: 12, width: '100%' },
+    field: { width: '48%', flexGrow: 1, gap: 6 },
+    pairField: { flex: 1, minWidth: 0, gap: 6 },
+    label: { fontSize: 14, fontWeight: '600', color: colors.text },
     input: {
-      borderWidth: StyleSheet.hairlineWidth,
+      borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-      fontSize: 14,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 16,
       color: colors.text,
       backgroundColor: colors.background,
     },
     inputDisabled: { opacity: 0.55 },
-    conflictHint: { fontSize: 11, color: '#b45309', marginTop: 2 },
+    conflictHint: { fontSize: 14, lineHeight: 20, color: '#b45309', marginTop: 4 },
     conflictList: { marginTop: 10, gap: 6 },
     topConflictBanner: { marginBottom: 12 },
     conflictBanner: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: '#f59e0b',
       backgroundColor: colors.isDark ? '#422006' : '#fffbeb',
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
     },
     conflictBannerBlocking: {
       borderColor: '#ef4444',
       backgroundColor: colors.isDark ? '#450a0a' : '#fef2f2',
     },
-    conflictText: { fontSize: 12, color: colors.isDark ? '#fde68a' : '#92400e' },
+    conflictText: { fontSize: 15, lineHeight: 21, color: colors.isDark ? '#fde68a' : '#92400e' },
     conflictTextBlocking: { color: colors.isDark ? '#fecaca' : '#991b1b' },
-    conflictDates: { fontSize: 11, color: colors.textSecondary, marginTop: 2 },
+    conflictDates: { fontSize: 14, lineHeight: 20, color: colors.textSecondary, marginTop: 4 },
     healthRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
     hoursActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
     secondaryButton: {
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 8,
-      paddingVertical: 8,
-      paddingHorizontal: 12,
+      borderRadius: 10,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
       alignSelf: 'flex-start',
       backgroundColor: colors.card,
     },
-    secondaryButtonText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+    secondaryButtonText: { color: colors.text, fontSize: 16, fontWeight: '600' },
     previewModalCard: {
       width: '100%',
       maxWidth: 520,
@@ -2191,70 +2197,68 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
       padding: 16,
     },
     previewModalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 8 },
-    previewModalTitleWrap: { flex: 1, minWidth: 0 },
+    previewModalTitleWrap: { flex: 1, minWidth: 0, gap: 4 },
     previewModalBody: { flexGrow: 0 },
-    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-    modeRow: { flexDirection: 'row', gap: 6, marginTop: 4 },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    modeRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
     modeChip: {
       flex: 1,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 6,
-      paddingVertical: 8,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 10,
       backgroundColor: colors.background,
       alignItems: 'center',
       justifyContent: 'center',
-      minHeight: 40,
+      minHeight: 64,
     },
-    modeChipText: { fontSize: 11, color: colors.text, textAlign: 'center', fontWeight: '600' },
+    modeChipText: { fontSize: 14, lineHeight: 18, color: colors.text, textAlign: 'center', fontWeight: '600' },
     chip: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
       backgroundColor: colors.background,
     },
     chipOn: { borderColor: '#2563eb', backgroundColor: colors.isDark ? '#1e3a5f' : '#eff6ff' },
-    chipText: { fontSize: 12, color: colors.text },
+    chipText: { fontSize: 15, color: colors.text },
     chipTextOn: { color: '#2563eb', fontWeight: '700' },
-    button: { backgroundColor: '#2563eb', borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12, alignSelf: 'flex-start' },
+    button: { backgroundColor: '#2563eb', borderRadius: 10, paddingVertical: 12, paddingHorizontal: 16, alignSelf: 'flex-start' },
     buttonDisabled: { opacity: 0.5 },
-    buttonText: { color: '#fff', fontSize: 13, fontWeight: '700' },
-    slugError: { fontSize: 11, color: '#dc2626' },
+    buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+    slugError: { fontSize: 14, lineHeight: 20, color: '#dc2626' },
     pickerField: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      borderWidth: StyleSheet.hairlineWidth,
+      gap: 6,
+      borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
       backgroundColor: colors.background,
     },
-    pickerValue: { flex: 1, fontSize: 14, color: colors.text },
+    pickerValue: { flex: 1, fontSize: 16, color: colors.text },
     reachFilesRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: 8,
+      gap: 12,
     },
-    filesField: { flexGrow: 0, flexShrink: 0, gap: 2, alignItems: 'flex-start' },
+    filesField: { gap: 6, alignItems: 'flex-start' },
     filesButton: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
       backgroundColor: colors.background,
     },
-    filesButtonText: { fontSize: 13, fontWeight: '600', color: colors.text },
+    filesButtonText: { fontSize: 15, fontWeight: '600', color: colors.text },
     checkRow: { flex: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0, paddingBottom: 4 },
-    reachLabel: { flex: 1, flexShrink: 1, fontSize: 14 },
+    reachLabel: { flex: 1, flexShrink: 1, fontSize: 16 },
     modalBackdrop: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.45)',
@@ -2264,51 +2268,51 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
     modalCard: {
       borderRadius: 12,
       backgroundColor: colors.surface,
-      padding: 14,
-      gap: 8,
+      padding: 16,
+      gap: 12,
     },
-    fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    fileName: { flex: 1, fontSize: 14, color: colors.text },
-    meetingField: { width: '100%', gap: 2 },
-    checkLabel: { fontSize: 13, color: colors.text },
-    listTitle: { fontSize: 14, fontWeight: '700', color: colors.text, marginTop: 2 },
-    empty: { fontSize: 13, color: colors.textSecondary },
-    typeHead: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-    typeName: { fontSize: 14, fontWeight: '700', color: colors.text, flexShrink: 1 },
+    fileRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    fileName: { flex: 1, fontSize: 16, color: colors.text },
+    meetingField: { width: '100%', gap: 6 },
+    checkLabel: { fontSize: 16, color: colors.text },
+    listTitle: { fontSize: 17, fontWeight: '700', color: colors.text, marginTop: 4 },
+    empty: { fontSize: 15, lineHeight: 22, color: colors.textSecondary },
+    typeHead: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    typeName: { fontSize: 17, fontWeight: '700', color: colors.text, flexShrink: 1 },
     badge: {
-      fontSize: 11,
+      fontSize: 13,
       color: colors.textSecondary,
       backgroundColor: colors.background,
       borderRadius: 8,
       overflow: 'hidden',
-      paddingHorizontal: 6,
-      paddingVertical: 1,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
     },
     badgeMuted: {
-      fontSize: 11,
+      fontSize: 13,
       color: '#b45309',
       backgroundColor: colors.isDark ? '#451a03' : '#fffbeb',
       borderRadius: 8,
       overflow: 'hidden',
-      paddingHorizontal: 6,
-      paddingVertical: 1,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
     },
-    path: { fontSize: 12, color: colors.textSecondary },
-    actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    path: { fontSize: 14, color: colors.textSecondary },
+    actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     action: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
     },
-    actionText: { fontSize: 12, fontWeight: '600', color: colors.text },
-    actionDanger: { fontSize: 12, fontWeight: '600', color: '#dc2626' },
-    actionSuccess: { fontSize: 12, fontWeight: '600', color: '#15803d' },
-    signupBox: { gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 6 },
-    signup: { gap: 1 },
-    signupName: { fontSize: 13, fontWeight: '600', color: colors.text },
-    signupMeta: { fontSize: 12, fontWeight: '400', color: colors.textSecondary },
+    actionText: { fontSize: 15, fontWeight: '600', color: colors.text },
+    actionDanger: { fontSize: 15, fontWeight: '600', color: '#dc2626' },
+    actionSuccess: { fontSize: 15, fontWeight: '600', color: '#15803d' },
+    signupBox: { gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 12 },
+    signup: { gap: 4 },
+    signupName: { fontSize: 16, fontWeight: '600', color: colors.text },
+    signupMeta: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: colors.textSecondary },
     pickerItem: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2317,6 +2321,6 @@ function createStyles(colors: ReturnType<typeof useThemeColors>) {
       paddingHorizontal: 4,
       gap: 8,
     },
-    pickerItemText: { flex: 1, fontSize: 15, color: colors.text },
+    pickerItemText: { flex: 1, fontSize: 16, color: colors.text },
   });
 }

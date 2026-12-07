@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { useNetworkState } from 'expo-network';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Dimensions,
     Keyboard,
     KeyboardAvoidingView,
     Modal,
@@ -58,12 +60,60 @@ import { isDeviceOfflineForCalendar } from '../../utils/calendarOffline';
 import { navigateJoinMeeting } from '../../utils/calendarReachJoin';
 import { calendarDisplayLocation, formatEventWhen, formatUtcIsoForDevice } from '../../utils/calendarTime';
 import { bookingRequestReschedule } from '../../services/bookingApi';
+import { composeMailboxEmail, emailApiError, emailSyncWorkspaceId } from '../../services/emailSyncApi';
 import RescheduleReminderField from '../../components/scheduling/RescheduleReminderField';
 
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import { truncateAppHeaderTitle } from '../../utils/chatTitleDisplay';
+import {
+    anchoredPopoverCardStyle,
+    anchoredPopoverOverlayStyle,
+    floatingDialogSurfaceStyle,
+} from '../../utils/dialogSurfaceStyles';
+
+type CalendarParticipantRow = {
+  id?: number;
+  email?: string;
+  name?: string;
+  status?: string;
+  is_organizer?: boolean;
+  participant_type?: string;
+  type?: string;
+  response_comment?: string | null;
+  responded_at?: string | null;
+  user_info?: {
+    username?: string;
+    email?: string;
+    first_name?: string;
+    last_name?: string;
+  };
+};
+
+function participantIsHost(
+  participant: { is_organizer?: boolean; email?: string },
+  organizerEmail?: string | null,
+): boolean {
+  if (participant.is_organizer) return true;
+  const email = (participant.email || '').trim().toLowerCase();
+  const organizer = (organizerEmail || '').trim().toLowerCase();
+  return !!email && email === organizer;
+}
+
+function participantAccountName(participant: CalendarParticipantRow): string | null {
+  const info = participant.user_info;
+  if (!info) return null;
+  const full = [info.first_name, info.last_name].filter(Boolean).join(' ').trim();
+  return full || (info.username || '').trim() || null;
+}
+
+function participantAttendanceLabel(participant: CalendarParticipantRow): string | null {
+  const raw = String(participant.participant_type || participant.type || '').trim().toLowerCase();
+  if (!raw || raw === 'required') return null;
+  if (raw === 'optional') return 'Optional';
+  return raw;
+}
 
 function CalendarResendInviteButton({
   eventId,
@@ -176,6 +226,10 @@ export default function CalendarEventDetailScreen() {
   const [requestRescheduleReminderAt, setRequestRescheduleReminderAt] = useState<Date | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState<number | null>(null);
+  const [participantMenu, setParticipantMenu] = useState<CalendarParticipantRow | null>(null);
+  const [participantMenuAnchor, setParticipantMenuAnchor] = useState<{ top: number; right: number } | null>(null);
+  const [participantInfo, setParticipantInfo] = useState<CalendarParticipantRow | null>(null);
+  const participantKebabRefs = useRef<Record<string, View | null>>({});
   const [kbInset, setKbInset] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
   const notesScrollRef = useRef<ScrollView>(null);
@@ -395,6 +449,17 @@ export default function CalendarEventDetailScreen() {
         rowBtn: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
         smallBtn: { flex: 1, padding: 10, borderRadius: 8, backgroundColor: colors.surface, alignItems: 'center' },
         label: { fontWeight: '600', color: colors.text, marginTop: 12 },
+        kebabBtn: { padding: 6, marginLeft: 4 },
+        menuItem: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+        },
+        menuText: { fontSize: 16, color: colors.text },
+        infoLabel: { fontSize: 12, color: colors.textSecondary, marginTop: 12 },
+        infoValue: { fontSize: 16, color: colors.text, marginTop: 2 },
         input: {
           borderWidth: 1,
           borderColor: colors.border,
@@ -476,6 +541,73 @@ export default function CalendarEventDetailScreen() {
       ]
     );
   }, [deviceOffline, performRemoveFromCalendar]);
+
+  const closeParticipantMenu = useCallback(() => {
+    setParticipantMenu(null);
+    setParticipantMenuAnchor(null);
+  }, []);
+
+  const openParticipantMenu = useCallback((rowKey: string, participant: CalendarParticipantRow) => {
+    const place = (x: number, y: number, w: number, h: number) => {
+      const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
+      const email = (participant.email || '').trim();
+      const menuH = (email ? 3 : 1) * 48;
+      const below = y + h + 6;
+      const top = below + menuH > screenHeight - 16 ? Math.max(8, y - menuH - 6) : below;
+      setParticipantMenuAnchor({ top, right: Math.max(8, screenWidth - x - w) });
+      setParticipantMenu(participant);
+    };
+    const node = participantKebabRefs.current[rowKey];
+    if (node) {
+      node.measureInWindow(place);
+      return;
+    }
+    const { width } = Dimensions.get('window');
+    place(width - 48, 160, 32, 32);
+  }, []);
+
+  const sendingEmailRef = useRef(false);
+  const sendParticipantEmail = useCallback(async (email: string) => {
+    if (sendingEmailRef.current) return;
+    sendingEmailRef.current = true;
+    closeParticipantMenu();
+    const subject = (event?.title || '').trim();
+    try {
+      const workspaceId = await emailSyncWorkspaceId();
+      const res = await composeMailboxEmail({
+        workspace_id: workspaceId,
+        to: email,
+        subject: subject || undefined,
+      });
+      const threadId = res.thread?.id;
+      if (!threadId) throw new Error('No thread');
+      router.push({
+        pathname: '/email-sync/thread/[id]',
+        params: {
+          id: String(threadId),
+          workspaceId: String(workspaceId),
+          filter: 'drafts',
+          compose: '1',
+          newMessage: '1',
+          to: email,
+        },
+      } as any);
+    } catch (e) {
+      Alert.alert('Email', emailApiError(e, 'Could not start a new email'));
+    } finally {
+      sendingEmailRef.current = false;
+    }
+  }, [closeParticipantMenu, event?.title, router]);
+
+  const copyParticipantEmail = useCallback(async (email: string) => {
+    closeParticipantMenu();
+    try {
+      await Clipboard.setStringAsync(email);
+      Alert.alert('Copied', 'Email address copied.');
+    } catch {
+      Alert.alert('Copy', 'Could not copy the email address.');
+    }
+  }, [closeParticipantMenu]);
 
   const looksLikeGoogleInstanceId = (externalId?: string | null) =>
     Boolean(externalId && /^.+_\d{8}T\d{6}Z$/.test(externalId));
@@ -886,11 +1018,14 @@ export default function CalendarEventDetailScreen() {
         {Array.isArray(event.participants) && event.participants.length > 0 ? (
           <View style={{ marginTop: 16 }}>
             <Text style={styles.label}>Participants</Text>
-            {event.participants.map((p: any) => {
+            {event.participants.map((p: CalendarParticipantRow) => {
               const statusBadge = rsvpStatusBadge(p.status);
+              const rowKey = String(p.id ?? p.email);
+              const isHost = participantIsHost(p, event.organizer?.email);
+              const email = (p.email || '').trim();
               return (
               <View
-                key={String(p.id ?? p.email)}
+                key={rowKey}
                 style={{
                   flexDirection: 'row',
                   justifyContent: 'space-between',
@@ -910,13 +1045,37 @@ export default function CalendarEventDetailScreen() {
                     <Text style={{ color: colors.textSecondary, fontSize: 12 }}>—</Text>
                   )}
                 </View>
-                {p.status === 'needs-action' && !p.is_organizer && canManageEvent && p.id ? (
-                  <CalendarResendInviteButton
-                    eventId={eventId}
-                    participantId={p.id}
-                    deviceOffline={deviceOffline}
-                  />
-                ) : null}
+                {isHost ? (
+                  <View style={[styles.statusPill, { backgroundColor: colors.surface, marginLeft: 8 }]}>
+                    <Text style={[styles.statusPillText, { color: colors.textSecondary }]}>host</Text>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}>
+                    {p.status === 'needs-action' && canManageEvent && p.id ? (
+                      <CalendarResendInviteButton
+                        eventId={eventId}
+                        participantId={p.id}
+                        deviceOffline={deviceOffline}
+                      />
+                    ) : null}
+                    <View
+                      ref={(node) => {
+                        participantKebabRefs.current[rowKey] = node;
+                      }}
+                      collapsable={false}
+                    >
+                      <TouchableOpacity
+                        style={styles.kebabBtn}
+                        hitSlop={8}
+                        onPress={() => openParticipantMenu(rowKey, p)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Actions for ${p.name || email || 'participant'}`}
+                      >
+                        <Ionicons name="ellipsis-vertical" size={20} color={colors.textSecondary} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
               </View>
               );
             })}
@@ -1239,6 +1398,150 @@ export default function CalendarEventDetailScreen() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      <Modal
+        visible={participantMenu != null}
+        transparent
+        animationType="fade"
+        onRequestClose={closeParticipantMenu}
+      >
+        <TouchableOpacity
+          style={anchoredPopoverOverlayStyle(colors.isDark)}
+          activeOpacity={1}
+          onPress={closeParticipantMenu}
+        >
+          {participantMenu && participantMenuAnchor ? (
+            <View
+              style={[
+                anchoredPopoverCardStyle(colors, colors.isDark, { minWidth: 200 }),
+                { top: participantMenuAnchor.top, right: participantMenuAnchor.right },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => {
+                  const selected = participantMenu;
+                  closeParticipantMenu();
+                  setParticipantInfo(selected);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="View info"
+              >
+                <Ionicons name="information-circle-outline" size={20} color={colors.text} />
+                <Text style={styles.menuText}>View info</Text>
+              </TouchableOpacity>
+              {(participantMenu.email || '').trim() ? (
+                <>
+                  <TouchableOpacity
+                    style={[styles.menuItem, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}
+                    onPress={() => {
+                      const email = (participantMenu.email || '').trim();
+                      if (email) void sendParticipantEmail(email);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send email"
+                  >
+                    <Ionicons name="mail-outline" size={20} color={colors.text} />
+                    <Text style={styles.menuText}>Send email</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.menuItem, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}
+                    onPress={() => {
+                      const email = (participantMenu.email || '').trim();
+                      if (email) void copyParticipantEmail(email);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy email"
+                  >
+                    <Ionicons name="copy-outline" size={20} color={colors.text} />
+                    <Text style={styles.menuText}>Copy email</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      </Modal>
+
+      <Modal
+        visible={participantInfo != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setParticipantInfo(null)}
+      >
+        <TouchableOpacity
+          style={{ flex: 1, justifyContent: 'center', padding: 24 }}
+          activeOpacity={1}
+          onPress={() => setParticipantInfo(null)}
+        >
+          <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: colors.isDark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.45)' }} />
+          {participantInfo ? (
+            <View
+              onStartShouldSetResponder={() => true}
+              style={[
+                floatingDialogSurfaceStyle(colors, colors.isDark, { borderRadius: 12 }),
+                { padding: 16 },
+              ]}
+            >
+              <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>
+                {participantInfo.name || participantInfo.email || 'Participant'}
+              </Text>
+              {(participantInfo.email || '').trim() ? (
+                <>
+                  <Text style={styles.infoLabel}>Email</Text>
+                  <Text style={styles.infoValue} selectable>
+                    {participantInfo.email}
+                  </Text>
+                </>
+              ) : null}
+              {(() => {
+                const response = rsvpStatusBadge(participantInfo.status);
+                if (!response) return null;
+                return (
+                  <>
+                    <Text style={styles.infoLabel}>Response</Text>
+                    <View style={[styles.statusPill, { backgroundColor: response.backgroundColor, marginTop: 6 }]}>
+                      <Text style={[styles.statusPillText, { color: response.color }]}>{response.label}</Text>
+                    </View>
+                  </>
+                );
+              })()}
+              {(participantInfo.response_comment || '').trim() ? (
+                <>
+                  <Text style={styles.infoLabel}>Note</Text>
+                  <Text style={styles.infoValue}>{participantInfo.response_comment}</Text>
+                </>
+              ) : null}
+              {participantInfo.responded_at ? (
+                <>
+                  <Text style={styles.infoLabel}>Responded</Text>
+                  <Text style={styles.infoValue}>{formatUtcIsoForDevice(participantInfo.responded_at)}</Text>
+                </>
+              ) : null}
+              {participantAttendanceLabel(participantInfo) ? (
+                <>
+                  <Text style={styles.infoLabel}>Attendance</Text>
+                  <Text style={styles.infoValue}>{participantAttendanceLabel(participantInfo)}</Text>
+                </>
+              ) : null}
+              {participantAccountName(participantInfo) ? (
+                <>
+                  <Text style={styles.infoLabel}>GrabDocs account</Text>
+                  <Text style={styles.infoValue}>{participantAccountName(participantInfo)}</Text>
+                </>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => setParticipantInfo(null)}
+                style={{ alignSelf: 'flex-end', marginTop: 18 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+              >
+                <Text style={{ color: '#007AFF', fontWeight: '600' }}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </TouchableOpacity>
       </Modal>
     </SafeAreaView>
   );
