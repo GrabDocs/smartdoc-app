@@ -2470,6 +2470,16 @@ export default function QuickFilesScreen() {
     return false;
   };
 
+  const refreshAfterUpload = () => {
+    lastUploadTimeRef.current = Date.now();
+    lastLoadTimeRef.current = 0;
+    apiCacheRef.current = null;
+    loadDocuments(true);
+    setTimeout(() => loadDocuments(true), 500);
+    setTimeout(() => loadDocuments(true), 2000);
+    void folderSystem.syncFromServer({ silent: true });
+  };
+
   const handleUploadFromFiles = async () => {
     if (folderSystem.currentFolderCanEdit === false) {
       Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to upload.');
@@ -2481,36 +2491,37 @@ export default function QuickFilesScreen() {
       const success = await fileStore.uploadFromDocuments();
       
       if (success === true) {
-        // Immediately reload files to show them with pending status
-        console.log('📁 Upload complete, immediately reloading files to show pending status...');
-        
-        // Mark upload time for focus effect to bypass debounce
-        lastUploadTimeRef.current = Date.now();
-        
-        // Bypass debounce and cache - force immediate refresh
-        lastLoadTimeRef.current = 0; // Reset debounce timer
-        apiCacheRef.current = null; // Clear cache to force fresh load
-        
-        // Refresh immediately, then retry after short delay in case backend needs time
-        loadDocuments(true);
-        
-        // Retry after 500ms in case backend hasn't created file record yet
-        setTimeout(() => {
-          console.log('📁 Retrying file load after upload...');
-          loadDocuments(true);
-        }, 500);
-        
-        // Final retry after 2 seconds to catch any delayed file creation
-        setTimeout(() => {
-          console.log('📁 Final retry file load after upload...');
-          loadDocuments(true);
-        }, 2000);
+        refreshAfterUpload();
       }
     } catch (error) {
       console.error('Document upload error:', error);
       Alert.alert('Error', 'Failed to upload files. Please try again.');
     }
   };
+
+  const handleUploadFolder = useCallback(async () => {
+    if (folderSystem.currentFolderCanEdit === false) {
+      Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to upload.');
+      return;
+    }
+    try {
+      const { pickDeviceFolderFiles, uploadDeviceFolder } = await import('../../utils/uploadDeviceFolder');
+      const files = await pickDeviceFolderFiles();
+      if (!files) return;
+      if (files.length === 0) {
+        Alert.alert('Folder upload', 'That folder has no files to upload.');
+        return;
+      }
+      await uploadDeviceFolder(files, {
+        folderId: folderSystem.currentFolderId,
+        workspaceId: folderSystem.currentFolderWorkspaceId,
+      });
+      refreshAfterUpload();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not upload that folder.';
+      Alert.alert('Folder upload', message);
+    }
+  }, [folderSystem]);
 
   const dismissUploadModal = useCallback(() => {
     uploadSheet.close();
@@ -3887,12 +3898,19 @@ export default function QuickFilesScreen() {
               onBreadcrumbPress={folderSystem.goToBreadcrumb}
               onOpenFolder={folderSystem.openFolder}
               onFolderMenuPress={handleFolderMenuPress}
+              canAdd={folderSystem.currentFolderCanEdit !== false}
               onNewFolder={() => {
                 if (folderSystem.currentFolderCanEdit === false) {
                   Alert.alert('View only', 'This shared folder is view only.');
                   return;
                 }
                 setShowCreateFolder(true);
+              }}
+              onFileUpload={() => {
+                void handleUploadFromFiles();
+              }}
+              onFolderUpload={() => {
+                void handleUploadFolder();
               }}
               onDownloadFolder={
                 folderSystem.currentFolderId != null
