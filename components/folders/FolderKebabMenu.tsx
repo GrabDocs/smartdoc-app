@@ -38,7 +38,7 @@ export default function FolderKebabMenu({ visible, folder, onClose, onAction }: 
 
           <MenuRow
             mdiIcon="folder-open-outline"
-            color={folderIconColors(!!folder.is_shared).color}
+            color={folderIconColors(!!folder.is_shared || !!folder.has_shares).color}
             label="Open"
             onPress={() => run('open')}
           />

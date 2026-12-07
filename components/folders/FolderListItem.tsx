@@ -2,7 +2,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { folderIconColors } from '../../constants/folderTheme';
+import { folderIconColors, SHARED_FOLDER_ICON_COLOR } from '../../constants/folderTheme';
 import type { FolderRowModel } from '../../types/folder';
 
 interface Props {
@@ -22,7 +22,9 @@ export default function FolderListItem({
   variant = 'list',
 }: Props) {
   const colors = useThemeColors();
-  const icon = folderIconColors(!!folder.is_shared);
+  const incoming = !!folder.is_shared;
+  const sharedOut = !!folder.has_shares && !incoming;
+  const icon = folderIconColors(incoming || sharedOut);
   const shareHint = folder.is_shared
     ? folder.share_permission === 'edit'
       ? 'Shared with you · can edit'
@@ -55,11 +57,16 @@ export default function FolderListItem({
           delayLongPress={400}
           accessibilityRole="button"
           accessibilityLabel={
-            shareHint ? `Open shared folder ${folder.name}` : `Open folder ${folder.name}`
+            incoming
+              ? `Open shared folder ${folder.name}`
+              : sharedOut
+                ? `Open folder you shared ${folder.name}`
+                : `Open folder ${folder.name}`
           }
         >
           <View style={[styles.tileIconWrap, { backgroundColor: icon.backgroundColor }]}>
             <MaterialCommunityIcons name="folder" size={24} color={icon.color} />
+            {incoming ? <ShareDent foldColor={SHARED_FOLDER_ICON_COLOR} cutColor={colors.card} /> : null}
           </View>
           <Text
             style={[styles.tileName, { color: colors.text }]}
@@ -82,11 +89,16 @@ export default function FolderListItem({
         delayLongPress={400}
         accessibilityRole="button"
         accessibilityLabel={
-          shareHint ? `Open shared folder ${folder.name}` : `Open folder ${folder.name}`
+          incoming
+            ? `Open shared folder ${folder.name}`
+            : sharedOut
+              ? `Open folder you shared ${folder.name}`
+              : `Open folder ${folder.name}`
         }
       >
         <View style={[styles.iconWrap, { backgroundColor: icon.backgroundColor }]}>
           <MaterialCommunityIcons name="folder" size={22} color={icon.color} />
+          {incoming ? <ShareDent foldColor={SHARED_FOLDER_ICON_COLOR} cutColor={colors.card} /> : null}
         </View>
         <View style={styles.body}>
           <Text style={[styles.name, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
@@ -104,6 +116,21 @@ export default function FolderListItem({
       ) : (
         <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
       )}
+    </View>
+  );
+}
+
+/** Folded corner on the icon box. The card color bites the corner; a thin edge stays visible. */
+function ShareDent({ foldColor, cutColor }: { foldColor: string; cutColor: string }) {
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      style={StyleSheet.absoluteFill}
+    >
+      <View style={[styles.dentFold, { borderTopColor: foldColor }]} />
+      <View style={[styles.dentCut, { borderTopColor: cutColor }]} />
     </View>
   );
 }
@@ -150,6 +177,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
+    overflow: 'hidden',
+  },
+  dentFold: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    borderStyle: 'solid',
+    borderTopWidth: 14,
+    borderLeftWidth: 14,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftColor: 'transparent',
+  },
+  dentCut: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    borderStyle: 'solid',
+    borderTopWidth: 9,
+    borderLeftWidth: 9,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftColor: 'transparent',
   },
   body: { flex: 1, minWidth: 0 },
   name: { fontSize: 16, fontWeight: '500' },
@@ -182,6 +236,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
+    overflow: 'hidden',
   },
   tileName: {
     fontSize: 12,
