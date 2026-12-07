@@ -2499,30 +2499,6 @@ export default function QuickFilesScreen() {
     }
   };
 
-  const handleUploadFolder = useCallback(async () => {
-    if (folderSystem.currentFolderCanEdit === false) {
-      Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to upload.');
-      return;
-    }
-    try {
-      const { pickDeviceFolderFiles, uploadDeviceFolder } = await import('../../utils/uploadDeviceFolder');
-      const files = await pickDeviceFolderFiles();
-      if (!files) return;
-      if (files.length === 0) {
-        Alert.alert('Folder upload', 'That folder has no files to upload.');
-        return;
-      }
-      await uploadDeviceFolder(files, {
-        folderId: folderSystem.currentFolderId,
-        workspaceId: folderSystem.currentFolderWorkspaceId,
-      });
-      refreshAfterUpload();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not upload that folder.';
-      Alert.alert('Folder upload', message);
-    }
-  }, [folderSystem]);
-
   const dismissUploadModal = useCallback(() => {
     uploadSheet.close();
   }, [uploadSheet]);
@@ -3908,9 +3884,6 @@ export default function QuickFilesScreen() {
               }}
               onFileUpload={() => {
                 void handleUploadFromFiles();
-              }}
-              onFolderUpload={() => {
-                void handleUploadFolder();
               }}
               onDownloadFolder={
                 folderSystem.currentFolderId != null

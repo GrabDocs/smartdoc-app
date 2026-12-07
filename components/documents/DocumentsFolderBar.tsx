@@ -29,7 +29,6 @@ interface Props {
   onFolderMenuPress?: (folder: FolderRowModel) => void;
   onNewFolder: () => void;
   onFileUpload?: () => void;
-  onFolderUpload?: () => void;
   /** New folder and uploads. Hidden when the open folder is view only. */
   canAdd?: boolean;
   /** Download the folder currently open (hidden at My Files root). */
@@ -51,7 +50,6 @@ export default function DocumentsFolderBar({
   onFolderMenuPress,
   onNewFolder,
   onFileUpload,
-  onFolderUpload,
   canAdd = true,
   onDownloadFolder,
 }: Props) {
@@ -65,6 +63,18 @@ export default function DocumentsFolderBar({
         <View style={styles.breadcrumbWrap}>
           <FolderBreadcrumb items={breadcrumb} onPress={onBreadcrumbPress} />
         </View>
+        {onSelectPress ? (
+          <TouchableOpacity
+            onPress={onSelectPress}
+            style={styles.selectBtn}
+            accessibilityLabel={selecting ? 'Done selecting' : 'Select'}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.selectLabel, { color: colors.primary || '#007AFF' }]}>
+              {selecting ? 'Done' : 'Select'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={() => setActionsOpen(true)}
           style={styles.newBtn}
@@ -79,15 +89,6 @@ export default function DocumentsFolderBar({
         title="Actions"
         onClose={() => setActionsOpen(false)}
         items={[
-          ...(onSelectPress
-            ? [{
-                id: 'select',
-                label: selecting ? 'Done' : 'Select',
-                icon: 'checkmark-circle-outline' as const,
-                iconColor,
-                onPress: onSelectPress,
-              }]
-            : []),
           ...(sortBy && onSortPress
             ? [{
                 id: 'sort',
@@ -124,15 +125,6 @@ export default function DocumentsFolderBar({
                       onPress: onFileUpload,
                     }]
                   : []),
-                ...(onFolderUpload
-                  ? [{
-                      id: 'folder-upload',
-                      label: 'Folder upload',
-                      icon: 'folder-open-outline' as const,
-                      iconColor,
-                      onPress: onFolderUpload,
-                    }]
-                  : []),
               ]
             : []),
         ]}
@@ -143,15 +135,6 @@ export default function DocumentsFolderBar({
             {selectedCount} selected
           </Text>
           <View style={styles.selectionActions}>
-            {onSelectPress ? (
-              <TouchableOpacity
-                onPress={onSelectPress}
-                accessibilityLabel="Done selecting"
-                accessibilityRole="button"
-              >
-                <Text style={[styles.selectionShare, { color: colors.primary || '#007AFF' }]}>Done</Text>
-              </TouchableOpacity>
-            ) : null}
             <TouchableOpacity
               onPress={onShareSelected}
               disabled={selectedCount === 0}
@@ -229,6 +212,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 13,
   },
+  selectBtn: { paddingHorizontal: 8, paddingVertical: 6 },
+  selectLabel: { fontWeight: '600', fontSize: 15 },
   newBtn: { padding: 6 },
   foldersSection: { marginTop: 3 },
   foldersScrollContent: {
