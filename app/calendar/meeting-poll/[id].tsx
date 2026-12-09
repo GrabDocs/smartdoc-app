@@ -20,6 +20,7 @@ import {
   meetingPollGet,
   meetingPollInvite,
   meetingPollRemoveInvitees,
+  meetingPollResendInvitees,
   meetingPollRotateShareLink,
 } from '../../../services/meetingPollApi';
 import { getDeviceIanaTimezone } from '../../../utils/calendarTime';
@@ -238,32 +239,52 @@ export default function MeetingPollDetailScreen() {
               {(poll.invitees || []).map((email: string) => (
                 <View key={email} style={styles.row}>
                   <Text style={{ color: colors.text, flex: 1 }}>{email}</Text>
-                  {poll.phase === 'voting_open' && (poll.ballots || []).length === 0 ? (
-                    <TouchableOpacity
-                      disabled={busy}
-                      onPress={() => {
-                        Alert.alert('Remove invitee', `${email} will lose access.`, [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Remove',
-                            style: 'destructive',
-                            onPress: async () => {
-                              setBusy(true);
-                              try {
-                                const data = await meetingPollRemoveInvitees(pollId, [email]);
-                                setPoll(data.poll);
-                              } catch (e: any) {
-                                Alert.alert('Meeting poll', e?.response?.data?.error || 'Remove failed');
-                              } finally {
-                                setBusy(false);
-                              }
-                            },
-                          },
-                        ]);
-                      }}
-                    >
-                      <Text style={{ color: '#B91C1C' }}>Remove</Text>
-                    </TouchableOpacity>
+                  {poll.phase === 'voting_open' ? (
+                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                      <TouchableOpacity
+                        disabled={busy}
+                        onPress={async () => {
+                          setBusy(true);
+                          try {
+                            await meetingPollResendInvitees(pollId, [email]);
+                            Alert.alert('Meeting poll', `Invite resent to ${email}`);
+                          } catch (e: any) {
+                            Alert.alert('Meeting poll', e?.response?.data?.error || 'Resend failed');
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Text style={{ color: colors.primary }}>Resend</Text>
+                      </TouchableOpacity>
+                      {(poll.ballots || []).length === 0 ? (
+                        <TouchableOpacity
+                          disabled={busy}
+                          onPress={() => {
+                            Alert.alert('Remove invitee', `${email} will lose access.`, [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Remove',
+                                style: 'destructive',
+                                onPress: async () => {
+                                  setBusy(true);
+                                  try {
+                                    const data = await meetingPollRemoveInvitees(pollId, [email]);
+                                    setPoll(data.poll);
+                                  } catch (e: any) {
+                                    Alert.alert('Meeting poll', e?.response?.data?.error || 'Remove failed');
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                },
+                              },
+                            ]);
+                          }}
+                        >
+                          <Text style={{ color: '#B91C1C' }}>Remove</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
                   ) : null}
                 </View>
               ))}

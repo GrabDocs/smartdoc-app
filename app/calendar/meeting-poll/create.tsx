@@ -74,6 +74,7 @@ export default function MeetingPollCreateScreen() {
   const [slots, setSlots] = useState<SlotDraft[]>([nextHourSlot(24), nextHourSlot(48)]);
   const [invitees, setInvitees] = useState('');
   const [autoConfirm, setAutoConfirm] = useState(true);
+  const [requireEmailVerification, setRequireEmailVerification] = useState(true);
   const [addReachLink, setAddReachLink] = useState(true);
   const [customMeetingUrl, setCustomMeetingUrl] = useState('');
   const [formId, setFormId] = useState<number | null>(null);
@@ -181,6 +182,7 @@ export default function MeetingPollCreateScreen() {
         options,
         invitees: invitees.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean),
         auto_confirm: autoConfirm,
+        require_email_verification: requireEmailVerification,
         add_reach_link: addReachLink,
         custom_meeting_url: addReachLink ? null : customMeetingUrl.trim() || null,
         form_id: formId,
@@ -364,6 +366,10 @@ export default function MeetingPollCreateScreen() {
             />
           </>
         ) : null}
+        <View style={styles.row}>
+          <Text style={{ color: colors.text, flex: 1 }}>Require email verification to vote</Text>
+          <Switch value={requireEmailVerification} onValueChange={setRequireEmailVerification} />
+        </View>
         <View style={styles.row}>
           <Text style={{ color: colors.text, flex: 1 }}>Auto-lock when everyone agrees on one time</Text>
           <Switch value={autoConfirm} onValueChange={setAutoConfirm} />

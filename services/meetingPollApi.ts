@@ -37,6 +37,11 @@ export async function meetingPollRemoveInvitees(id: number, emails: string[]) {
   return data;
 }
 
+export async function meetingPollResendInvitees(id: number, emails: string[]) {
+  const { data } = await client().post(`/api/v1/meeting-polls/${id}/invitees/resend`, { emails });
+  return data;
+}
+
 export async function meetingPollRotateShareLink(id: number) {
   const { data } = await client().post(`/api/v1/meeting-polls/${id}/rotate-share-link`);
   return data;
