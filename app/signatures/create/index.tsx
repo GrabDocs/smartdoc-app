@@ -16,6 +16,11 @@ import { UploadOptionsModal } from '../../components/UploadOptionsModal';
 import DocumentSourcePicker, {
   pickDocumentsForFillable,
   pickGalleryImagesLikeFilesScreen } from '../../../components/signatures/DocumentSourcePicker';
+import SaveToDestinationPicker, {
+  emptySaveTo,
+  saveToFromRecord,
+  type SaveToValue,
+} from '../../../components/SaveToDestinationPicker';
 import { useEnvelopeDraft } from '../../../hooks/useEnvelopeDraft';
 import { useMinimizableSheet } from '../../../hooks/useMinimizableSheet';
 import { useThemeColors } from '../../../hooks/useThemeColors';
@@ -30,6 +35,8 @@ import { envelopeDocsToWizardSources, wizardSourcesToReplaceDocuments } from '..
 
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
+
+const SAVE_TO_DRAFT_KEY = 'signature_envelope_save_to_draft';
 
 function newLocalId() {
   return `src_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -49,6 +56,8 @@ export default function CreateEnvelopeScreen() {
   const [uploading, setUploading] = useState(false);
   const [selectedClientIds, setSelectedClientIds] = useState<number[]>([]);
   const [envelopeNumericId, setEnvelopeNumericId] = useState<number | undefined>();
+  const [saveTo, setSaveTo] = useState<SaveToValue>(emptySaveTo());
+  const [grabdocsFolderName, setGrabdocsFolderName] = useState('');
   const linkedClientRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -65,6 +74,7 @@ export default function CreateEnvelopeScreen() {
         setTitle(res.envelope.title ?? '');
         setMessage(res.envelope.message ?? '');
         setEnvelopeNumericId(res.envelope.id);
+        setSaveTo(saveToFromRecord(res.envelope));
         const docs = res.envelope.documents ?? [];
         if (docs.length) {
           const hydrated = envelopeDocsToWizardSources(docs);
@@ -208,11 +218,20 @@ export default function CreateEnvelopeScreen() {
         return { source_type: 'attachment', file_id: s.file_id! };
       });
       let envelopeId = params.envelopeId;
+      const saveToPatch = {
+        save_to_type: saveTo.save_to_type,
+        destination_folder_id: saveTo.destination_folder_id,
+        save_to_connection_id: saveTo.save_to_connection_id,
+        save_to_external_folder_id: saveTo.save_to_external_folder_id,
+        save_to_external_folder_path: saveTo.save_to_external_folder_path,
+      };
       if (!envelopeId) {
         const res = await createEnvelope({
           sources: apiSources,
           title: trimmedTitle,
-          message: message || undefined });
+          message: message || undefined,
+          ...saveToPatch,
+        });
         envelopeId = res.envelope.public_id || String(res.envelope.id);
         setEnvelopeNumericId(res.envelope.id);
         if (selectedClientIds.length > 0) {
@@ -232,7 +251,9 @@ export default function CreateEnvelopeScreen() {
         setEnvelopeNumericId(existing.envelope.id);
         await updateEnvelopeDraft(envelopeId, {
           title: trimmedTitle,
-          message: message || undefined });
+          message: message || undefined,
+          ...saveToPatch,
+        });
         await replaceDocuments(
           envelopeId,
           wizardSourcesToReplaceDocuments(sources, existing.envelope.documents),
@@ -286,6 +307,18 @@ export default function CreateEnvelopeScreen() {
           onSourcesChange={persistSources}
           onOpenUpload={() => uploadSheet.open()}
           onPrepare={(templateId) => router.push(`/signatures/create/prepare/${templateId}` as any)}
+        />
+        <Text style={[styles.label, { color: colors.text }]}>Save signed documents to</Text>
+        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+          When everyone has signed, the final PDF(s) are stored here.
+        </Text>
+        <SaveToDestinationPicker
+          value={saveTo}
+          onChange={setSaveTo}
+          grabdocsFolderName={grabdocsFolderName}
+          onGrabdocsFolderName={setGrabdocsFolderName}
+          storageKey={SAVE_TO_DRAFT_KEY}
+          getFormDraft={() => ({ title, message, saveTo, grabdocsFolderName, sources })}
         />
         <FeedbackTouchable
           style={[styles.nextBtn, { backgroundColor: colors.primary, opacity: saving ? 0.6 : 1 }]}

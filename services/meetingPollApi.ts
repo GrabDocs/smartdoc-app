@@ -2,8 +2,8 @@ import { apiClient } from './api';
 
 const client = () => apiClient.client;
 
-export async function meetingPollList() {
-  const { data } = await client().get('/api/v1/meeting-polls');
+export async function meetingPollList(view: 'active' | 'archive' = 'active') {
+  const { data } = await client().get('/api/v1/meeting-polls', { params: { view } });
   return data;
 }
 

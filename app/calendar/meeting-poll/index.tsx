@@ -23,24 +23,38 @@ type PollRow = {
   invitee_count: number;
 };
 
+type ListView = 'active' | 'archive';
+
+function pollLabel(poll: PollRow) {
+  if (poll.status === 'confirmed') return 'Scheduled';
+  if (poll.status === 'cancelled') return 'Cancelled';
+  if (poll.phase === 'awaiting_host_decision') return 'Waiting for you';
+  return 'Voting open';
+}
+
 export default function MeetingPollListScreen() {
   const colors = useThemeColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [view, setView] = useState<ListView>('active');
   const [rows, setRows] = useState<PollRow[]>([]);
+  const [activeCount, setActiveCount] = useState(0);
+  const [archiveCount, setArchiveCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await meetingPollList();
+      const data = await meetingPollList(view);
       setRows(data.polls || []);
+      setActiveCount(data.active_count || 0);
+      setArchiveCount(data.archive_count || 0);
     } catch {
       setRows([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     load();
@@ -57,26 +71,61 @@ export default function MeetingPollListScreen() {
           <Ionicons name="add" size={28} color={colors.primary} />
         </TouchableOpacity>
       </View>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {([
+          { id: 'active' as const, label: 'Active', count: activeCount },
+          { id: 'archive' as const, label: 'Archive', count: archiveCount },
+        ]).map((tab) => {
+          const selected = view === tab.id;
+          return (
+            <TouchableOpacity
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              style={[
+                styles.tab,
+                {
+                  backgroundColor: selected ? colors.primary : colors.card || colors.background,
+                  borderColor: selected ? colors.primary : colors.border,
+                },
+              ]}
+              onPress={() => setView(tab.id)}
+            >
+              <Text style={{ color: selected ? '#fff' : colors.text, fontSize: 14, fontWeight: '600' }}>
+                {tab.label} {tab.count}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
       {loading ? (
         <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
       ) : rows.length === 0 ? (
         <View style={[styles.empty, { paddingBottom: insets.bottom + 40 }]}>
           <View style={[styles.emptyIcon, { backgroundColor: `${colors.primary}14` }]}>
-            <Ionicons name="people-outline" size={36} color={colors.primary} />
+            <Ionicons name={view === 'archive' ? 'archive-outline' : 'people-outline'} size={36} color={colors.primary} />
           </View>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>No meeting polls yet</Text>
-          <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
-            Propose times and find one that works for everyone.
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            {view === 'archive' ? 'No finished polls' : 'No open polls'}
           </Text>
-          <TouchableOpacity
-            style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
-            onPress={() => router.push('/calendar/meeting-poll/create')}
-            accessibilityRole="button"
-            accessibilityLabel="Create your first poll"
-          >
-            <Ionicons name="add" size={22} color="#fff" />
-            <Text style={styles.emptyBtnText}>Create your first poll</Text>
-          </TouchableOpacity>
+          <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
+            {view === 'archive'
+              ? 'A poll moves here when you schedule it or cancel it.'
+              : activeCount === 0 && archiveCount === 0
+                ? 'Propose times and find one that works for everyone.'
+                : 'Scheduled and cancelled polls are in Archive.'}
+          </Text>
+          {view === 'active' && activeCount === 0 && archiveCount === 0 ? (
+            <TouchableOpacity
+              style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
+              onPress={() => router.push('/calendar/meeting-poll/create')}
+              accessibilityRole="button"
+              accessibilityLabel="Create your first poll"
+            >
+              <Ionicons name="add" size={22} color="#fff" />
+              <Text style={styles.emptyBtnText}>Create your first poll</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       ) : (
         <FlatList
@@ -90,7 +139,7 @@ export default function MeetingPollListScreen() {
             >
               <Text style={[styles.cardTitle, { color: colors.text }]}>{item.title}</Text>
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
-                {item.phase} · {item.option_count} times · {item.ballot_count} ballots
+                {pollLabel(item)} · {item.option_count} times · {item.ballot_count} ballots
               </Text>
             </TouchableOpacity>
           )}
@@ -110,6 +159,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   title: { fontSize: 18, fontWeight: '700' },
+  tabs: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+  },
+  tab: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
   card: {
     borderWidth: 1,
     borderRadius: 12,

@@ -150,6 +150,11 @@ export interface Envelope {
   merged_final_file_id?: number | null;
   certificate_file_id?: number | null;
   audit_file_id?: number | null;
+  destination_folder_id?: number | null;
+  save_to_type?: 'grabdocs' | 'external' | string | null;
+  save_to_connection_id?: number | null;
+  save_to_external_folder_id?: string | null;
+  save_to_external_folder_path?: string | null;
   events?: EnvelopeAuditEvent[];
 }
 
@@ -169,6 +174,11 @@ export interface CreateEnvelopeArgs {
   reminder_repeat_every_hours?: number;
   reminder_max_count?: number;
   expires_at?: string | null;
+  destination_folder_id?: number | null;
+  save_to_type?: 'grabdocs' | 'external';
+  save_to_connection_id?: number | null;
+  save_to_external_folder_id?: string | null;
+  save_to_external_folder_path?: string | null;
 }
 
 export interface RecipientInput {

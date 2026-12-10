@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -25,11 +25,23 @@ import {
 } from '../../../services/meetingPollApi';
 import { getDeviceIanaTimezone } from '../../../utils/calendarTime';
 
-function formatLocal(iso: string) {
+function sameYear(values: Array<string | null | undefined>) {
+  const years = new Set<string>();
+  for (const raw of values) {
+    if (!raw) continue;
+    const m = String(raw).match(/^(\d{4})/);
+    if (m) years.add(m[1]);
+    if (years.size > 1) return false;
+  }
+  return true;
+}
+
+function formatLocal(iso: string, omitYear = false) {
   return new Date(iso).toLocaleString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
+    ...(omitYear ? {} : { year: 'numeric' }),
     hour: 'numeric',
     minute: '2-digit',
     timeZoneName: 'short',
@@ -58,6 +70,10 @@ export default function MeetingPollDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [inviteInput, setInviteInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const omitYear = useMemo(
+    () => sameYear([...(poll?.options || []).map((o: any) => o.start_time), poll?.closes_at]),
+    [poll?.options, poll?.closes_at],
+  );
 
   const load = useCallback(async () => {
     if (!pollId) return;
@@ -126,20 +142,26 @@ export default function MeetingPollDetailScreen() {
   };
 
   const confirm = (optionId: number) => {
-    Alert.alert('Confirm time', 'Lock this time? People who said yes get a calendar invite; people who said no are notified.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Confirm',
-        onPress: async () => {
-          try {
-            const data = await meetingPollConfirm(pollId, optionId);
-            setPoll(data.poll);
-          } catch (e: any) {
-            Alert.alert('Meeting poll', e?.response?.data?.error || 'Confirm failed');
-          }
+    const option = (poll?.options || []).find((o: any) => o.id === optionId);
+    const when = option?.start_time ? formatLocal(option.start_time, omitYear) : 'this time';
+    Alert.alert(
+      'Lock this time?',
+      `Schedule ${when}?\n\nThis cannot be undone or changed from the poll. People who said yes get a calendar invite; people who said no are notified.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            try {
+              const data = await meetingPollConfirm(pollId, optionId);
+              setPoll(data.poll);
+            } catch (e: any) {
+              Alert.alert('Meeting poll', e?.response?.data?.error || 'Confirm failed');
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   const cancel = () => {
@@ -177,7 +199,7 @@ export default function MeetingPollDetailScreen() {
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 40 }}>
           <Text style={{ color: colors.textSecondary, marginBottom: 4 }}>
             {poll.phase} · {poll.status}
-            {poll.closes_at ? ` · Closes ${formatLocal(poll.closes_at)}` : ''}
+            {poll.closes_at ? ` · Closes ${formatLocal(poll.closes_at, omitYear)}` : ''}
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
             Times shown in your time zone ({getDeviceIanaTimezone()})
@@ -216,20 +238,26 @@ export default function MeetingPollDetailScreen() {
 
           {(poll.options || []).map((o: any) => (
             <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>{formatLocal(o.start_time)}</Text>
+              <View style={styles.timeRow}>
+                <Text style={[styles.timeCopy, { color: colors.text }]}>
+                  {formatLocal(o.start_time, omitYear)}
+                </Text>
+                {poll.status === 'open' ? (
+                  <TouchableOpacity
+                    style={[styles.confirmBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => confirm(o.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Confirm ${formatLocal(o.start_time, omitYear)}`}
+                  >
+                    <Text style={styles.btnText}>Confirm</Text>
+                  </TouchableOpacity>
+                ) : poll.winning_option_id === o.id ? (
+                  <Text style={{ color: '#15803D', fontWeight: '600' }}>Selected</Text>
+                ) : null}
+              </View>
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
                 {o.yes_count} available
               </Text>
-              {poll.status === 'open' ? (
-                <TouchableOpacity
-                  style={[styles.btn, { backgroundColor: colors.primary }]}
-                  onPress={() => confirm(o.id)}
-                >
-                  <Text style={styles.btnText}>Confirm this time</Text>
-                </TouchableOpacity>
-              ) : poll.winning_option_id === o.id ? (
-                <Text style={{ color: '#15803D', marginTop: 8, fontWeight: '600' }}>Selected</Text>
-              ) : null}
             </View>
           ))}
 
@@ -322,7 +350,7 @@ export default function MeetingPollDetailScreen() {
                   </Text>
                   {(poll.options || []).map((o: any) => (
                     <Text key={o.id} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                      {formatLocal(o.start_time)}: {b.votes?.[o.id] ? 'yes' : 'no'}
+                      {formatLocal(o.start_time, omitYear)}: {b.votes?.[o.id] ? 'yes' : 'no'}
                     </Text>
                   ))}
                   {b.form_answers && Object.keys(b.form_answers).length > 0 ? (
@@ -382,6 +410,13 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   row: { flexDirection: 'row', gap: 10 },
+  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  timeCopy: { flex: 1, fontWeight: '600' },
+  confirmBtn: {
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
   input: {
     borderWidth: 1,
     borderRadius: 10,

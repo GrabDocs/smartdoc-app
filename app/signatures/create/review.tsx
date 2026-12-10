@@ -115,6 +115,14 @@ export default function ReviewSendScreen() {
         <Text style={[styles.section, { color: colors.text }]}>
           Field assignments: {envelope?.field_assignments?.length ?? 0}
         </Text>
+        <Text style={[styles.section, { color: colors.text }]}>
+          Save signed documents to:{' '}
+          {envelope?.save_to_type === 'external'
+            ? envelope.save_to_external_folder_path || 'Connected drive'
+            : envelope?.destination_folder_id
+              ? `Folder #${envelope.destination_folder_id}`
+              : 'My Files (root)'}
+        </Text>
         <FeedbackTouchable
           style={[styles.sendBtn, { backgroundColor: colors.primary, opacity: sending ? 0.6 : 1 }]}
           disabled={sending}

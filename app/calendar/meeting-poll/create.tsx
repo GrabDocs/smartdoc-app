@@ -23,8 +23,11 @@ import { meetingPollCreate, meetingPollPublishedForms } from '../../../services/
 import { combineLocalDateAndTimeStrings, getDeviceIanaTimezone } from '../../../utils/calendarTime';
 
 type SlotDraft = { date: string; time: string };
-type PickerTarget = { index: number; mode: 'date' | 'time' } | { kind: 'close'; mode: 'date' | 'time' };
+type PickerMode = 'date' | 'time' | 'datetime';
+type PickerTarget = { index: number; mode: PickerMode } | { kind: 'close'; mode: PickerMode };
 type FormOption = { id: number; title: string };
+
+const DURATION_CHOICES = [15, 30, 45, 60, 90, 120];
 
 function pad(n: number) {
   return String(n).padStart(2, '0');
@@ -49,13 +52,30 @@ function nextHourSlot(offsetHours: number): SlotDraft {
   };
 }
 
-function formatSlotLabel(slot: SlotDraft) {
+function partsFromDate(date: Date): SlotDraft {
+  return {
+    date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    time: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
+  };
+}
+
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function sameYear(dates: string[]) {
+  const years = new Set(dates.filter(Boolean).map((d) => d.slice(0, 4)));
+  return years.size <= 1;
+}
+
+function formatSlotLabel(slot: SlotDraft, omitYear = false) {
   try {
     const d = combineLocalDateAndTimeStrings(slot.date, slot.time);
     return d.toLocaleString(undefined, {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
+      ...(omitYear ? {} : { year: 'numeric' }),
       hour: 'numeric',
       minute: '2-digit',
     });
@@ -70,9 +90,10 @@ export default function MeetingPollCreateScreen() {
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [duration, setDuration] = useState('30');
+  const [duration, setDuration] = useState(30);
   const [slots, setSlots] = useState<SlotDraft[]>([nextHourSlot(24), nextHourSlot(48)]);
-  const [invitees, setInvitees] = useState('');
+  const [invitees, setInvitees] = useState<string[]>([]);
+  const [inviteDraft, setInviteDraft] = useState('');
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [requireEmailVerification, setRequireEmailVerification] = useState(true);
   const [addReachLink, setAddReachLink] = useState(true);
@@ -86,6 +107,10 @@ export default function MeetingPollCreateScreen() {
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [iosPickerNonce, setIosPickerNonce] = useState(0);
   const formSheetBottomPad = Math.max(insets.bottom, 12);
+  const omitYear = useMemo(
+    () => sameYear([...slots.map((s) => s.date), closeDate]),
+    [slots, closeDate],
+  );
 
   useEffect(() => {
     (async () => {
@@ -108,56 +133,73 @@ export default function MeetingPollCreateScreen() {
     return combineLocalDateAndTimeStrings(slot.date, slot.time);
   }, [pickerTarget, slots, closeDate, closeTime, iosPickerNonce]);
 
-  const applyPicked = (date: Date) => {
-    if (!pickerTarget) return;
-    const nextDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const nextTime = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    if ('kind' in pickerTarget) {
-      if (pickerTarget.mode === 'date') setCloseDate(nextDate);
-      else setCloseTime(nextTime);
+  const writeWhen = (target: PickerTarget, date: Date) => {
+    const parts = partsFromDate(date);
+    if ('kind' in target) {
+      if (target.mode !== 'time') setCloseDate(parts.date);
+      if (target.mode !== 'date') setCloseTime(parts.time);
       return;
     }
     setSlots((prev) =>
-      prev.map((s, i) =>
-        i === pickerTarget.index
-          ? pickerTarget.mode === 'date'
-            ? { ...s, date: nextDate }
-            : { ...s, time: nextTime }
-          : s
-      )
+      prev.map((slot, i) => {
+        if (i !== target.index) return slot;
+        if (target.mode === 'date') return { ...slot, date: parts.date };
+        if (target.mode === 'time') return { ...slot, time: parts.time };
+        return parts;
+      })
     );
   };
 
-  const openPicker = (target: PickerTarget, current: Date) => {
+  const applyPicked = (date: Date) => {
+    if (!pickerTarget) return;
+    writeWhen(pickerTarget, date);
+  };
+
+  const openWhen = (target: PickerTarget, current: Date) => {
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({
         value: current,
-        mode: target.mode,
-        is24Hour: false,
+        mode: 'date',
         onChange: (event, date) => {
           if (event.type !== 'set' || !date) return;
-          const nextDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-          const nextTime = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-          if ('kind' in target) {
-            if (target.mode === 'date') setCloseDate(nextDate);
-            else setCloseTime(nextTime);
-            return;
-          }
-          setSlots((prev) =>
-            prev.map((s, i) =>
-              i === target.index
-                ? target.mode === 'date'
-                  ? { ...s, date: nextDate }
-                  : { ...s, time: nextTime }
-                : s
-            )
-          );
+          const withDate = new Date(current);
+          withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+          DateTimePickerAndroid.open({
+            value: withDate,
+            mode: 'time',
+            is24Hour: false,
+            onChange: (timeEvent, time) => {
+              if (timeEvent.type !== 'set' || !time) return;
+              const next = new Date(withDate);
+              next.setHours(time.getHours(), time.getMinutes(), 0, 0);
+              writeWhen({ ...target, mode: 'datetime' }, next);
+            },
+          });
         },
       });
       return;
     }
-    setPickerTarget(target);
+    setPickerTarget({ ...target, mode: 'datetime' });
     setIosPickerNonce((n) => n + 1);
+  };
+
+  const addInvitee = () => {
+    const incoming = inviteDraft
+      .split(/[,;\s]+/)
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean);
+    if (!incoming.length) return;
+    const invalid = incoming.filter((email) => !isEmail(email));
+    if (invalid.length) {
+      Alert.alert('Invitees', 'Enter a valid email address.');
+      return;
+    }
+    setInvitees((prev) => {
+      const seen = new Set(prev);
+      incoming.forEach((email) => seen.add(email));
+      return Array.from(seen);
+    });
+    setInviteDraft('');
   };
 
   const save = async () => {
@@ -177,10 +219,10 @@ export default function MeetingPollCreateScreen() {
       const data = await meetingPollCreate({
         title: title.trim(),
         description: description.trim() || null,
-        duration_minutes: Number(duration) || 30,
+        duration_minutes: duration,
         timezone: getDeviceIanaTimezone(),
         options,
-        invitees: invitees.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean),
+        invitees,
         auto_confirm: autoConfirm,
         require_email_verification: requireEmailVerification,
         add_reach_link: addReachLink,
@@ -239,61 +281,108 @@ export default function MeetingPollCreateScreen() {
           multiline
           placeholderTextColor={colors.textSecondary}
         />
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Duration (minutes)</Text>
-        <TextInput
-          style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-          value={duration}
-          onChangeText={setDuration}
-          keyboardType="number-pad"
-        />
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Duration</Text>
+        <View style={styles.chipRow}>
+          {DURATION_CHOICES.map((minutes) => {
+            const selected = duration === minutes;
+            return (
+              <TouchableOpacity
+                key={minutes}
+                style={[
+                  styles.chip,
+                  { borderColor: selected ? colors.primary : colors.border },
+                  selected ? { backgroundColor: `${colors.primary}14` } : null,
+                ]}
+                onPress={() => setDuration(minutes)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`${minutes} minutes`}
+              >
+                <Text style={{ color: selected ? colors.primary : colors.text, fontWeight: selected ? '700' : '500' }}>
+                  {minutes} min
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         <Text style={[styles.label, { color: colors.textSecondary }]}>Proposed times</Text>
         {slots.map((slot, idx) => (
-          <View key={idx} style={[styles.slotCard, { borderColor: colors.border }]}>
-            <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 8 }}>{formatSlotLabel(slot)}</Text>
-            <View style={styles.row}>
-              <TouchableOpacity
-                style={[styles.pickerBtn, { borderColor: colors.border, flex: 1 }]}
-                onPress={() =>
-                  openPicker({ index: idx, mode: 'date' }, combineLocalDateAndTimeStrings(slot.date, slot.time))
-                }
-              >
-                <Text style={{ color: colors.text }}>Date: {slot.date}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.pickerBtn, { borderColor: colors.border, flex: 1 }]}
-                onPress={() =>
-                  openPicker({ index: idx, mode: 'time' }, combineLocalDateAndTimeStrings(slot.date, slot.time))
-                }
-              >
-                <Text style={{ color: colors.text }}>Time: {slot.time}</Text>
-              </TouchableOpacity>
-            </View>
+          <View key={`${slot.date}-${slot.time}-${idx}`} style={[styles.timeRow, { borderColor: colors.border }]}>
+            <TouchableOpacity
+              style={styles.timeMain}
+              onPress={() =>
+                openWhen({ index: idx, mode: 'datetime' }, combineLocalDateAndTimeStrings(slot.date, slot.time))
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`Change ${formatSlotLabel(slot, omitYear)}`}
+            >
+              <Ionicons name="calendar-outline" size={18} color={colors.primary} />
+              <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>
+                {formatSlotLabel(slot, omitYear)}
+              </Text>
+            </TouchableOpacity>
             {slots.length > 2 ? (
-              <TouchableOpacity onPress={() => setSlots((prev) => prev.filter((_, i) => i !== idx))}>
-                <Text style={{ color: '#dc2626', marginTop: 8 }}>Remove</Text>
+              <TouchableOpacity
+                onPress={() => setSlots((prev) => prev.filter((_, i) => i !== idx))}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${formatSlotLabel(slot, omitYear)}`}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={20} color="#dc2626" />
               </TouchableOpacity>
             ) : null}
           </View>
         ))}
         <TouchableOpacity
-          onPress={() =>
-            setSlots((p) => (p.length < 10 ? [...p, nextHourSlot(24 * (p.length + 1))] : p))
-          }
+          style={styles.addRow}
+          onPress={() => {
+            if (slots.length >= 10) return;
+            setSlots((prev) => [...prev, nextHourSlot(24 * (prev.length + 1))]);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Add a time"
         >
-          <Text style={{ color: colors.primary, marginBottom: 16 }}>Add time</Text>
+          <Ionicons name="add" size={18} color={colors.primary} />
+          <Text style={{ color: colors.primary, fontWeight: '600' }}>Add a time</Text>
         </TouchableOpacity>
 
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Invitee emails</Text>
-        <TextInput
-          style={[styles.input, { color: colors.text, borderColor: colors.border, minHeight: 72 }]}
-          value={invitees}
-          onChangeText={setInvitees}
-          multiline
-          placeholder="a@x.com, b@y.com"
-          placeholderTextColor={colors.textSecondary}
-          autoCapitalize="none"
-        />
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Invitees</Text>
+        {invitees.map((email) => (
+          <View key={email} style={[styles.timeRow, { borderColor: colors.border }]}>
+            <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>{email}</Text>
+            <TouchableOpacity
+              onPress={() => setInvitees((prev) => prev.filter((item) => item !== email))}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${email}`}
+              hitSlop={8}
+            >
+              <Ionicons name="close" size={20} color="#dc2626" />
+            </TouchableOpacity>
+          </View>
+        ))}
+        <View style={styles.inviteRow}>
+          <TextInput
+            style={[styles.input, styles.inviteInput, { color: colors.text, borderColor: colors.border }]}
+            value={inviteDraft}
+            onChangeText={setInviteDraft}
+            placeholder="name@example.com"
+            placeholderTextColor={colors.textSecondary}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            onSubmitEditing={addInvitee}
+            returnKeyType="done"
+          />
+          <TouchableOpacity
+            style={[styles.addBtn, { backgroundColor: colors.primary }]}
+            onPress={addInvitee}
+            accessibilityRole="button"
+            accessibilityLabel="Add invitee"
+          >
+            <Text style={styles.addBtnText}>Add</Text>
+          </TouchableOpacity>
+        </View>
 
         <Text style={[styles.label, { color: colors.textSecondary }]}>Optional form</Text>
         <TouchableOpacity
@@ -307,41 +396,40 @@ export default function MeetingPollCreateScreen() {
           </Text>
         </TouchableOpacity>
 
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Vote deadline (optional)</Text>
-        <View style={styles.row}>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Vote deadline</Text>
+        <View style={[styles.timeRow, { borderColor: colors.border }]}>
           <TouchableOpacity
-            style={[styles.pickerBtn, { borderColor: colors.border, flex: 1 }]}
+            style={styles.timeMain}
             onPress={() =>
-              openPicker(
-                { kind: 'close', mode: 'date' },
+              openWhen(
+                { kind: 'close', mode: 'datetime' },
                 combineLocalDateAndTimeStrings(closeDate || todayParts().date, closeTime || '17:00')
               )
             }
+            accessibilityRole="button"
+            accessibilityLabel="Set vote deadline"
           >
-            <Text style={{ color: colors.text }}>{closeDate || 'Date'}</Text>
+            <Ionicons name="time-outline" size={18} color={colors.primary} />
+            <Text style={{ color: closeDate && closeTime ? colors.text : colors.textSecondary, fontWeight: '600', flex: 1 }}>
+              {closeDate && closeTime
+                ? formatSlotLabel({ date: closeDate, time: closeTime }, omitYear)
+                : 'No deadline'}
+            </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.pickerBtn, { borderColor: colors.border, flex: 1 }]}
-            onPress={() =>
-              openPicker(
-                { kind: 'close', mode: 'time' },
-                combineLocalDateAndTimeStrings(closeDate || todayParts().date, closeTime || '17:00')
-              )
-            }
-          >
-            <Text style={{ color: colors.text }}>{closeTime || 'Time'}</Text>
-          </TouchableOpacity>
+          {closeDate || closeTime ? (
+            <TouchableOpacity
+              onPress={() => {
+                setCloseDate('');
+                setCloseTime('');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear deadline"
+              hitSlop={8}
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          ) : null}
         </View>
-        {closeDate || closeTime ? (
-          <TouchableOpacity
-            onPress={() => {
-              setCloseDate('');
-              setCloseTime('');
-            }}
-          >
-            <Text style={{ color: colors.primary, marginTop: 6 }}>Clear deadline</Text>
-          </TouchableOpacity>
-        ) : null}
 
         <View style={styles.row}>
           <Text style={{ color: colors.text, flex: 1 }}>Add Reach meeting link on confirm</Text>
@@ -500,12 +588,35 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   row: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 12 },
-  slotCard: {
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 8,
+  },
+  timeMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  inviteRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  inviteInput: { flex: 1 },
+  addBtn: { borderRadius: 10, paddingHorizontal: 16, paddingVertical: 12 },
+  addBtnText: { color: '#fff', fontWeight: '700' },
   pickerBtn: {
     borderWidth: 1,
     borderRadius: 10,
