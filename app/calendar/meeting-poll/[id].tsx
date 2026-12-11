@@ -1,3 +1,4 @@
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -5,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +19,7 @@ import { useThemeColors } from '../../../hooks/useThemeColors';
 import {
   meetingPollCancel,
   meetingPollConfirm,
+  meetingPollExtendDeadline,
   meetingPollGet,
   meetingPollInvite,
   meetingPollRemoveInvitees,
@@ -70,10 +73,20 @@ export default function MeetingPollDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [inviteInput, setInviteInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [extendAt, setExtendAt] = useState<Date | null>(null);
+  const [pickingExtend, setPickingExtend] = useState(false);
   const omitYear = useMemo(
     () => sameYear([...(poll?.options || []).map((o: any) => o.start_time), poll?.closes_at]),
     [poll?.options, poll?.closes_at],
   );
+  const extendFloor = useMemo(() => {
+    const now = new Date();
+    if (poll?.phase === 'voting_open' && poll?.closes_at) {
+      const later = new Date(new Date(poll.closes_at).getTime() + 60_000);
+      return later > now ? later : now;
+    }
+    return now;
+  }, [poll?.phase, poll?.closes_at]);
 
   const load = useCallback(async () => {
     if (!pollId) return;
@@ -91,6 +104,16 @@ export default function MeetingPollDetailScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!poll || poll.status !== 'open' || poll.calendar_event_id) return;
+    const current = poll.closes_at ? new Date(poll.closes_at) : null;
+    const next =
+      current && current.getTime() > Date.now() + 60_000
+        ? current
+        : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    setExtendAt(next);
+  }, [poll?.id, poll?.status, poll?.calendar_event_id, poll?.closes_at]);
 
   const copyShare = async () => {
     if (!poll?.share_url) {
@@ -164,6 +187,53 @@ export default function MeetingPollDetailScreen() {
     );
   };
 
+  const openExtendPicker = () => {
+    const current = extendAt || new Date(Date.now() + 24 * 60 * 60 * 1000);
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: current,
+        mode: 'date',
+        minimumDate: extendFloor,
+        onChange: (event, date) => {
+          if (event.type !== 'set' || !date) return;
+          const withDate = new Date(current);
+          withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+          DateTimePickerAndroid.open({
+            value: withDate,
+            mode: 'time',
+            is24Hour: false,
+            onChange: (timeEvent, time) => {
+              if (timeEvent.type !== 'set' || !time) return;
+              const next = new Date(withDate);
+              next.setHours(time.getHours(), time.getMinutes(), 0, 0);
+              setExtendAt(next);
+            },
+          });
+        },
+      });
+      return;
+    }
+    setPickingExtend(true);
+  };
+
+  const saveExtend = async () => {
+    if (!extendAt || extendAt.getTime() < extendFloor.getTime()) {
+      Alert.alert('Meeting poll', 'Choose a closing time later than the current one.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await meetingPollExtendDeadline(pollId, extendAt.toISOString());
+      setPoll(data.poll);
+      setPickingExtend(false);
+      Alert.alert('Meeting poll', 'Voting extended. Existing votes are kept.');
+    } catch (e: any) {
+      Alert.alert('Meeting poll', e?.response?.data?.error || 'Could not extend voting');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const cancel = () => {
     Alert.alert('Cancel poll', 'Close without scheduling?', [
       { text: 'Keep', style: 'cancel' },
@@ -210,6 +280,46 @@ export default function MeetingPollDetailScreen() {
               ? 'Reach (on confirm)'
               : poll.custom_meeting_url || 'None'}
           </Text>
+
+          {poll.status === 'open' && !poll.calendar_event_id ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
+                {poll.phase === 'voting_open' ? 'Extend the closing time' : 'Voting is closed'}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
+                {poll.phase === 'voting_open'
+                  ? 'Move the closing time later. Votes already cast stay.'
+                  : 'Choose a later closing time so someone who missed it can still vote. Votes already cast stay.'}
+              </Text>
+              <TouchableOpacity
+                style={[styles.secondaryBtn, { borderColor: colors.border, marginBottom: 10 }]}
+                onPress={openExtendPicker}
+                disabled={busy}
+              >
+                <Text style={{ color: colors.text, textAlign: 'center' }}>
+                  {extendAt ? formatLocal(extendAt.toISOString(), omitYear) : 'Choose a closing time'}
+                </Text>
+              </TouchableOpacity>
+              {pickingExtend && Platform.OS === 'ios' ? (
+                <DateTimePicker
+                  value={extendAt || new Date(Date.now() + 24 * 60 * 60 * 1000)}
+                  mode="datetime"
+                  display="spinner"
+                  minimumDate={extendFloor}
+                  onChange={(_event, date) => {
+                    if (date) setExtendAt(date);
+                  }}
+                />
+              ) : null}
+              <TouchableOpacity
+                style={[styles.btn, { backgroundColor: colors.primary }]}
+                onPress={() => void saveExtend()}
+                disabled={busy || !extendAt || extendAt.getTime() < extendFloor.getTime()}
+              >
+                <Text style={styles.btnText}>Extend voting</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           {poll.phase === 'voting_open' ? (
             <View style={[styles.card, { borderColor: colors.border }]}>

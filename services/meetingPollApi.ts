@@ -27,6 +27,13 @@ export async function meetingPollCancel(id: number) {
   return data;
 }
 
+export async function meetingPollExtendDeadline(id: number, closesAt: string) {
+  const { data } = await client().post(`/api/v1/meeting-polls/${id}/extend-deadline`, {
+    closes_at: closesAt,
+  });
+  return data;
+}
+
 export async function meetingPollInvite(id: number, emails: string[]) {
   const { data } = await client().post(`/api/v1/meeting-polls/${id}/invite`, { emails });
   return data;
