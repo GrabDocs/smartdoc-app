@@ -1452,12 +1452,20 @@ export default function CalendarHomeScreen() {
             <AppHeaderIcon name="time-outline" color={colors.tint ?? '#007AFF'} />
           </TouchableOpacity>
           <TouchableOpacity
+            onPress={() => router.push('/calendar/meeting-poll')}
+            accessibilityLabel="Meeting poll"
+            accessibilityRole="button"
+            style={styles.headerIconBtn}
+          >
+            <AppHeaderIcon name="people-outline" color={colors.tint ?? '#007AFF'} />
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={openCreateChooser}
             accessibilityLabel="New event"
             accessibilityRole="button"
             style={styles.headerIconBtn}
           >
-            <AppHeaderIcon name="add" color={colors.tint ?? '#007AFF'} />
+            <AppHeaderIcon name="calendar-outline" color={colors.tint ?? '#007AFF'} />
           </TouchableOpacity>
         </View>
       </View>

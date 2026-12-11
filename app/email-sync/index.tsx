@@ -14,7 +14,7 @@ import {
     View,
 } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import ActionMenuModal, { type ActionMenuItem } from '../../components/ActionMenuModal';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle } from '../../components/AppHeaderIcon';
@@ -44,6 +44,7 @@ import {
     type ThreadAttention,
 } from '../../services/emailSyncApi';
 import { formatRemainingCountdown } from '../../utils/timeFormatting';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { AttachmentNamesRow } from './_components/AttachmentNamesRow';
 import { confirmCloseMailboxThread } from './_components/confirmCloseThread';
 import { formatEmailWhen, formatWaitingAge, threadStatusDotColor } from './_components/emailFormat';
@@ -86,6 +87,8 @@ function isThreadAttention(v: string | undefined): v is ThreadAttention {
 export default function EmailInboxScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const params = useLocalSearchParams<{
     threadId?: string;
     workspaceId?: string;
@@ -928,7 +931,7 @@ export default function EmailInboxScreen() {
       {loading && hasMailbox === null ? (
         <ActivityIndicator style={{ marginTop: 40 }} color="#007AFF" />
       ) : emptyInbox ? (
-        <View style={styles.emptyWrap}>
+        <View style={[styles.emptyWrap, { paddingBottom: listBottomPad }]}>
           <Ionicons name="mail-open-outline" size={48} color={colors.textSecondary} />
           <Text style={[styles.emptyTitle, { marginTop: 16 }]}>Reply from your phone</Text>
           <Text style={styles.emptySub}>
@@ -950,6 +953,7 @@ export default function EmailInboxScreen() {
         <FlatList
           data={threads}
           keyExtractor={(t) => String(t.id)}
+          contentContainerStyle={{ paddingBottom: listBottomPad, flexGrow: 1 }}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ItemSeparatorComponent={() => (

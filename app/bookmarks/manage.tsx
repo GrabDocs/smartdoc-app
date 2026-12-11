@@ -16,7 +16,7 @@ import {
     TouchableOpacity,
     View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
@@ -27,6 +27,7 @@ import { apiClient } from '../../services/api';
 import { bookmarksListScreenKey } from '../../services/userScopedCache';
 import { screenCache } from '../../utils/screenCache';
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../../utils/dialogSurfaceStyles';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { useAuth } from '../context/auth';
 
 interface Bookmark {
@@ -52,6 +53,8 @@ export default function ManageBookmarksScreen() {
   const openChatGD = useOpenChatGD();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -356,11 +359,12 @@ export default function ManageBookmarksScreen() {
     },
     listContent: {
       padding: 10,
-      paddingBottom: 24,
+      paddingBottom: listBottomPad,
     },
     emptyListContent: {
       flexGrow: 1,
       padding: 10,
+      paddingBottom: listBottomPad,
     },
     emptyState: {
       flex: 1,
@@ -551,7 +555,7 @@ export default function ManageBookmarksScreen() {
       fontSize: 14,
       fontWeight: '600',
     },
-  }), [colors]);
+  }), [colors, listBottomPad]);
 
   const renderBookmarkItem = ({ item }: { item: Bookmark }) => (
     <TouchableOpacity 

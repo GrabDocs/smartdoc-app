@@ -131,21 +131,28 @@ export default function AliasDetailScreen() {
         <AppHeaderTitle>Alias</AppHeaderTitle>
       </View>
       <ScrollView style={{ backgroundColor: colors.background }}>
-        <Text style={{ color: colors.text, paddingHorizontal: 12 }}>{alias.alias_address}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
+          <Text style={{ flex: 1, color: '#0369A1', fontFamily: 'monospace', fontSize: 13 }} selectable>
+            {alias.alias_address}
+          </Text>
+          <TouchableOpacity
+            onPress={async () => {
+              await Clipboard.setStringAsync(alias.alias_address);
+              Alert.alert('Copied', alias.alias_address);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Copy email address"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            style={{ padding: 4 }}
+          >
+            <Ionicons name="copy-outline" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
         <Text style={{ color: colors.textSecondary, paddingHorizontal: 12, marginTop: 8, fontSize: 13 }}>
           {purpose === 'scheduling'
             ? 'Forward appointment emails here for Assist schedule. Body-only mail is allowed; attachments are not imported.'
             : 'Forward from Gmail, Outlook, or Apple Mail to this address. Attachments are imported; this is not used for Replies.'}
         </Text>
-        <TouchableOpacity
-          style={styles.btn}
-          onPress={async () => {
-            await Clipboard.setStringAsync(alias.alias_address);
-            Alert.alert('Copied', alias.alias_address);
-          }}
-        >
-          <Text style={styles.btnTxt}>Copy address</Text>
-        </TouchableOpacity>
         <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Display name" placeholderTextColor={colors.textSecondary} />
         <Text style={{ color: colors.textSecondary, paddingHorizontal: 16, marginTop: 12, fontSize: 13 }}>
           Alias purpose

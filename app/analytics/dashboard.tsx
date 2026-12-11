@@ -19,7 +19,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import AdaptiveListPickerModal from '../../components/AdaptiveListPickerModal';
 import DocumentViewer from '../../components/DocumentViewer';
@@ -32,6 +32,7 @@ import { apiClient, type WebAnalysisDownloadReportBody } from '../../services/ap
 import { useFileStore } from '../../stores/fileStore';
 import { UploadOptionsModal } from '../components/UploadOptionsModal';
 import { useAuth } from '../context/auth';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon from '../../components/AppHeaderIcon';
@@ -229,6 +230,8 @@ export default function AnalyticsDashboard() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom, true);
 
   const themeStyles = useMemo(
     () =>
@@ -2057,6 +2060,7 @@ export default function AnalyticsDashboard() {
 
       <ScrollView
         style={[styles.content, themeStyles.content]}
+        contentContainerStyle={{ paddingBottom: listBottomPad }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
         onScroll={handleFinancialsScroll}

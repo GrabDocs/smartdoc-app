@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
@@ -28,6 +28,7 @@ import {
   type WaitingOnFilter,
 } from '../../services/clientsApi';
 import { trackRecentApp } from '../../utils/recentApps';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 
 type FilterTab = 'all' | 'client' | 'us';
 
@@ -37,6 +38,8 @@ const ATTENTION_PAGE = 20;
 export default function ClientsIndexScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<FilterTab>('all');
   const [clients, setClients] = useState<Client[]>([]);
@@ -226,7 +229,7 @@ export default function ClientsIndexScreen() {
           keyExtractor={(item) =>
             item.kind === 'client' ? `c-${item.client.id}` : `a-${item.item.client.id}`
           }
-          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
           ListHeaderComponent={
             filter === 'all' && attention.length > 0 ? (

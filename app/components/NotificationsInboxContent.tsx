@@ -10,8 +10,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useScrollRestoresHeaderProps } from '../../contexts/HeaderVisibilityContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { apiClient, fileShareRequestError } from '../../services/api';
 import { respondToFolderShare } from '../../services/folderApi';
 import { resolveSignatureRoute } from '../../utils/signatureRouteResolver';
@@ -76,6 +78,8 @@ export function NotificationsInboxContent({
   const router = useRouter();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = variant === 'screen' ? persistentBottomNavContentPad(insets.bottom) : 0;
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -649,7 +653,11 @@ export function NotificationsInboxContent({
     ) : (
       <ScrollView
         style={variant === 'modal' ? styles.listModal : styles.list}
-        contentContainerStyle={notifications.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={
+          notifications.length === 0
+            ? [styles.emptyContainer, { paddingBottom: listBottomPad }]
+            : { paddingBottom: listBottomPad }
+        }
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled

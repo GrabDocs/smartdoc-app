@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 
@@ -20,9 +20,8 @@ function stripUnsafeHtml(html: string) {
 }
 
 /**
- * Reflow to the view width first so type stays readable.
- * Only scale fixed-width HTML (e.g. 600px tables) if it still overflows,
- * and never below minScale so expanded/fullscreen text stays usable.
+ * Always shrink wide HTML (Outlook signatures, fixed tables) to the view width
+ * so nothing is clipped. Floor is only a safety net; pinch-zoom can enlarge again.
  */
 function fitWidthScript(viewWidth: number, minScale: number, reportHeight: boolean, collapseQuotes: boolean) {
   return `
@@ -40,21 +39,23 @@ function fitWidthScript(viewWidth: number, minScale: number, reportHeight: boole
     el.style.maxWidth = '100%';
     el.style.display = 'block';
     body.style.height = '';
-    var view = VIEW || window.innerWidth || document.documentElement.clientWidth;
+    var view = VIEW || window.innerWidth || document.documentElement.clientWidth || 1;
     var wide = Math.max(el.scrollWidth, body.scrollWidth, document.documentElement.scrollWidth);
     var scale = 1;
     if (wide > view + 2) {
       el.style.width = 'max-content';
       el.style.maxWidth = 'none';
       el.style.display = 'inline-block';
-      wide = Math.max(el.scrollWidth, el.offsetWidth, el.getBoundingClientRect().width);
-      scale = wide > view + 1 ? (view / wide) : 1;
+      wide = Math.max(el.scrollWidth, el.offsetWidth, el.getBoundingClientRect().width, 1);
+      scale = view / wide;
+      if (scale > 1) scale = 1;
       if (scale < MIN) scale = MIN;
       el.style.transformOrigin = 'top left';
       el.style.transform = 'scale(' + scale + ')';
     }
-    var h = Math.ceil(el.offsetHeight * scale + 4);
+    var h = Math.ceil(el.offsetHeight * scale + 8);
     body.style.height = h + 'px';
+    body.style.overflowX = 'hidden';
     if (REPORT && window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'gd-email-height', height: h }));
     }
@@ -177,7 +178,8 @@ export function EmailHtmlBody({
     setContentH(0);
   }, [html, text]);
   const readable = !!(expanded || fill || tall);
-  const minScale = fill ? 0.92 : expanded || tall ? 0.88 : 0.8;
+  // Floor only prevents pathological zero-scale; never clip wide mail for “readability”.
+  const minScale = 0.22;
   const fontPx = readable ? 18 : 16;
   const fitJs = useMemo(
     () => fitWidthScript(boxW, minScale, !!plain, !!plain && !fill),
@@ -188,16 +190,16 @@ export function EmailHtmlBody({
     const inner = raw
       ? stripUnsafeHtml(raw)
       : `<pre style="white-space:pre-wrap;font-family:system-ui;color:${fg};font-size:${fontPx}px;line-height:1.5">${escapeHtml(text || '')}</pre>`;
-    return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.6, maximum-scale=5, user-scalable=yes" />
+    return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes" />
 <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
 <style>
-html,body{margin:0;padding:0;background:${bg};color:${fg};color-scheme:${isDark ? 'dark' : 'light'};overflow:${plain ? 'hidden' : 'auto'};-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:pan-x pan-y pinch-zoom}
+html,body{margin:0;padding:0;background:${bg};color:${fg};color-scheme:${isDark ? 'dark' : 'light'};overflow-x:hidden;overflow-y:${plain ? 'hidden' : 'auto'};-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:pan-x pan-y pinch-zoom}
 body{padding:${plain ? '0 0 4px' : '10px 10px 12px'};font:${fontPx}px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}
-#gd-fit,#gd-fit *{color:${fg}!important;background-color:transparent!important;background-image:none!important}
+#gd-fit,#gd-fit *{color:${fg}!important;background-color:transparent!important;background-image:none!important;box-sizing:border-box!important}
 #gd-fit a,#gd-fit a *{color:${link}!important;background-color:transparent!important}
 img,video,svg,canvas{max-width:100%!important;height:auto!important;background:transparent!important}
 table{max-width:100%!important}
-td,th,p,div,li,span,a{word-wrap:break-word;overflow-wrap:anywhere}
+td,th,p,div,li,span,a,font,label{word-wrap:break-word!important;overflow-wrap:anywhere!important;white-space:normal!important}
 /* Outlook/Word uses <p>/MsoNormal with margin:0 in a <style> we do not keep.
    WebKit then applies ~1em p margins, so blank-line spacers look huge. */
 #gd-fit p,#gd-fit h1,#gd-fit h2,#gd-fit h3,#gd-fit h4,#gd-fit h5,#gd-fit h6,#gd-fit pre,#gd-fit blockquote{margin:0}
@@ -243,7 +245,7 @@ pre,code{white-space:pre-wrap!important;word-break:break-word!important}
         source={{ html: sourceHtml, baseUrl: 'https://localhost/' }}
         javaScriptEnabled
         injectedJavaScript={fitJs}
-        scalesPageToFit={false}
+        scalesPageToFit={Platform.OS === 'android'}
         setBuiltInZoomControls
         setDisplayZoomControls={false}
         showsHorizontalScrollIndicator={false}

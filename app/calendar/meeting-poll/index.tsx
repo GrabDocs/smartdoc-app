@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { meetingPollList } from '../../../services/meetingPollApi';
+import { persistentBottomNavContentPad } from '../../../utils/persistentBottomNavInset';
 
 type PollRow = {
   id: number;
@@ -36,6 +37,7 @@ export default function MeetingPollListScreen() {
   const colors = useThemeColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [view, setView] = useState<ListView>('active');
   const [rows, setRows] = useState<PollRow[]>([]);
   const [activeCount, setActiveCount] = useState(0);
@@ -101,7 +103,7 @@ export default function MeetingPollListScreen() {
       {loading ? (
         <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
       ) : rows.length === 0 ? (
-        <View style={[styles.empty, { paddingBottom: insets.bottom + 40 }]}>
+        <View style={[styles.empty, { paddingBottom: listBottomPad }]}>
           <View style={[styles.emptyIcon, { backgroundColor: `${colors.primary}14` }]}>
             <Ionicons name={view === 'archive' ? 'archive-outline' : 'people-outline'} size={36} color={colors.primary} />
           </View>
@@ -131,7 +133,7 @@ export default function MeetingPollListScreen() {
         <FlatList
           data={rows}
           keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           renderItem={({ item }) => (
             <TouchableOpacity
               style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card || colors.background }]}

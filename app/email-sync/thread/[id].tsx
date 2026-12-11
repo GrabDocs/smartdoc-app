@@ -2079,7 +2079,7 @@ export default function EmailThreadScreen() {
             paddingBottom: 16,
           }}
           keyboardShouldPersistTaps="handled"
-          pinchGestureEnabled={false}
+          pinchGestureEnabled
         >
           {!sendReady && (
             <TouchableOpacity

@@ -4,17 +4,42 @@ const TAB_BAR_PADDING_TOP = 5;
 
 const TAB_ROOTS = new Set(['index', 'documents', 'chats', 'help', 'settings']);
 
-/** Bottom bar on main shell routes. Nested calendar screens keep header/back only. */
+/** List and hub screens. Exact match only — nested create/detail/edit stays off. */
+const EXTRA_SHELL_EXACT = new Set([
+  '/clients',
+  '/workspaces',
+  '/email-sync',
+  '/intake',
+  '/upload-links',
+  '/bookmarks/manage',
+  '/assist',
+  '/assist/calls',
+  '/analytics/dashboard',
+  '/notifications',
+  '/billing',
+  '/calendar/scheduling',
+  '/calendar/meeting-poll',
+  '/drafts/recent',
+  '/signatures',
+]);
+
+function normalizePath(pathname: string): string {
+  return pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+}
+
+/** Bottom bar on main shell routes and other browse lists. Task screens stay off. */
 export function shouldShowPersistentBottomNav(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  const p = pathname;
+  const p = normalizePath(pathname);
+
+  if (EXTRA_SHELL_EXACT.has(p)) return true;
 
   // Main calendar list/shell — not create/detail/edit/etc.
-  if (p === '/calendar' || p === '/calendar/') return true;
+  if (p === '/calendar') return true;
   if (p.startsWith('/calendar/')) return false;
 
-  // Notes list — not edit / deleted / nested screens.
-  if (p === '/drafts' || p === '/drafts/') return true;
+  // Notes list — not edit / nested screens. Recent notes is in EXTRA_SHELL_EXACT.
+  if (p === '/drafts') return true;
   if (p.startsWith('/drafts/')) return false;
 
   // Expo Router may include or omit the "(tabs)" group in usePathname().
@@ -35,4 +60,17 @@ export function shouldShowPersistentBottomNav(pathname: string | null | undefine
 /** Total height of PersistentBottomNavigation (for sheet bottom anchoring). */
 export function persistentBottomNavInset(safeAreaBottom: number): number {
   return TAB_BAR_MIN_HEIGHT + TAB_BAR_PADDING_TOP + Math.max(safeAreaBottom, 5);
+}
+
+/**
+ * Scroll padding so the last row clears the bar.
+ * Pass true when the parent SafeAreaView already includes the bottom edge.
+ */
+export function persistentBottomNavContentPad(
+  safeAreaBottom: number,
+  safeAreaAlreadyApplied = false,
+): number {
+  const full = persistentBottomNavInset(safeAreaBottom);
+  const clearance = safeAreaAlreadyApplied ? Math.max(0, full - safeAreaBottom) : full;
+  return clearance + 16;
 }

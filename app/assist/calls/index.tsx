@@ -14,10 +14,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import CallsSetupGuide from '../../../components/assist/CallsSetupGuide';
+import { persistentBottomNavContentPad } from '../../../utils/persistentBottomNavInset';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { listAssistCalls, startAssistOutboundCall, startAssistTestCall } from '../../../services/assistApi';
 
@@ -62,6 +63,8 @@ export default function AssistCallsScreen() {
   const params = useLocalSearchParams<{ owner_user_id?: string }>();
   const ownerId = params.owner_user_id ? Number(params.owner_user_id) : undefined;
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [loading, setLoading] = useState(true);
   const [calls, setCalls] = useState<any[]>([]);
   const [health, setHealth] = useState<any>(null);
@@ -306,7 +309,7 @@ export default function AssistCallsScreen() {
         <FlatList
           data={calls}
           keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={{ padding: 16 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           ListEmptyComponent={
             <Text style={{ color: colors.textSecondary }}>No captured calls yet.</Text>
           }

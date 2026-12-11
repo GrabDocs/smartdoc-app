@@ -17,7 +17,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiService } from '../../services/api';
@@ -25,6 +25,7 @@ import { uploadLinksListScreenKey } from '../../services/userScopedCache';
 import { screenCache } from '../../utils/screenCache';
 import { buildUploadLinkUrl, getUploadToBaseUrl } from '../../utils/uploadLinkHelpers';
 import { useAuth } from '../context/auth';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
@@ -62,6 +63,8 @@ export default function UploadLinksScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom, true);
   const [uploadLinks, setUploadLinks] = useState<UploadLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -412,6 +415,7 @@ export default function UploadLinksScreen() {
     },
     listContainer: {
       padding: 16,
+      paddingBottom: listBottomPad,
     },
     linkCard: {
       backgroundColor: colors.card,
@@ -545,7 +549,7 @@ export default function UploadLinksScreen() {
       paddingHorizontal: 16,
       paddingBottom: 8,
     },
-  }), [colors, selectedLink]);
+  }), [colors, selectedLink, listBottomPad]);
 
   const renderUploadLink = ({ item }: { item: UploadLink }) => {
     const expired = isExpired(item.expires_at);

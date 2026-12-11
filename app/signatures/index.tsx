@@ -15,7 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import DocumentViewer from '../../components/DocumentViewer';
 import ListFilterDialog, { ListFilterButton, type ListFilterSection } from '../../components/ListFilterDialog';
 import EnvelopeListItem from '../../components/signatures/EnvelopeListItem';
@@ -38,6 +38,7 @@ import {
 } from '../../utils/envelopeActions';
 import { submissionDisplayTitle } from '../../utils/signatureActivity';
 import { envelopeDisplayId } from '../../utils/signatureRuntime';
+import { persistentBottomNavInset } from '../../utils/persistentBottomNavInset';
 import ShareAccessSheet from '../../components/share/ShareAccessSheet';
 import { createFileShareAdapter } from '../../components/share/fileShareAdapter';
 import {
@@ -141,6 +142,9 @@ export default function SignaturesHubScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const fabBottom = persistentBottomNavInset(insets.bottom) + 16;
+  const listBottomPad = fabBottom + 56 + 16;
   const validTab = (t?: string): EnvelopeTab =>
     TABS.some((x) => x.key === t) ? (t as EnvelopeTab) : 'all';
   const [tab, setTab] = useState<EnvelopeTab>(() => validTab(params.tab));
@@ -672,8 +676,8 @@ export default function SignaturesHubScreen() {
           renderItem={({ item }) => renderActivityRow(item)}
           contentContainerStyle={
             visibleAllItems.length === 0
-              ? { flexGrow: 1, paddingBottom: 100 }
-              : { paddingBottom: 100, paddingTop: 4 }
+              ? { flexGrow: 1, paddingBottom: listBottomPad }
+              : { paddingBottom: listBottomPad, paddingTop: 4 }
           }
         />
       ) : (
@@ -715,12 +719,12 @@ export default function SignaturesHubScreen() {
           }}
           contentContainerStyle={
             envelopes.length === 0
-              ? { flexGrow: 1, paddingBottom: 100 }
-              : { paddingBottom: 100, paddingTop: 4 }
+              ? { flexGrow: 1, paddingBottom: listBottomPad }
+              : { paddingBottom: listBottomPad, paddingTop: 4 }
           }
         />
       )}
-      <TouchableOpacity style={styles.fab} onPress={() => chooserSheet.open()}>
+      <TouchableOpacity style={[styles.fab, { bottom: fabBottom }]} onPress={() => chooserSheet.open()}>
         <Ionicons name="add" size={28} color="#fff" />
       </TouchableOpacity>
 

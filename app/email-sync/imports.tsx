@@ -2,10 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ActionMenuModal, { type ActionMenuItem } from '../../components/ActionMenuModal';
 import DocumentViewer from '../../components/DocumentViewer';
 import { ExportSyncStatus } from '../../components/SaveToDestinationPicker';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { apiService } from '../../services/api';
 import {
   hideImport,
@@ -187,6 +189,8 @@ export function EmailImportsPane({
   refreshRef?: React.Ref<EmailImportsRefreshHandle | null>;
 }) {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const cached = emailSyncCacheImports();
   const [items, setItems] = useState<EmailImportEvent[]>(cached?.items || []);
   const [cursor, setCursor] = useState<string | null>(cached?.cursor || null);
@@ -271,7 +275,7 @@ export function EmailImportsPane({
           keyExtractor={(i) => String(i.id)}
           contentContainerStyle={{
             paddingTop: 8,
-            paddingBottom: 24,
+            paddingBottom: listBottomPad,
             flexGrow: 1,
           }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}

@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import FileNameText from '../../components/FileNameText';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -20,6 +20,7 @@ import { apiClient } from '../../services/api';
 import { toAlertMessage } from '../../utils/alertUtils';
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../../utils/dialogSurfaceStyles';
 import { sanitizeDisplayFilename } from '../../utils/displayFilename';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { useAuth } from '../context/auth';
 
 import AppBackButton from '../../components/AppBackButton';
@@ -68,6 +69,8 @@ export default function DraftsDeletedAndSharedScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [trashedDrafts, setTrashedDrafts] = useState<TrashedDraftRow[]>([]);
   const [invites, setInvites] = useState<FileInviteRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -590,7 +593,7 @@ export default function DraftsDeletedAndSharedScreen() {
             }}
             showsVerticalScrollIndicator={false}
           />
-          <View style={{ paddingBottom: 32, backgroundColor: colors.background }}>
+          <View style={{ paddingBottom: listBottomPad, backgroundColor: colors.background }}>
             <View style={dynamicStyles.section}>
               <Text style={dynamicStyles.sectionTitle}>Shared with you (notes)</Text>
               {invites.length === 0 ? (

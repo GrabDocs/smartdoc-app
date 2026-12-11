@@ -477,31 +477,37 @@ export default function AssistSettingsScreen() {
         </Text>
         {schedulingAlias?.alias_address ? (
           <View style={{ marginBottom: 10 }}>
-            <Text style={{ color: colors.text, fontFamily: 'monospace', marginBottom: 6 }}>
-              {schedulingAlias.alias_address}
-            </Text>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-              Forward appointment emails here from your verified account email. Assist uses your note
-              above the forward as the instruction.
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <Text
+                style={{ flex: 1, color: '#0369A1', fontFamily: 'monospace', fontSize: 13 }}
+                selectable
+              >
+                {schedulingAlias.alias_address}
+              </Text>
               <TouchableOpacity
-                style={[styles.btn, { backgroundColor: '#0369A1', paddingVertical: 8, paddingHorizontal: 12 }]}
                 onPress={() =>
                   void Clipboard.setStringAsync(schedulingAlias.alias_address).then(() =>
                     Alert.alert('Copied', schedulingAlias.alias_address),
                   )
                 }
+                accessibilityRole="button"
+                accessibilityLabel="Copy scheduling email address"
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={{ padding: 4 }}
               >
-                <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Copy address</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.btn, { backgroundColor: '#64748B', paddingVertical: 8, paddingHorizontal: 12 }]}
-                onPress={() => router.push(`/email-sync/alias/${schedulingAlias.id}` as any)}
-              >
-                <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Open alias</Text>
+                <Ionicons name="copy-outline" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+              Forward appointment emails here from your verified account email. Assist uses your note
+              above the forward as the instruction.
+            </Text>
+            <TouchableOpacity
+              style={[styles.btn, { backgroundColor: '#64748B', paddingVertical: 8, paddingHorizontal: 12, alignSelf: 'flex-start' }]}
+              onPress={() => router.push(`/email-sync/alias/${schedulingAlias.id}` as any)}
+            >
+              <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Open alias</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <View style={{ marginBottom: 10 }}>

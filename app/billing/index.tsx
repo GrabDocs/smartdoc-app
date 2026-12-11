@@ -15,8 +15,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import {
   barColorForPercent,
   cancelSubscription,
@@ -226,6 +227,8 @@ export default function BillingScreen() {
   const params = useLocalSearchParams<{ topup_success?: string; tab?: string }>();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
 
   const [segment, setSegment] = useState<Segment>(
     params.tab === 'billing' ? 'billing' : 'usage',
@@ -1045,7 +1048,7 @@ export default function BillingScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: listBottomPad }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         keyboardShouldPersistTaps="handled"
       >

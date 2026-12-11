@@ -11,13 +11,14 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiService } from '../../services/api';
 import { workspacesListScreenKey } from '../../services/userScopedCache';
 import { screenCache } from '../../utils/screenCache';
 import { useAuth } from '../context/auth';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle } from '../../components/AppHeaderIcon';
@@ -54,6 +55,8 @@ export default function WorkspacesScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom, true);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -273,9 +276,11 @@ export default function WorkspacesScreen() {
     },
     listContainer: {
       padding: 16,
+      paddingBottom: listBottomPad,
     },
     emptyContainer: {
       flex: 1,
+      paddingBottom: listBottomPad,
     },
     workspaceCard: {
       backgroundColor: colors.card,
@@ -409,7 +414,7 @@ export default function WorkspacesScreen() {
       fontSize: 16,
       fontWeight: '600',
     },
-  }), [colors]);
+  }), [colors, listBottomPad]);
 
   const renderWorkspaceItem = ({ item: workspace }: { item: Workspace }) => (
     <TouchableOpacity

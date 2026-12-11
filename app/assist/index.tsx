@@ -14,7 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
@@ -26,6 +26,7 @@ import GeneralFileViewerModal from '../../components/GeneralFileViewerModal';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
 import { API_BASE_URL } from '../../constants/Config';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import {
   addBriefItemToCalendar,
   archiveCursorsActive,
@@ -139,6 +140,8 @@ export default function AssistTodayScreen() {
   const params = useLocalSearchParams<{ owner_user_id?: string; ask?: string }>();
   const ownerId = params.owner_user_id ? Number(params.owner_user_id) : undefined;
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [askOpen, setAskOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mailboxIssue, setMailboxIssue] = useState<string | null>(null);
@@ -679,7 +682,7 @@ export default function AssistTodayScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
         >
           {mailboxIssue ? (

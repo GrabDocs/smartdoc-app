@@ -17,7 +17,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AdaptiveListPickerModal from '../../components/AdaptiveListPickerModal';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
@@ -34,6 +34,7 @@ import {
 import { FRONTEND_URL } from '../../constants/Config';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { apiService } from '../../services/api';
 import {
     bookingAttachEventFile,
@@ -336,6 +337,8 @@ function answerLines(response: Record<string, unknown> | null | undefined) {
 
 export default function CalendarSchedulingScreen() {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const router = useRouter();
   const [types, setTypes] = useState<EventType[]>([]);
   const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
@@ -1114,7 +1117,7 @@ export default function CalendarSchedulingScreen() {
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={[styles.body, { paddingBottom: 48 + kbInset }]}
+        contentContainerStyle={[styles.body, { paddingBottom: Math.max(listBottomPad, 48 + kbInset) }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         nestedScrollEnabled

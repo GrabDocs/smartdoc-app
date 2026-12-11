@@ -15,7 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import ListFilterDialog, { ListFilterButton } from '../../components/ListFilterDialog';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -35,6 +35,7 @@ import {
   type IntakeTemplate,
 } from '../../types/intake';
 import { useAuth } from '../context/auth';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
@@ -152,6 +153,8 @@ export default function IntakeListScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom, true);
   const [intakes, setIntakes] = useState<Intake[]>([]);
   /** True after first successful hydrate or network response (including empty). */
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -694,6 +697,7 @@ export default function IntakeListScreen() {
     },
     listContainer: {
       padding: 16,
+      paddingBottom: listBottomPad,
     },
     card: {
       backgroundColor: colors.card,
@@ -813,7 +817,7 @@ export default function IntakeListScreen() {
     templateActionTextPrimary: {
       color: '#fff',
     },
-  }), [colors]);
+  }), [colors, listBottomPad]);
 
   const renderIntake = ({ item }: { item: Intake }) => {
     const statusColor = STATUS_COLORS[item.status] || STATUS_COLORS.draft;

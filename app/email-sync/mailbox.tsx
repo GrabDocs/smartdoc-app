@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import ActionMenuModal, { type ActionMenuItem } from '../../components/ActionMenuModal';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import { GoogleLogo } from '../../components/GoogleLogo';
@@ -106,6 +107,7 @@ export function EmailSetupPane({
   const router = useRouter();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const cached = emailSyncCacheSetup();
   const [conns, setConns] = useState<InboxConnection[]>(cached?.conns || []);
   const [aliases, setAliases] = useState<EmailInboxAlias[]>(cached?.aliases || []);
@@ -530,7 +532,7 @@ export function EmailSetupPane({
       {loading ? (
         <ActivityIndicator style={{ marginTop: 32 }} color="#007AFF" />
       ) : (
-        <ScrollView contentContainerStyle={{ paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ paddingBottom: listBottomPad }} keyboardShouldPersistTaps="handled">
           <Text style={styles.section}>Accounts</Text>
           <View style={styles.card}>
             {conns.map((c, i) => (
@@ -754,18 +756,38 @@ export function EmailSetupPane({
             {aliases.map((a, i) => (
               <View key={a.id}>
                 {i > 0 ? <View style={styles.sep} /> : null}
-                <TouchableOpacity style={styles.row} onPress={() => router.push(`/email-sync/alias/${a.id}` as any)}>
-                  <Ionicons name="arrow-redo-outline" size={20} color={colors.textSecondary} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.name} numberOfLines={1}>
-                      {a.display_name || 'Forwarding address'}
-                    </Text>
-                    <Text style={styles.sub} numberOfLines={1}>
-                      {a.alias_address}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-                </TouchableOpacity>
+                <View style={styles.row}>
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                    onPress={() => router.push(`/email-sync/alias/${a.id}` as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${a.display_name || 'forwarding address'}`}
+                  >
+                    <Ionicons name="arrow-redo-outline" size={20} color={colors.textSecondary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {a.display_name || 'Forwarding address'}
+                      </Text>
+                      <Text style={styles.sub} numberOfLines={1}>
+                        {a.alias_address}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() =>
+                      void Clipboard.setStringAsync(a.alias_address).then(() =>
+                        Alert.alert('Copied', a.alias_address),
+                      )
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy email address"
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{ padding: 8, marginLeft: 4 }}
+                  >
+                    <Ionicons name="copy-outline" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
               </View>
             ))}
             <TouchableOpacity
