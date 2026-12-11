@@ -7,6 +7,9 @@ import ExpoModulesCore
 /// can't disturb the 100ms call audio.
 public class MeetingChimeModule: Module {
   private var soundId: SystemSoundID = 0
+  private var meterEngine: AVAudioEngine?
+  private var latestMicLevel: Double = 0
+  private let meterLock = NSLock()
 
   public func definition() -> ModuleDefinition {
     Name("MeetingChime")
@@ -41,12 +44,83 @@ public class MeetingChimeModule: Module {
       }
     }
 
+    /// Best-effort mic RMS (0…1) without changing AVAudioSession category.
+    /// Returns false when another engine (e.g. 100ms) owns input exclusively.
+    Function("startMicLevelMonitor") { () -> Bool in
+      Self.onMain {
+        self.stopMicLevelMonitorLocked()
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.inputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+          return false
+        }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+          guard let self else { return }
+          let level = Self.rms(from: buffer)
+          self.meterLock.lock()
+          self.latestMicLevel = level
+          self.meterLock.unlock()
+        }
+        do {
+          try engine.start()
+          self.meterEngine = engine
+          return true
+        } catch {
+          input.removeTap(onBus: 0)
+          return false
+        }
+      }
+    }
+
+    Function("stopMicLevelMonitor") { () -> Bool in
+      Self.onMain {
+        self.stopMicLevelMonitorLocked()
+        return true
+      }
+    }
+
+    Function("pollMicLevel") { () -> Double in
+      self.meterLock.lock()
+      let level = self.latestMicLevel
+      self.meterLock.unlock()
+      return level
+    }
+
     OnDestroy {
+      Self.onMain {
+        self.stopMicLevelMonitorLocked()
+      }
       if self.soundId != 0 {
         AudioServicesDisposeSystemSoundID(self.soundId)
         self.soundId = 0
       }
     }
+  }
+
+  private func stopMicLevelMonitorLocked() {
+    if let engine = meterEngine {
+      engine.inputNode.removeTap(onBus: 0)
+      engine.stop()
+      meterEngine = nil
+    }
+    meterLock.lock()
+    latestMicLevel = 0
+    meterLock.unlock()
+  }
+
+  private static func rms(from buffer: AVAudioPCMBuffer) -> Double {
+    guard let channel = buffer.floatChannelData?[0] else { return 0 }
+    let frameCount = Int(buffer.frameLength)
+    guard frameCount > 0 else { return 0 }
+    var sum: Float = 0
+    for i in 0..<frameCount {
+      let s = channel[i]
+      sum += s * s
+    }
+    let rms = sqrt(sum / Float(frameCount))
+    // Soft-clamp typical speech into ~0…1 for JS thresholds.
+    return Double(min(1, rms * 4))
   }
 
   private func loadSoundId() -> SystemSoundID? {

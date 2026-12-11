@@ -87,6 +87,15 @@ export default function MeetingPollDetailScreen() {
     }
     return now;
   }, [poll?.phase, poll?.closes_at]);
+  const extendCeiling = useMemo(() => {
+    let latest = 0;
+    for (const option of poll?.options || []) {
+      const start = new Date(option.start_time).getTime();
+      if (start > latest) latest = start;
+    }
+    return latest ? new Date(latest - 60_000) : null;
+  }, [poll?.options]);
+  const canExtendClose = Boolean(extendCeiling && extendFloor.getTime() <= extendCeiling.getTime());
 
   const load = useCallback(async () => {
     if (!pollId) return;
@@ -108,12 +117,13 @@ export default function MeetingPollDetailScreen() {
   useEffect(() => {
     if (!poll || poll.status !== 'open' || poll.calendar_event_id) return;
     const current = poll.closes_at ? new Date(poll.closes_at) : null;
-    const next =
+    let next =
       current && current.getTime() > Date.now() + 60_000
         ? current
         : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    if (extendCeiling && next.getTime() > extendCeiling.getTime()) next = extendCeiling;
     setExtendAt(next);
-  }, [poll?.id, poll?.status, poll?.calendar_event_id, poll?.closes_at]);
+  }, [poll?.id, poll?.status, poll?.calendar_event_id, poll?.closes_at, extendCeiling]);
 
   const copyShare = async () => {
     if (!poll?.share_url) {
@@ -194,6 +204,7 @@ export default function MeetingPollDetailScreen() {
         value: current,
         mode: 'date',
         minimumDate: extendFloor,
+        maximumDate: extendCeiling || undefined,
         onChange: (event, date) => {
           if (event.type !== 'set' || !date) return;
           const withDate = new Date(current);
@@ -219,6 +230,10 @@ export default function MeetingPollDetailScreen() {
   const saveExtend = async () => {
     if (!extendAt || extendAt.getTime() < extendFloor.getTime()) {
       Alert.alert('Meeting poll', 'Choose a closing time later than the current one.');
+      return;
+    }
+    if (!extendCeiling || extendAt.getTime() > extendCeiling.getTime()) {
+      Alert.alert('Meeting poll', 'The closing time must be before the last meeting time.');
       return;
     }
     setBusy(true);
@@ -281,15 +296,15 @@ export default function MeetingPollDetailScreen() {
               : poll.custom_meeting_url || 'None'}
           </Text>
 
-          {poll.status === 'open' && !poll.calendar_event_id ? (
+          {poll.status === 'open' && !poll.calendar_event_id && canExtendClose ? (
             <View style={[styles.card, { borderColor: colors.border }]}>
               <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
                 {poll.phase === 'voting_open' ? 'Extend the closing time' : 'Voting is closed'}
               </Text>
               <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
                 {poll.phase === 'voting_open'
-                  ? 'Move the closing time later. Votes already cast stay.'
-                  : 'Choose a later closing time so someone who missed it can still vote. Votes already cast stay.'}
+                  ? 'Move the closing time later, before the last meeting time. Votes already cast stay.'
+                  : 'Choose a later closing time before the last meeting time so someone who missed it can still vote. Votes already cast stay.'}
               </Text>
               <TouchableOpacity
                 style={[styles.secondaryBtn, { borderColor: colors.border, marginBottom: 10 }]}
@@ -306,6 +321,7 @@ export default function MeetingPollDetailScreen() {
                   mode="datetime"
                   display="spinner"
                   minimumDate={extendFloor}
+                  maximumDate={extendCeiling || undefined}
                   onChange={(_event, date) => {
                     if (date) setExtendAt(date);
                   }}
@@ -314,7 +330,13 @@ export default function MeetingPollDetailScreen() {
               <TouchableOpacity
                 style={[styles.btn, { backgroundColor: colors.primary }]}
                 onPress={() => void saveExtend()}
-                disabled={busy || !extendAt || extendAt.getTime() < extendFloor.getTime()}
+                disabled={
+                  busy ||
+                  !extendAt ||
+                  !extendCeiling ||
+                  extendAt.getTime() < extendFloor.getTime() ||
+                  extendAt.getTime() > extendCeiling.getTime()
+                }
               >
                 <Text style={styles.btnText}>Extend voting</Text>
               </TouchableOpacity>
@@ -346,7 +368,7 @@ export default function MeetingPollDetailScreen() {
             </View>
           ) : null}
 
-          {(poll.options || []).map((o: any) => (
+          {(poll.options || []).filter((o: any) => !o.passed && new Date(o.start_time).getTime() > Date.now()).map((o: any) => (
             <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
               <View style={styles.timeRow}>
                 <Text style={[styles.timeCopy, { color: colors.text }]}>
@@ -458,7 +480,7 @@ export default function MeetingPollDetailScreen() {
                   <Text style={{ color: colors.text, fontWeight: '600' }}>
                     {b.voter_name} ({b.normalized_voter_email})
                   </Text>
-                  {(poll.options || []).map((o: any) => (
+                  {(poll.options || []).filter((o: any) => !o.passed && new Date(o.start_time).getTime() > Date.now()).map((o: any) => (
                     <Text key={o.id} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
                       {formatLocal(o.start_time, omitYear)}: {b.votes?.[o.id] ? 'yes' : 'no'}
                     </Text>

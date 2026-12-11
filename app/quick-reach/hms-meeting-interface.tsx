@@ -40,6 +40,10 @@ import AppBackButton from '../../components/AppBackButton';
 import JoinRequestsManageModal from '../../components/quick-reach/JoinRequestsManageModal';
 import { MeetingHmsReconnectBridge } from '../../components/quick-reach/MeetingHmsReconnectBridge';
 import { MeetingPresenceConfirmBridge } from '../../components/quick-reach/MeetingPresenceConfirmBridge';
+import {
+  MeetingSpeakingWhileMutedBridge,
+  unmuteLocalHmsAudio,
+} from '../../components/quick-reach/MeetingSpeakingWhileMutedBridge';
 import { HMS_IOS_SCREENSHARE } from '../../constants/Config';
 import {
   HMS_AUDIO_SESSION_FAILED_EVENT,
@@ -272,6 +276,8 @@ export default function HMSMeetingInterfaceScreen() {
   /** True once this instance registered itself as the live call (setLiveReachMeeting). */
   const ownsLiveMeetingRef = useRef(false);
   const [callMinimized, setCallMinimized] = useState(false);
+  const callMinimizedRef = useRef(false);
+  callMinimizedRef.current = callMinimized;
   const [showMinimizeTip, setShowMinimizeTip] = useState(false);
   const [exitAllowed, setExitAllowed] = useState(false);
   const [exitNonce, setExitNonce] = useState(0);
@@ -499,6 +505,32 @@ export default function HMSMeetingInterfaceScreen() {
     { message: string; subtitle?: string; type: 'recording' | 'joined' }[]
   >([]);
   const dismissBanner = useCallback(() => setBannerQueue(prev => prev.slice(1)), []);
+
+  // Speaking while muted — non-Modal banner over the call (same pattern as join-request tip).
+  const [showSpeakingWhileMuted, setShowSpeakingWhileMuted] = useState(false);
+  const speakingWhileMutedHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSpeakWhileMuted = useCallback(() => {
+    if (callMinimizedRef.current) return;
+    setShowSpeakingWhileMuted(true);
+    if (speakingWhileMutedHideTimerRef.current) {
+      clearTimeout(speakingWhileMutedHideTimerRef.current);
+    }
+    speakingWhileMutedHideTimerRef.current = setTimeout(() => {
+      setShowSpeakingWhileMuted(false);
+      speakingWhileMutedHideTimerRef.current = null;
+    }, 6000);
+  }, []);
+  const dismissSpeakingWhileMuted = useCallback(() => {
+    if (speakingWhileMutedHideTimerRef.current) {
+      clearTimeout(speakingWhileMutedHideTimerRef.current);
+      speakingWhileMutedHideTimerRef.current = null;
+    }
+    setShowSpeakingWhileMuted(false);
+  }, []);
+  const unmuteFromSpeakingBanner = useCallback(() => {
+    unmuteLocalHmsAudio();
+    dismissSpeakingWhileMuted();
+  }, [dismissSpeakingWhileMuted]);
 
   // Collect peer names over a 2s window, then collapse into one banner
   const pendingJoinNamesRef = useRef<string[]>([]);
@@ -1131,6 +1163,18 @@ export default function HMSMeetingInterfaceScreen() {
 
   // Tip after join until logo minimize once — resets for each OTA (new Updates.updateId).
   // Auto-dismiss so a leftover banner cannot sit over the call UI.
+  useEffect(() => {
+    if (callMinimized) dismissSpeakingWhileMuted();
+  }, [callMinimized, dismissSpeakingWhileMuted]);
+
+  useEffect(() => {
+    return () => {
+      if (speakingWhileMutedHideTimerRef.current) {
+        clearTimeout(speakingWhileMutedHideTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!inCallChrome || callMinimized) {
       setShowMinimizeTip(false);
@@ -2115,6 +2159,10 @@ export default function HMSMeetingInterfaceScreen() {
             onLocalPeerName={handleLocalPeerNameWithRoom}
             onConnectionStuck={handleConnectionStuck}
           />
+          <MeetingSpeakingWhileMutedBridge
+            enabled={!!joinConfig && !!presenceConfirmed && !hmsError && inHmsRoom}
+            onSpeakWhileMuted={onSpeakWhileMuted}
+          />
           <MeetingHmsReconnectBridge
             enabled={!!joinConfig && !!presenceConfirmed && !hmsError}
             onReconnecting={handleHmsReconnecting}
@@ -2460,6 +2508,46 @@ export default function HMSMeetingInterfaceScreen() {
                             </TouchableOpacity>
                           </View>
                         ) : null}
+                        {showSpeakingWhileMuted && !callMinimized ? (
+                          <View
+                            style={[
+                              styles.minimizeTipBanner,
+                              styles.speakingWhileMutedBanner,
+                              {
+                                top:
+                                  ROOM_KIT_HEADER_HEIGHT +
+                                  4 +
+                                  (showMinimizeTip ? 64 : 0),
+                              },
+                            ]}
+                            pointerEvents="auto"
+                          >
+                            <Ionicons name="mic-off" size={18} color="#FBBF24" />
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={styles.minimizeTipText} numberOfLines={1}>
+                                You're muted
+                              </Text>
+                              <Text style={styles.speakingWhileMutedSubtitle} numberOfLines={1}>
+                                Others can't hear you
+                              </Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.joinApproveButton}
+                              onPress={unmuteFromSpeakingBanner}
+                              activeOpacity={0.85}
+                              accessibilityLabel="Unmute microphone"
+                            >
+                              <Text style={styles.joinApproveButtonText}>Unmute</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={dismissSpeakingWhileMuted}
+                              hitSlop={10}
+                              accessibilityLabel="Dismiss muted tip"
+                            >
+                              <Ionicons name="close" size={18} color="#fff" />
+                            </TouchableOpacity>
+                          </View>
+                        ) : null}
                         {canApproveJoinRequests && bannerJoinRequest ? (
                           <View
                             style={[
@@ -2469,7 +2557,8 @@ export default function HMSMeetingInterfaceScreen() {
                                 top:
                                   ROOM_KIT_HEADER_HEIGHT +
                                   4 +
-                                  (showMinimizeTip ? 64 : 0),
+                                  (showMinimizeTip ? 64 : 0) +
+                                  (showSpeakingWhileMuted && !callMinimized ? 72 : 0),
                               },
                             ]}
                             pointerEvents="auto"
@@ -2843,6 +2932,18 @@ const styles = StyleSheet.create({
   },
   joinApprovalBanner: {
     zIndex: 4,
+  },
+  speakingWhileMutedBanner: {
+    zIndex: 24,
+    elevation: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.45)',
+  },
+  speakingWhileMutedSubtitle: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 1,
   },
   joinApproveButton: {
     paddingVertical: 6,

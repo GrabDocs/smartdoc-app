@@ -6,6 +6,10 @@ type MeetingChimeNativeModule = {
   deactivateAudioSession?: () => boolean;
   /** iOS only. AVAudioSession.setActive(true) without changing category. */
   reactivateAudioSession?: () => boolean;
+  /** Best-effort mic RMS monitor (0…1). False when unavailable / mic exclusive. */
+  startMicLevelMonitor?: () => boolean;
+  stopMicLevelMonitor?: () => boolean;
+  pollMicLevel?: () => number;
 };
 
 const MeetingChime = requireOptionalNativeModule<MeetingChimeNativeModule>('MeetingChime');
@@ -40,5 +44,35 @@ export function reactivateMeetingAudioSession(): boolean {
     return MeetingChime.reactivateAudioSession();
   } catch {
     return false;
+  }
+}
+
+/** Start best-effort mic level metering for speaking-while-muted. */
+export function startMeetingMicLevelMonitor(): boolean {
+  if (!MeetingChime?.startMicLevelMonitor) return false;
+  try {
+    return !!MeetingChime.startMicLevelMonitor();
+  } catch {
+    return false;
+  }
+}
+
+export function stopMeetingMicLevelMonitor(): void {
+  if (!MeetingChime?.stopMicLevelMonitor) return;
+  try {
+    MeetingChime.stopMicLevelMonitor();
+  } catch {
+    // ignore
+  }
+}
+
+/** Latest mic RMS in 0…1. 0 when monitor is off / unavailable. */
+export function pollMeetingMicLevel(): number {
+  if (!MeetingChime?.pollMicLevel) return 0;
+  try {
+    const n = MeetingChime.pollMicLevel();
+    return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
   }
 }

@@ -214,6 +214,13 @@ export default function MeetingPollCreateScreen() {
       closeDate && closeTime
         ? combineLocalDateAndTimeStrings(closeDate, closeTime).toISOString()
         : null;
+    if (closes_at) {
+      const latestStart = Math.max(...options.map((option) => new Date(option.start_time).getTime()));
+      if (new Date(closes_at).getTime() >= latestStart) {
+        Alert.alert('Meeting poll', 'The closing time must be before the last meeting time.');
+        return;
+      }
+    }
     setSaving(true);
     try {
       const data = await meetingPollCreate({
