@@ -1,7 +1,7 @@
 /**
  * PrepareToolPalette — tool row + scrollable field list.
  *
- * Tools: cursor + 5 field types (tap a type to add one field, then drag to position).
+ * Tools: cursor + 5 field types (tap a type, then tap the page to place; drag to reposition).
  * Field list: tap to select and jump to page.
  * Uses RNGH TouchableOpacity so taps stay reliable after field gestures.
  */

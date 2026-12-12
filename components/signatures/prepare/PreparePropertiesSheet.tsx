@@ -4,31 +4,34 @@
  * Shows when a field is selected (primarySelectedFieldId non-null).
  * Slides up from the bottom using Reanimated.
  * DocuSign-style: type (read-only with color), label, required toggle,
- * page selector, copy/paste, delete.
+ * copy/paste, delete.
  */
 
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useRef } from 'react';
 import {
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  LayoutChangeEvent,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import Animated, {
-    Easing,
-    useAnimatedStyle,
-    useSharedValue,
-    withTiming,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import type { PrepareEditorActions, PrepareEditorState } from '../../../hooks/usePrepareEditor';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import type { FieldType, WizardField } from '../../../types/signature';
 import { FIELD_COLORS } from '../../../utils/fillable';
 
-const SHEET_HEIGHT = 220;
+/** Approximate closed-sheet travel / fallback reserve before first onLayout. */
+export const PREPARE_PROPERTIES_SHEET_HEIGHT = 180;
+
 const SHEET_ANIM = {
   duration: 220,
   easing: Easing.out(Easing.cubic),
@@ -36,15 +39,22 @@ const SHEET_ANIM = {
 
 interface Props {
   editor: PrepareEditorState & PrepareEditorActions;
+  /** Safe-area inset under the sheet (home indicator). */
+  bottomInset?: number;
+  /** Report measured sheet height so the canvas can reserve space. */
+  onHeightChange?: (height: number) => void;
 }
 
-export default function PreparePropertiesSheet({ editor }: Props) {
+export default function PreparePropertiesSheet({
+  editor,
+  bottomInset = 0,
+  onHeightChange,
+}: Props) {
   const colors = useThemeColors();
   const {
     fields,
     primarySelectedFieldId,
     selectedFieldIds,
-    totalPages,
     updateField,
     softDeleteSelected,
     duplicateSelected,
@@ -64,15 +74,29 @@ export default function PreparePropertiesSheet({ editor }: Props) {
   const displayField = primaryField ?? lastFieldRef.current;
   const isOpen = !!primaryField;
 
-  // Animate only on open/close — not when the selected field object identity changes.
-  const translateY = useSharedValue(SHEET_HEIGHT);
+  const sheetHeight = useSharedValue(PREPARE_PROPERTIES_SHEET_HEIGHT);
+  const translateY = useSharedValue(PREPARE_PROPERTIES_SHEET_HEIGHT);
+
   useEffect(() => {
-    translateY.value = withTiming(isOpen ? 0 : SHEET_HEIGHT, SHEET_ANIM);
-  }, [isOpen, translateY]);
+    translateY.value = withTiming(isOpen ? 0 : sheetHeight.value, SHEET_ANIM);
+  }, [isOpen, sheetHeight, translateY]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
   }));
+
+  const handleLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const h = Math.ceil(e.nativeEvent.layout.height);
+      if (h <= 0) return;
+      sheetHeight.value = h;
+      onHeightChange?.(h);
+      if (!isOpen) {
+        translateY.value = h;
+      }
+    },
+    [isOpen, onHeightChange, sheetHeight, translateY],
+  );
 
   const handleLabelChange = useCallback(
     (text: string) => {
@@ -90,28 +114,24 @@ export default function PreparePropertiesSheet({ editor }: Props) {
     [primarySelectedFieldId, updateField],
   );
 
-  const handlePageChange = useCallback(
-    (page: number) => {
-      if (!primarySelectedFieldId) return;
-      updateField(primarySelectedFieldId, { page });
-    },
-    [primarySelectedFieldId, updateField],
-  );
-
   if (!displayField) return null;
 
   const fieldColor = FIELD_COLORS[(displayField.type as FieldType)] ?? colors.primary;
   const hasClipboard = clipboardCount > 0;
-  const fieldPage = displayField.page ?? 0;
 
   return (
     <Animated.View
       style={[
         styles.sheet,
-        { backgroundColor: colors.background, borderTopColor: colors.border ?? '#E5E7EB' },
+        {
+          backgroundColor: colors.background,
+          borderTopColor: colors.border ?? '#E5E7EB',
+          paddingBottom: Math.max(20, bottomInset + 8),
+        },
         animatedStyle,
       ]}
       pointerEvents={isOpen ? 'auto' : 'none'}
+      onLayout={handleLayout}
     >
       {/* Handle bar */}
       <View style={styles.handleRow}>
@@ -197,38 +217,6 @@ export default function PreparePropertiesSheet({ editor }: Props) {
           ios_backgroundColor={colors.switchTrackOff}
         />
       </View>
-
-      {/* Page picker */}
-      {totalPages > 1 && (
-        <View style={styles.row}>
-          <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Page</Text>
-          <View style={styles.pageRow}>
-            {Array.from({ length: totalPages }).map((_, i) => (
-              <TouchableOpacity
-                key={i}
-                style={[
-                  styles.pageChip,
-                  {
-                    backgroundColor: fieldPage === i ? fieldColor : 'transparent',
-                    borderColor: fieldPage === i ? fieldColor : colors.border ?? '#D1D5DB',
-                  },
-                ]}
-                onPress={() => handlePageChange(i)}
-              >
-                <Text
-                  style={[
-                    styles.pageChipText,
-                    { color: fieldPage === i ? '#fff' : colors.textSecondary },
-                  ]}
-                >
-                  {i + 1}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      )}
-
     </Animated.View>
   );
 }
@@ -242,7 +230,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    paddingBottom: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.08,
@@ -277,17 +264,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   typeDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   typeLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
   },
   selectionCount: {
     fontSize: 12,
-    fontWeight: '500',
   },
   spacer: {
     flex: 1,
@@ -330,14 +316,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     minHeight: 36,
-  },
-  pageRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    flex: 1,
-  },
-  pageChip: {
     width: 28,
     height: 28,
     borderRadius: 14,

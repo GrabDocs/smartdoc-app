@@ -20,7 +20,7 @@ import {
   applyDragDelta,
   applyResize,
   snapshotRects,
-  buildFieldAtDefault,
+  buildFieldAtTap,
   computeFitScale,
   computeRenderedSize,
   clampZoom,
@@ -412,39 +412,47 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
       generateUUID(),
       type,
       defaults.label,
-      currentPage,
-      defaults.w,
-      defaults.h,
-      stackIndex,
-    );
-    const withTs = { ...newField, lastTouchedAt: Date.now() };
-    setFields((prev) => [...prev, withTs]);
-    setSelectedFieldIds([newField.id]);
-    setPrimarySelectedFieldId(newField.id);
-    pushOp({ type: 'add', fieldIds: [newField.id] });
-  }, [currentPage, pushOp]);
-
   const setPrepareTool = useCallback((tool: PrepareTool) => {
     // Tool palette taps should recover from a stuck field gesture lock.
     if (gestureLock.current) setGestureLocked(false);
-    if (tool === 'cursor') {
-      setPrepareTool_('cursor');
-      return;
+    setPrepareTool_(tool);
+    if (tool !== 'cursor') {
+      // Clear selection so the properties sheet closes while placing.
+      setSelectedFieldIds([]);
+      setPrimarySelectedFieldId(null);
     }
-    addFieldOfType(tool);
-    setPrepareTool_('cursor');
-  }, [addFieldOfType, setGestureLocked]);
+  }, [setGestureLocked]);
 
-  // ─── soft delete ─────────────────────────────────────────────────────────
-  const softDeleteFields = useCallback((
-    ids: string[],
-    promoteRemaining: boolean,
-  ) => {
-    if (!ids.length) return;
-    const toDelete = fieldsRef.current.filter((f) => ids.includes(f.id));
-    pushOp({ type: 'delete', fields: toDelete });
-    setDeletedFields((prev) => [
-      ...prev,
+  const placeFieldAtTap = useCallback(
+    (tapX: number, tapY: number, renderedW: number, renderedH: number) => {
+      if (gestureLock.current) return;
+      const tool = prepareToolRef.current;
+      if (tool === 'cursor') return;
+      if (!renderedW || !renderedH) return;
+
+      const defaults = FIELD_DEFAULTS[tool] ?? { w: 0.2, h: 0.06, label: '' };
+      const page = currentPageRef.current;
+      const newField = buildFieldAtTap(
+        generateUUID(),
+        tool,
+        defaults.label,
+        page,
+        tapX,
+        tapY,
+        renderedW,
+        renderedH,
+        defaults.w,
+        defaults.h,
+      );
+      const withTs = { ...newField, lastTouchedAt: Date.now() };
+      setFields((prev) => [...prev, withTs]);
+      setSelectedFieldIds([newField.id]);
+      setPrimarySelectedFieldId(newField.id);
+      setPrepareTool_('cursor');
+      pushOp({ type: 'add', fieldIds: [newField.id] });
+    },
+    [pushOp],
+  );
       ...toDelete.map((f) => ({ ...f, deleted: true as const })),
     ]);
     setFields((prev) => prev.filter((f) => !ids.includes(f.id)));
@@ -523,22 +531,25 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     }
     setFields((prev) =>
       prev.map((f) => f.id === fieldId ? { ...f, lastTouchedAt: Date.now() } : f),
+    // Selecting cancels an armed place tool.
+    if (prepareToolRef.current !== 'cursor') setPrepareTool_('cursor');
+    if (multi) {
+      const { selectedIds, primaryId } = toggleSelection(selectedRef.current, fieldId);
+      setSelectedFieldIds(selectedIds);
+      setPrimarySelectedFieldId(primaryId);
+    } else {
+      const { selectedIds, primaryId } = setSingleSelection(fieldId);
+      setSelectedFieldIds(selectedIds);
+      setPrimarySelectedFieldId(primaryId);
+    }
+    setFields((prev) =>
+      prev.map((f) => f.id === fieldId ? { ...f, lastTouchedAt: Date.now() } : f),
     );
   }, [setGestureLocked]);
 
   const jumpToField = useCallback((fieldId: string) => {
     if (gestureLock.current) setGestureLocked(false);
-    const field = fieldsRef.current.find((f) => f.id === fieldId);
-    if (!field || field.x == null || field.y == null || field.w == null || field.h == null) return;
-
-    const targetPage = field.page ?? 0;
-    const dim = pageDimensions[targetPage] ?? { w: 0, h: 0 };
-    const vs = viewportRef.current;
-
-    if (dim.w > 0 && vs.w > 0 && vs.h > 0) {
-      const fs = computeFitScale({ width: dim.w, height: dim.h }, vs.w, vs.h);
-      const { renderedW, renderedH } = computeRenderedSize(
-        { width: dim.w, height: dim.h }, fs, zoomRef.current,
+    if (prepareToolRef.current !== 'cursor') setPrepareTool_('cursor');
       );
       const px = fieldToPixelRect(
         { x: field.x, y: field.y, w: field.w, h: field.h },

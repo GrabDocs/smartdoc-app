@@ -10,7 +10,7 @@
 
 import { useNavigation } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,11 +21,13 @@ import {
   View,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../../../components/FeedbackTouchable';
 import PrepareHeader from '../../../../components/signatures/prepare/PrepareHeader';
 import PreparePageCanvas from '../../../../components/signatures/prepare/PreparePageCanvas';
-import PreparePropertiesSheet from '../../../../components/signatures/prepare/PreparePropertiesSheet';
+import PreparePropertiesSheet, {
+  PREPARE_PROPERTIES_SHEET_HEIGHT,
+} from '../../../../components/signatures/prepare/PreparePropertiesSheet';
 import PrepareToolPalette from '../../../../components/signatures/prepare/PrepareToolPalette';
 import { usePrepareEditor } from '../../../../hooks/usePrepareEditor';
 import { useThemeColors } from '../../../../hooks/useThemeColors';
@@ -35,8 +37,12 @@ export default function PreparePdfScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const editor = usePrepareEditor();
   const scrollRef = useRef<ScrollView>(null);
+  const [sheetHeight, setSheetHeight] = useState(PREPARE_PROPERTIES_SHEET_HEIGHT);
+  const sheetOpen = !!editor.primarySelectedFieldId;
+  const canvasBottomReserve = sheetOpen ? sheetHeight : 0;
   // Keep a stable ref to isDirty so the beforeRemove listener doesn't go stale
   const isDirtyRef = useRef(editor.isDirty);
   isDirtyRef.current = editor.isDirty;
@@ -141,15 +147,24 @@ export default function PreparePdfScreen() {
         {/* Tool palette: cursor + field types + field list */}
         <PrepareToolPalette editor={editor} />
 
-        {/* Main canvas + overlays */}
-        <View style={styles.canvasWrapper}>
+        {/* Main canvas + overlays — reserve bottom space so the sheet does not cover the page */}
+        <View
+          style={[
+            styles.canvasWrapper,
+            canvasBottomReserve > 0 ? { paddingBottom: canvasBottomReserve } : null,
+          ]}
+        >
           <PreparePageCanvas
             editor={editor}
             scrollRef={scrollRef}
           />
 
           {/* Properties sheet slides up when a field is selected */}
-          <PreparePropertiesSheet editor={editor} />
+          <PreparePropertiesSheet
+            editor={editor}
+            bottomInset={insets.bottom}
+            onHeightChange={setSheetHeight}
+          />
         </View>
       </SafeAreaView>
     </GestureHandlerRootView>
