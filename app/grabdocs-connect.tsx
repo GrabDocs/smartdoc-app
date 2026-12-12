@@ -1027,10 +1027,6 @@ export default function GrabdocsConnectScreen() {
             >
               <Text style={styles.primaryBtnText}>Connect</Text>
             </TouchableOpacity>
-            <Text style={[styles.meta, { color: muted, marginTop: 6, marginBottom: 0 }]}>
-              Asks for read and write access so GrabDocs can sync and save files to a GrabDocs folder
-              on {p.name}.
-            </Text>
           </View>
         ) : null}
 

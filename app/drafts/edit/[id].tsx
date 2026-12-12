@@ -58,6 +58,7 @@ import { useAuth } from '../../context/auth';
 
 import AppBackButton from '../../../components/AppBackButton';
 import DraftFindBar from '../../../components/drafts/DraftFindBar';
+import VersionHistorySheet from '../../../components/drafts/VersionHistorySheet';
 import {
   DRAFT_EDITOR_FEATURES_JS,
   draftEditorFeaturesCss,
@@ -795,6 +796,7 @@ export default function DraftEditScreen() {
   const [initialEditorHtml, setInitialEditorHtml] = useState<string | null>(null);
   const [presenceEditors, setPresenceEditors] = useState<Map<string, string>>(new Map());
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showSendLinkModal, setShowSendLinkModal] = useState(false);
   const [showEditorsModal, setShowEditorsModal] = useState(false);
   const [shareLink, setShareLink] = useState<string | null>(null);
@@ -2432,6 +2434,16 @@ export default function DraftEditScreen() {
                   )}
                 </TouchableOpacity>
               )}
+              {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
+                <TouchableOpacity
+                  style={dynamicStyles.headerBtn}
+                  onPress={() => setShowVersionHistory(true)}
+                  accessibilityLabel="Version history"
+                  accessibilityRole="button"
+                >
+                  <AppHeaderIcon name="time-outline" color={colors.primary || '#007AFF'} />
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity
                 style={dynamicStyles.headerBtn}
                 onPress={() => { if (shareLink) setShowSendLinkModal(true); else setShowShareModal(true); }}
@@ -2814,6 +2826,35 @@ export default function DraftEditScreen() {
         </TouchableOpacity>
       </Modal>
 
+      {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
+        <VersionHistorySheet
+          visible={showVersionHistory}
+          fileId={draftId}
+          canRestore
+          onClose={() => setShowVersionHistory(false)}
+          onRestored={(html, currentVersion) => {
+            const safeHtml = ensureDraftHtmlStructure(html || EMPTY_DRAFT_HTML);
+            setContentHtml(safeHtml);
+            setContentText(stripHtmlToText(safeHtml));
+            contentHtmlRef.current = safeHtml;
+            contentTextRef.current = stripHtmlToText(safeHtml);
+            setInitialEditorHtml(safeHtml);
+            contentToInjectRef.current = safeHtml;
+            setHasUnsavedChanges(false);
+            if (currentVersion != null) lastKnownVersionRef.current = currentVersion;
+            const script = `(function(){ var el=document.getElementById('content'); if(el) el.innerHTML=${JSON.stringify(safeHtml)}; if(window.gdFindRefresh) window.gdFindRefresh(); })(); true;`;
+            webViewRef.current?.injectJavaScript(script);
+            if (userId) {
+              void draftsCache.saveDraftContent(userId, draftId, {
+                filename: currentFilenameRef.current || 'Untitled Note',
+                content_html: safeHtml,
+                version: currentVersion,
+              });
+            }
+          }}
+        />
+      ) : null}
+
       {/* Create Link Modal */}
       <Modal visible={showShareModal} transparent animationType="fade">
         <KeyboardAvoidingView 
@@ -3132,6 +3173,18 @@ export default function DraftEditScreen() {
                 <Ionicons name="list-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
                 <Text style={dynamicStyles.popoverItemText}>Outline</Text>
               </TouchableOpacity>
+              {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
+                <TouchableOpacity
+                  style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]}
+                  onPress={() => {
+                    setEditorMenuVisible(false);
+                    setShowVersionHistory(true);
+                  }}
+                >
+                  <Ionicons name="time-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                  <Text style={dynamicStyles.popoverItemText}>Version history</Text>
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={() => void runNoteExport('print')}>
                 <Ionicons name="print-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
                 <Text style={dynamicStyles.popoverItemText}>Print</Text>

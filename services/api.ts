@@ -1939,6 +1939,24 @@ class ApiService {
     return response.data;
   }
 
+  /** List file version history. GET /api/v1/web/files/:id/versions */
+  async listFileVersions(fileId: number): Promise<ApiResponse> {
+    const response = await this.client.get(`/api/v1/web/files/${fileId}/versions`);
+    return response.data;
+  }
+
+  /** Get one file version snapshot. GET /api/v1/web/files/:id/versions/:version */
+  async getFileVersion(fileId: number, version: number): Promise<ApiResponse> {
+    const response = await this.client.get(`/api/v1/web/files/${fileId}/versions/${version}`);
+    return response.data;
+  }
+
+  /** Restore file to a previous version. POST /api/v1/web/files/:id/restore */
+  async restoreFileVersion(fileId: number, version: number): Promise<ApiResponse> {
+    const response = await this.client.post(`/api/v1/web/files/${fileId}/restore`, { version });
+    return response.data;
+  }
+
   /**
    * Move draft to trash (soft delete). Uses the mobile file endpoint so JWT auth matches
    * the rest of the app; web-only session is not required (see mobile_delete_file → perform_soft_delete).

@@ -1460,7 +1460,7 @@ export default function CalendarHomeScreen() {
             <AppHeaderIcon name="people-outline" color={colors.tint ?? '#007AFF'} />
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={openCreateChooser}
+            onPress={openCreate}
             accessibilityLabel="New event"
             accessibilityRole="button"
             style={styles.headerIconBtn}

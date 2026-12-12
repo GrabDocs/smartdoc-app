@@ -17,10 +17,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import {
+  meetingPollBulkReconsider,
   meetingPollCancel,
   meetingPollConfirm,
   meetingPollExtendDeadline,
   meetingPollGet,
+  meetingPollIndividualReconsider,
   meetingPollInvite,
   meetingPollRemoveInvitees,
   meetingPollResendInvitees,
@@ -296,6 +298,93 @@ export default function MeetingPollDetailScreen() {
               : poll.custom_meeting_url || 'None'}
           </Text>
 
+          {poll.status === 'open' && poll.consensus?.state === 'near_miss' ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
+                No common time found
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
+                Closest times (≥50% of invitees). Ask people who said no to reconsider.
+              </Text>
+              {(poll.consensus.options || [])
+                .filter((o: any) => o.qualifies_near_miss)
+                .slice(0, 3)
+                .map((o: any) => (
+                  <Text key={o.option_id} style={{ color: colors.text, fontSize: 13, marginBottom: 4 }}>
+                    {formatLocal(o.start_time, omitYear)} · {o.yes_count}/{o.invitee_count} ({o.percent}%)
+                  </Text>
+                ))}
+              {poll.consensus.actions?.can_bulk_reconsider ? (
+                <TouchableOpacity
+                  style={[styles.btn, { backgroundColor: colors.primary, marginTop: 10 }]}
+                  disabled={busy}
+                  onPress={() => {
+                    Alert.alert(
+                      'Ask to reconsider',
+                      `Email ${poll.consensus.bulk_recipient_count} voter(s)?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Send',
+                          onPress: async () => {
+                            setBusy(true);
+                            try {
+                              const data = await meetingPollBulkReconsider(pollId, false);
+                              setPoll(data.poll);
+                            } catch (e: any) {
+                              if (e?.response?.status === 409) {
+                                Alert.alert('Already sent', e?.response?.data?.error || 'Send again?', [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Send again',
+                                    onPress: async () => {
+                                      try {
+                                        const data = await meetingPollBulkReconsider(pollId, true);
+                                        setPoll(data.poll);
+                                      } catch (err: any) {
+                                        Alert.alert('Meeting poll', err?.response?.data?.error || 'Failed');
+                                      }
+                                    },
+                                  },
+                                ]);
+                              } else {
+                                Alert.alert('Meeting poll', e?.response?.data?.error || 'Failed');
+                              }
+                            } finally {
+                              setBusy(false);
+                            }
+                          },
+                        },
+                      ],
+                    );
+                  }}
+                >
+                  <Text style={styles.btnText}>
+                    Ask {poll.consensus.bulk_recipient_count} to reconsider
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+
+          {poll.status === 'open' && poll.consensus?.state === 'no_qualify' ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>No strong meeting time found</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6 }}>
+                None reached half of invitees. Confirm manually, extend, or ask someone individually.
+              </Text>
+            </View>
+          ) : null}
+
+          {poll.status === 'open' && poll.consensus?.state === 'multi_unanimous' ? (
+            <View style={[styles.card, { borderColor: colors.border }]}>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>Multiple times work for everyone</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6 }}>
+                Pick one below to confirm.
+              </Text>
+            </View>
+          ) : null}
+
           {poll.status === 'open' && !poll.calendar_event_id && canExtendClose ? (
             <View style={[styles.card, { borderColor: colors.border }]}>
               <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
@@ -485,6 +574,76 @@ export default function MeetingPollDetailScreen() {
                       {formatLocal(o.start_time, omitYear)}: {b.votes?.[o.id] ? 'yes' : 'no'}
                     </Text>
                   ))}
+                  {poll.status === 'open' &&
+                  poll.consensus?.actions?.can_individual_reconsider &&
+                  b.invitee_id ? (
+                    <TouchableOpacity
+                      style={{ marginTop: 8 }}
+                      disabled={busy}
+                      onPress={() => {
+                        Alert.alert(
+                          'Ask to reconsider',
+                          `Email ${b.normalized_voter_email}?`,
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Send',
+                              onPress: async () => {
+                                setBusy(true);
+                                try {
+                                  const data = await meetingPollIndividualReconsider(
+                                    pollId,
+                                    b.invitee_id,
+                                    false,
+                                  );
+                                  setPoll(data.poll);
+                                } catch (e: any) {
+                                  if (e?.response?.status === 409) {
+                                    Alert.alert(
+                                      'Already asked',
+                                      e?.response?.data?.error || 'Send again?',
+                                      [
+                                        { text: 'Cancel', style: 'cancel' },
+                                        {
+                                          text: 'Send again',
+                                          onPress: async () => {
+                                            try {
+                                              const again = await meetingPollIndividualReconsider(
+                                                pollId,
+                                                b.invitee_id,
+                                                true,
+                                              );
+                                              setPoll(again.poll);
+                                            } catch (err: any) {
+                                              Alert.alert(
+                                                'Meeting poll',
+                                                err?.response?.data?.error || 'Failed',
+                                              );
+                                            }
+                                          },
+                                        },
+                                      ],
+                                    );
+                                  } else {
+                                    Alert.alert(
+                                      'Meeting poll',
+                                      e?.response?.data?.error || 'Failed',
+                                    );
+                                  }
+                                } finally {
+                                  setBusy(false);
+                                }
+                              },
+                            },
+                          ],
+                        );
+                      }}
+                    >
+                      <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
+                        Ask to reconsider
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {b.form_answers && Object.keys(b.form_answers).length > 0 ? (
                     <View style={{ marginTop: 8 }}>
                       <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>

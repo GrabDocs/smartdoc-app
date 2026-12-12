@@ -54,6 +54,25 @@ export async function meetingPollRotateShareLink(id: number) {
   return data;
 }
 
+export async function meetingPollBulkReconsider(id: number, forceResend = false) {
+  const { data } = await client().post(`/api/v1/meeting-polls/${id}/reconsider`, {
+    force_resend: forceResend,
+  });
+  return data;
+}
+
+export async function meetingPollIndividualReconsider(
+  id: number,
+  inviteeId: number,
+  forceResend = false,
+) {
+  const { data } = await client().post(
+    `/api/v1/meeting-polls/${id}/invitees/${inviteeId}/reconsider`,
+    { force_resend: forceResend },
+  );
+  return data;
+}
+
 export async function meetingPollPublishedForms() {
   const { data } = await client().get('/api/v1/web/forms');
   const list = (data.forms || data || []) as Array<Record<string, unknown>>;
