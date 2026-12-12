@@ -58,7 +58,7 @@ import { useAuth } from '../../context/auth';
 
 import AppBackButton from '../../../components/AppBackButton';
 import DraftFindBar from '../../../components/drafts/DraftFindBar';
-import VersionHistorySheet from '../../../components/drafts/VersionHistorySheet';
+import VersionHistorySheet from '../../components/drafts/VersionHistorySheet';
 import {
   DRAFT_EDITOR_FEATURES_JS,
   draftEditorFeaturesCss,
