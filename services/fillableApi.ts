@@ -30,6 +30,26 @@ export interface FillableTemplateListItem {
   active_envelope_public_id?: string | null;
 }
 
+/** List metadata for a fillable packet — no page images or prepare payload. */
+export interface FillablePacketListItem {
+  id: number;
+  public_id?: string;
+  name: string;
+  description?: string | null;
+  status: string;
+  document_count?: number;
+  documents?: Array<{
+    id: number;
+    display_name?: string;
+    status?: string;
+    is_shareable?: boolean;
+  }>;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+const PACKETS_BASE = '/api/v1/web/fillable-packets';
+
 export const PDF_CONVERTING = 'PDF_CONVERTING';
 
 export type PdfConvertingError = Error & {
@@ -215,6 +235,19 @@ export async function listFillableTemplates(search?: string) {
     return data?.templates ?? [];
   } catch (e: unknown) {
     throw fillableApiError(e, 'Could not load fillable templates');
+  }
+}
+
+/** Active fillable packets for the current user (metadata only). Soft-fails to []. */
+export async function listFillablePackets(): Promise<FillablePacketListItem[]> {
+  try {
+    const { data } = await apiClient.client.get<{
+      success?: boolean;
+      packets?: FillablePacketListItem[];
+    }>(PACKETS_BASE);
+    return Array.isArray(data?.packets) ? data.packets : [];
+  } catch {
+    return [];
   }
 }
 

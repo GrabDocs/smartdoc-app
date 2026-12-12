@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FillSubmission } from './fillApi';
-import type { FillableTemplateListItem } from './fillableApi';
+import type { FillablePacketListItem, FillableTemplateListItem } from './fillableApi';
 import { userCacheScope } from './userScopedCache';
 import { screenCache } from '../utils/screenCache';
 
@@ -15,6 +15,8 @@ export const SIGNATURE_ACTIVITY_STORAGE_TTL_MS = 10 * 60_000;
 export interface SignatureActivityCacheEntry {
   templates: FillableTemplateListItem[];
   submissions: FillSubmission[];
+  /** Optional for older cached entries written before packets were listed. */
+  packets?: FillablePacketListItem[];
   fetchedAt: number;
 }
 

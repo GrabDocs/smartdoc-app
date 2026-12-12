@@ -5,6 +5,7 @@ import ActionMenuModal, { type ActionMenuItem } from '../ActionMenuModal';
 import FileNameText from '../FileNameText';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { FillSubmission } from '../../services/fillApi';
+import type { FillablePacketListItem } from '../../services/fillableApi';
 import type { Envelope } from '../../types/signature';
 import {
   envelopeSignerSummary,
@@ -16,6 +17,8 @@ import { SIGNATURE_LIST_TITLE_MAX } from '../../utils/displayFilename';
 import {
   envelopeLastActivityIso,
   formatSignatureActivityLabel,
+  packetLastActivityIso,
+  packetMetaLine,
   submissionDisplayTitle,
   submissionLastActivityIso,
   templateLastActivityIso,
@@ -56,6 +59,30 @@ const COMPLETED_BADGE = {
   backgroundColor: '#DCFCE7',
   color: '#166534',
 };
+
+const PACKET_READY_BADGE = {
+  label: 'Ready',
+  backgroundColor: '#DBEAFE',
+  color: '#1E40AF',
+};
+
+const PACKET_FAILED_BADGE = {
+  label: 'Failed',
+  backgroundColor: '#FEE2E2',
+  color: '#991B1B',
+};
+
+const WEB_ONLY_BADGE = {
+  label: 'Web only',
+  backgroundColor: '#F3F4F6',
+  color: '#4B5563',
+};
+
+function packetStatusBadge(status: string) {
+  if (status === 'ready') return PACKET_READY_BADGE;
+  if (status === 'failed') return PACKET_FAILED_BADGE;
+  return IN_PROGRESS_BADGE;
+}
 
 function EnvelopeRow({
   envelope,
@@ -326,6 +353,50 @@ function TemplateRow({
   );
 }
 
+function PacketRow({
+  packet,
+  onPress,
+}: {
+  packet: FillablePacketListItem;
+  onPress: () => void;
+}) {
+  const colors = useThemeColors();
+  const activityIso = packetLastActivityIso(packet);
+  const activityLabel =
+    formatSignatureActivityLabel(activityIso, { uploadedAt: packet.created_at }) ??
+    (activityIso ? `Updated ${formatEnvelopeListDate(activityIso)}` : null);
+  const metaParts = [packetMetaLine(packet), activityLabel].filter(Boolean);
+
+  return (
+    <TouchableOpacity
+      style={[styles.row, { backgroundColor: colors.card, borderColor: colors.border }]}
+      onPress={onPress}
+      activeOpacity={0.7}
+      accessibilityLabel={`${packet.name || 'Packet'}. Open on web only.`}
+      accessibilityRole="button"
+    >
+      <View style={styles.body}>
+        <FileNameText
+          name={packet.name || 'Untitled packet'}
+          style={[styles.title, { color: colors.text }]}
+          sanitize={false}
+          maxLength={SIGNATURE_LIST_TITLE_MAX}
+        />
+        <View style={styles.badgeRow}>
+          <Badge badge={packetStatusBadge(packet.status)} />
+          <Badge badge={WEB_ONLY_BADGE} />
+        </View>
+        {metaParts.length > 0 ? (
+          <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={2}>
+            {metaParts.join(' · ')}
+          </Text>
+        ) : null}
+      </View>
+      <Ionicons name="desktop-outline" size={20} color={colors.textSecondary} />
+    </TouchableOpacity>
+  );
+}
+
 function SubmissionRow({
   submission,
   onPress,
@@ -466,6 +537,9 @@ export default function SignatureActivityListItem({
         onShare={onShare}
       />
     );
+  }
+  if (item.kind === 'packet' && item.packet) {
+    return <PacketRow packet={item.packet} onPress={onPress} />;
   }
   if (item.kind === 'submission' && item.submission) {
     return (

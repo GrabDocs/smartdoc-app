@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../app/context/auth';
 import { listFillSubmissions } from '../services/fillApi';
-import { listFillableTemplates, type FillableTemplateListItem } from '../services/fillableApi';
+import {
+  listFillablePackets,
+  listFillableTemplates,
+  type FillablePacketListItem,
+  type FillableTemplateListItem,
+} from '../services/fillableApi';
 import {
   invalidateSignatureActivityCache,
   isSignatureActivityStale,
@@ -19,6 +24,7 @@ function applyEntry(entry: SignatureActivityCacheEntry) {
   return {
     templates: entry.templates,
     submissions: entry.submissions,
+    packets: entry.packets ?? [],
   };
 }
 
@@ -27,33 +33,42 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
   const userId = user?.id ?? null;
   const [templates, setTemplates] = useState<FillableTemplateListItem[]>([]);
   const [submissions, setSubmissions] = useState<Awaited<ReturnType<typeof listFillSubmissions>>>([]);
+  const [packets, setPackets] = useState<FillablePacketListItem[]>([]);
   // Start loading when the All tab is active so the hub never paints a partial list.
   const [loading, setLoading] = useState(enabled);
   const loadSeqRef = useRef(0);
   const userIdRef = useRef(userId);
 
   const commitEntry = useCallback(
-    (nextTemplates: FillableTemplateListItem[], nextSubmissions: Awaited<ReturnType<typeof listFillSubmissions>>, ownerId: string | number) => {
+    (
+      nextTemplates: FillableTemplateListItem[],
+      nextSubmissions: Awaited<ReturnType<typeof listFillSubmissions>>,
+      nextPackets: FillablePacketListItem[],
+      ownerId: string | number,
+    ) => {
       const entry: SignatureActivityCacheEntry = {
         templates: nextTemplates,
         submissions: nextSubmissions,
+        packets: nextPackets,
         fetchedAt: Date.now(),
       };
       writeSignatureActivityMemory(ownerId, entry);
       setTemplates(nextTemplates);
       setSubmissions(nextSubmissions);
+      setPackets(nextPackets);
     },
     [],
   );
 
   const fetchAll = useCallback(
     async (ownerId: string | number, seq: number) => {
-      const [templateRows, submissionRows] = await Promise.all([
+      const [templateRows, submissionRows, packetRows] = await Promise.all([
         listFillableTemplates(),
         listFillSubmissions(),
+        listFillablePackets(),
       ]);
       if (seq !== loadSeqRef.current || userIdRef.current !== ownerId) return;
-      commitEntry(templateRows, submissionRows, ownerId);
+      commitEntry(templateRows, submissionRows, packetRows, ownerId);
     },
     [commitEntry],
   );
@@ -69,6 +84,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
         const applied = applyEntry(hit);
         setTemplates(applied.templates);
         setSubmissions(applied.submissions);
+        setPackets(applied.packets);
         setLoading(false);
       } else if (!opts?.background && !hit) {
         setLoading(true);
@@ -79,7 +95,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
       } catch {
         if (seq !== loadSeqRef.current || userIdRef.current !== ownerId) return;
         if (!hit) {
-          commitEntry([], [], ownerId);
+          commitEntry([], [], [], ownerId);
         }
       } finally {
         if (seq === loadSeqRef.current && userIdRef.current === ownerId) {
@@ -110,6 +126,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
     if (!enabled || !userId) {
       setTemplates([]);
       setSubmissions([]);
+      setPackets([]);
       setLoading(false);
       return;
     }
@@ -121,6 +138,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
       const applied = applyEntry(hit);
       setTemplates(applied.templates);
       setSubmissions(applied.submissions);
+      setPackets(applied.packets);
       setLoading(false);
       if (!isSignatureActivityStale(hit)) return;
       void loadAll({ background: true });
@@ -129,6 +147,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
 
     setTemplates([]);
     setSubmissions([]);
+    setPackets([]);
     setLoading(true);
     void (async () => {
       const stored = await readSignatureActivityStorage(userId);
@@ -137,6 +156,7 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
         const applied = applyEntry(stored);
         setTemplates(applied.templates);
         setSubmissions(applied.submissions);
+        setPackets(applied.packets);
         setLoading(false);
         writeSignatureActivityMemory(userId, stored);
       }
@@ -149,8 +169,8 @@ export function useSignatureAllList(enabled: boolean, envelopes: Envelope[]) {
   }, [enabled, userId, loadAll]);
 
   const items = useMemo(
-    () => (enabled ? mergeSignatureActivity(envelopes, templates, submissions) : []),
-    [enabled, envelopes, templates, submissions],
+    () => (enabled ? mergeSignatureActivity(envelopes, templates, submissions, packets) : []),
+    [enabled, envelopes, templates, submissions, packets],
   );
 
   return {

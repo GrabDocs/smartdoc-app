@@ -1,10 +1,10 @@
 import type { FillSubmission } from '../services/fillApi';
-import type { FillableTemplateListItem } from '../services/fillableApi';
+import type { FillablePacketListItem, FillableTemplateListItem } from '../services/fillableApi';
 import type { Envelope } from '../types/signature';
 import { formatEnvelopeListDate } from './envelopeDisplay';
 import { parseUtcMs } from './timeFormatting';
 
-export type SignatureActivityKind = 'envelope' | 'fillable' | 'submission';
+export type SignatureActivityKind = 'envelope' | 'fillable' | 'submission' | 'packet';
 
 export interface SignatureActivityItem {
   kind: SignatureActivityKind;
@@ -13,6 +13,7 @@ export interface SignatureActivityItem {
   envelope?: Envelope;
   template?: FillableTemplateListItem;
   submission?: FillSubmission;
+  packet?: FillablePacketListItem;
 }
 
 function parseIsoMs(iso?: string | null): number | null {
@@ -41,6 +42,10 @@ export function submissionLastActivityMs(submission: FillSubmission): number {
   return parseIsoMs(submission.filled_at) ?? 0;
 }
 
+export function packetLastActivityMs(packet: FillablePacketListItem): number {
+  return parseIsoMs(packet.updated_at) ?? parseIsoMs(packet.created_at) ?? 0;
+}
+
 export function envelopeLastActivityIso(envelope: Envelope): string | null {
   const ms = envelopeLastActivityMs(envelope);
   if (!ms) return envelope.created_at ?? null;
@@ -55,6 +60,12 @@ export function templateLastActivityIso(template: FillableTemplateListItem): str
 
 export function submissionLastActivityIso(submission: FillSubmission): string | null {
   return submission.filled_at ?? null;
+}
+
+export function packetLastActivityIso(packet: FillablePacketListItem): string | null {
+  const updated = parseIsoMs(packet.updated_at);
+  if (updated != null) return packet.updated_at ?? null;
+  return packet.created_at ?? null;
 }
 
 /** Human-readable last-activity line for list rows. */
@@ -80,10 +91,30 @@ export function formatSignatureActivityLabel(
   return `Updated ${formatted}`;
 }
 
+export function packetDocumentCount(packet: FillablePacketListItem): number {
+  if (typeof packet.document_count === 'number') return packet.document_count;
+  return packet.documents?.length ?? 0;
+}
+
+export function packetReadyCount(packet: FillablePacketListItem): number {
+  return (packet.documents || []).filter((d) => d.is_shareable).length;
+}
+
+export function packetMetaLine(packet: FillablePacketListItem): string {
+  const docCount = packetDocumentCount(packet);
+  const ready = packetReadyCount(packet);
+  const docsLabel = `${docCount} document${docCount === 1 ? '' : 's'}`;
+  if (packet.documents?.length) {
+    return `Packet · ${docsLabel} · ${ready} ready`;
+  }
+  return `Packet · ${docsLabel}`;
+}
+
 export function mergeSignatureActivity(
   envelopes: Envelope[],
   templates: FillableTemplateListItem[],
   submissions: FillSubmission[],
+  packets: FillablePacketListItem[] = [],
 ): SignatureActivityItem[] {
   const linkedTemplateIds = new Set<number>();
   for (const envelope of envelopes) {
@@ -132,7 +163,14 @@ export function mergeSignatureActivity(
     template,
   }));
 
-  return [...envelopeItems, ...submissionItems, ...templateItems].sort(
+  const packetItems: SignatureActivityItem[] = packets.map((packet) => ({
+    kind: 'packet',
+    id: `pkt-${packet.public_id ?? packet.id}`,
+    lastActivityAt: packetLastActivityMs(packet),
+    packet,
+  }));
+
+  return [...envelopeItems, ...submissionItems, ...templateItems, ...packetItems].sort(
     (a, b) => b.lastActivityAt - a.lastActivityAt,
   );
 }

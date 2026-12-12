@@ -109,6 +109,10 @@ function activityMatches(
   if (status) {
     if (item.kind === 'envelope' && item.envelope?.status !== status) return false;
     if (item.kind === 'fillable' && status !== 'in_progress' && status !== 'draft') return false;
+    if (item.kind === 'packet') {
+      // Packets are unsent prepare items — only match in-progress/draft filters.
+      if (status !== 'in_progress' && status !== 'draft') return false;
+    }
     if (item.kind === 'submission' && status !== 'completed') return false;
   }
   if (sourceType) {
@@ -124,6 +128,8 @@ function activityMatches(
       item.envelope?.title,
       item.template?.name,
       item.submission?.template_name,
+      item.packet?.name,
+      item.packet?.description,
       ...(item.envelope?.recipients || []).flatMap((r) => [r.email, r.name]),
     ]
       .filter(Boolean)
@@ -448,6 +454,13 @@ export default function SignaturesHubScreen() {
           onPress={() => {
             if (row.kind === 'envelope' && row.envelope) {
               router.push(hubDetailRoute(envelopeDisplayId(row.envelope)));
+              return;
+            }
+            if (row.kind === 'packet') {
+              Alert.alert(
+                'Open on web',
+                'Fillable packets can only be opened and prepared on the web.',
+              );
             }
           }}
           onSign={
