@@ -113,6 +113,8 @@ export interface PrepareEditorActions {
   /** Commit pinch end — sync scroll position after gesture completes. */
   commitPinchZoom: (level: number, scroll: { x: number; y: number }) => void;
   setPrepareTool: (tool: PrepareTool) => void;
+  /** Place the armed tool at a blank-page tap (no-op when tool is cursor). */
+  placeFieldAtTap: (tapX: number, tapY: number, renderedW: number, renderedH: number) => void;
   softDeleteSelected: () => void;
   /** Delete primary field only; promotes previous selection when multi-select. */
   softDeletePrimary: () => void;
@@ -405,13 +407,6 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     if (gestureLock.current) return;
     const dim = pageDimRef.current;
     if (!dim.w || !dim.h) return;
-
-    const defaults = FIELD_DEFAULTS[type] ?? { w: 0.2, h: 0.06, label: '' };
-    const stackIndex = fieldsOnPage(fieldsRef.current, currentPage).length;
-    const newField = buildFieldAtDefault(
-      generateUUID(),
-      type,
-      defaults.label,
   const setPrepareTool = useCallback((tool: PrepareTool) => {
     // Tool palette taps should recover from a stuck field gesture lock.
     if (gestureLock.current) setGestureLocked(false);
@@ -453,10 +448,17 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     },
     [pushOp],
   );
-      ...toDelete.map((f) => ({ ...f, deleted: true as const })),
-    ]);
-    setFields((prev) => prev.filter((f) => !ids.includes(f.id)));
-    if (promoteRemaining && ids.length === 1) {
+
+  // ─── soft delete ─────────────────────────────────────────────────────────
+  const softDeleteFields = useCallback((
+    ids: string[],
+    promoteRemaining: boolean,
+  ) => {
+    if (!ids.length) return;
+    const toDelete = fieldsRef.current.filter((f) => ids.includes(f.id));
+    pushOp({ type: 'delete', fields: toDelete });
+    setDeletedFields((prev) => [
+      ...prev,
       const { selectedIds, primaryId } = promoteAfterDelete(selectedRef.current, ids[0]);
       setSelectedFieldIds(selectedIds);
       setPrimarySelectedFieldId(primaryId);
@@ -524,13 +526,6 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
       const { selectedIds, primaryId } = toggleSelection(selectedRef.current, fieldId);
       setSelectedFieldIds(selectedIds);
       setPrimarySelectedFieldId(primaryId);
-    } else {
-      const { selectedIds, primaryId } = setSingleSelection(fieldId);
-      setSelectedFieldIds(selectedIds);
-      setPrimarySelectedFieldId(primaryId);
-    }
-    setFields((prev) =>
-      prev.map((f) => f.id === fieldId ? { ...f, lastTouchedAt: Date.now() } : f),
     // Selecting cancels an armed place tool.
     if (prepareToolRef.current !== 'cursor') setPrepareTool_('cursor');
     if (multi) {
@@ -550,10 +545,17 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const jumpToField = useCallback((fieldId: string) => {
     if (gestureLock.current) setGestureLocked(false);
     if (prepareToolRef.current !== 'cursor') setPrepareTool_('cursor');
-      );
-      const px = fieldToPixelRect(
-        { x: field.x, y: field.y, w: field.w, h: field.h },
-        renderedW,
+    const field = fieldsRef.current.find((f) => f.id === fieldId);
+    if (!field || field.x == null || field.y == null || field.w == null || field.h == null) return;
+
+    const targetPage = field.page ?? 0;
+    const dim = pageDimensions[targetPage] ?? { w: 0, h: 0 };
+    const vs = viewportRef.current;
+
+    if (dim.w > 0 && vs.w > 0 && vs.h > 0) {
+      const fs = computeFitScale({ width: dim.w, height: dim.h }, vs.w, vs.h);
+      const { renderedW, renderedH } = computeRenderedSize(
+        { width: dim.w, height: dim.h }, fs, zoomRef.current,
         renderedH,
       );
       const CANVAS_PAD_V = 16;
@@ -717,7 +719,7 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     softDeleteSelected, softDeletePrimary, updateField,
     selectField, jumpToField, clearSelection,
     setGestureLocked,
-    commitDrag, commitResize,
+    setPrepareTool, placeFieldAtTap,
     undo, redo,
     copySelected, duplicateSelected, paste,
   };

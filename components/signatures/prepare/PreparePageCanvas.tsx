@@ -91,6 +91,8 @@ export default function PreparePageCanvas({
     reportScrollOffset,
     clearSelection,
     selectField,
+    prepareTool,
+    placeFieldAtTap,
     softDeletePrimary,
     commitDrag,
     commitResize,
@@ -183,12 +185,25 @@ export default function PreparePageCanvas({
     Image.getSize(pageImage, resolvePageDimensions, () => {});
   }, [pageImage, hasValidDimensions, resolvePageDimensions]);
 
-  const handleBlankTap = useCallback(() => {
+  const handleBlankTap = useCallback((e: GestureResponderEvent) => {
     if (gestureLock.current) return;
     if (!hasValidDimensions) return;
     Keyboard.dismiss();
+    if (prepareTool !== 'cursor') {
+      const { locationX, locationY } = e.nativeEvent;
+      placeFieldAtTap(locationX, locationY, renderedW, renderedH);
+      return;
+    }
     clearSelection();
-  }, [gestureLock, hasValidDimensions, clearSelection]);
+  }, [
+    gestureLock,
+    hasValidDimensions,
+    prepareTool,
+    placeFieldAtTap,
+    renderedW,
+    renderedH,
+    clearSelection,
+  ]);
 
   const scrollTextFieldIntoView = useCallback(
     (fieldId: string, keyboardHeight: number) => {
