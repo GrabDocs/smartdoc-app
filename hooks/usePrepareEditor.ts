@@ -185,12 +185,16 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const pageDimRef = useRef<PageDimensions>({ w: 0, h: 0 });
   const fitScaleRef = useRef(1);
   const selectedRef = useRef(selectedFieldIds);
+  const prepareToolRef = useRef(prepareTool);
+  const currentPageRef = useRef(currentPage);
   fieldsRef.current = fields;
   deletedFieldsRef.current = deletedFields;
   zoomRef.current = zoomLevel;
   scrollRef.current = scrollPos;
   viewportRef.current = viewportSize;
   selectedRef.current = selectedFieldIds;
+  prepareToolRef.current = prepareTool;
+  currentPageRef.current = currentPage;
 
   const totalPages = pageImages.length;
 
@@ -403,10 +407,7 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   );
 
   // ─── placement ───────────────────────────────────────────────────────────
-  const addFieldOfType = useCallback((type: FieldType) => {
-    if (gestureLock.current) return;
-    const dim = pageDimRef.current;
-    if (!dim.w || !dim.h) return;
+  // Arm a tool from the palette; place happens on blank-page tap via placeFieldAtTap.
   const setPrepareTool = useCallback((tool: PrepareTool) => {
     // Tool palette taps should recover from a stuck field gesture lock.
     if (gestureLock.current) setGestureLocked(false);
@@ -459,6 +460,10 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     pushOp({ type: 'delete', fields: toDelete });
     setDeletedFields((prev) => [
       ...prev,
+      ...toDelete.map((f) => ({ ...f, deleted: true as const })),
+    ]);
+    setFields((prev) => prev.filter((f) => !ids.includes(f.id)));
+    if (promoteRemaining && ids.length === 1) {
       const { selectedIds, primaryId } = promoteAfterDelete(selectedRef.current, ids[0]);
       setSelectedFieldIds(selectedIds);
       setPrimarySelectedFieldId(primaryId);
@@ -522,10 +527,6 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const selectField = useCallback((fieldId: string, multi: boolean) => {
     // A tap-to-select must not be blocked by a leftover drag lock.
     if (gestureLock.current) setGestureLocked(false);
-    if (multi) {
-      const { selectedIds, primaryId } = toggleSelection(selectedRef.current, fieldId);
-      setSelectedFieldIds(selectedIds);
-      setPrimarySelectedFieldId(primaryId);
     // Selecting cancels an armed place tool.
     if (prepareToolRef.current !== 'cursor') setPrepareTool_('cursor');
     if (multi) {
@@ -556,6 +557,10 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
       const fs = computeFitScale({ width: dim.w, height: dim.h }, vs.w, vs.h);
       const { renderedW, renderedH } = computeRenderedSize(
         { width: dim.w, height: dim.h }, fs, zoomRef.current,
+      );
+      const px = fieldToPixelRect(
+        { x: field.x, y: field.y, w: field.w, h: field.h },
+        renderedW,
         renderedH,
       );
       const CANVAS_PAD_V = 16;
@@ -715,11 +720,11 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     goToPage,
     setPageDimensions, setViewportSize, reportScrollOffset, setScrollPos,
     zoomIn, zoomOut, setZoomLevel, setZoomLevelDuringPinch, commitPinchZoom,
-    setPrepareTool,
+    setPrepareTool, placeFieldAtTap,
     softDeleteSelected, softDeletePrimary, updateField,
     selectField, jumpToField, clearSelection,
     setGestureLocked,
-    setPrepareTool, placeFieldAtTap,
+    commitDrag, commitResize,
     undo, redo,
     copySelected, duplicateSelected, paste,
   };
