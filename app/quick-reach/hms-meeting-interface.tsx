@@ -500,9 +500,9 @@ export default function HMSMeetingInterfaceScreen() {
     }
   }, []);
 
-  // In-meeting dismissable banners (recording started, peer joined)
+  // In-meeting dismissable banners (recording started, peer joined/left)
   const [bannerQueue, setBannerQueue] = useState<
-    { message: string; subtitle?: string; type: 'recording' | 'joined' }[]
+    { message: string; subtitle?: string; type: 'recording' | 'joined' | 'left' }[]
   >([]);
   const dismissBanner = useCallback(() => setBannerQueue(prev => prev.slice(1)), []);
 
@@ -532,29 +532,82 @@ export default function HMSMeetingInterfaceScreen() {
     dismissSpeakingWhileMuted();
   }, [dismissSpeakingWhileMuted]);
 
-  // Collect peer names over a 2s window, then collapse into one banner
+  // Collect peer names over a 2s window, then collapse into one banner.
+  // Do NOT drop names while still on prejoin — hold them until in-call, then flush.
+  const PEER_BANNER_BATCH_MS = 2000;
   const pendingJoinNamesRef = useRef<string[]>([]);
+  const pendingLeaveNamesRef = useRef<string[]>([]);
   const joinGroupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handlePeerJoined = useCallback((peerName: string) => {
-    pendingJoinNamesRef.current.push(peerName);
-    if (joinGroupTimerRef.current) clearTimeout(joinGroupTimerRef.current);
-    joinGroupTimerRef.current = setTimeout(() => {
-      const names = pendingJoinNamesRef.current;
-      pendingJoinNamesRef.current = [];
-      joinGroupTimerRef.current = null;
-      // Banner covers the HMS UI — skip it while still on prejoin.
-      if (!inHmsRoomRef.current && !presenceConfirmedRef.current) return;
-      let message: string;
-      if (names.length === 1) {
-        message = `${names[0]} joined the meeting`;
-      } else if (names.length === 2) {
-        message = `${names[0]} and ${names[1]} joined the meeting`;
-      } else {
-        message = `${names[0]} and ${names.length - 1} others joined the meeting`;
-      }
-      setBannerQueue(prev => [...prev, { message, type: 'joined' }]);
-    }, 2000);
+  const leaveGroupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const formatPeerPresenceMessage = useCallback((names: string[], kind: 'joined' | 'left') => {
+    const verb = kind === 'joined' ? 'joined the meeting' : 'left the meeting';
+    if (names.length === 1) return `${names[0]} ${verb}`;
+    if (names.length === 2) return `${names[0]} and ${names[1]} ${verb}`;
+    return `${names[0]} and ${names.length - 1} others ${verb}`;
   }, []);
+
+  const canShowPeerPresenceBanners = useCallback(() => {
+    if (isNavigatingAwayRef.current) return false;
+    return inHmsRoomRef.current || presenceConfirmedRef.current;
+  }, []);
+
+  const flushPeerPresenceBanner = useCallback(
+    (kind: 'joined' | 'left') => {
+      const bucket = kind === 'joined' ? pendingJoinNamesRef : pendingLeaveNamesRef;
+      const timerRef = kind === 'joined' ? joinGroupTimerRef : leaveGroupTimerRef;
+      timerRef.current = null;
+      if (!bucket.current.length) return;
+      if (!canShowPeerPresenceBanners()) {
+        // Keep pending names until in-call (join) or drop leaves while still prejoining.
+        if (kind === 'left') bucket.current = [];
+        return;
+      }
+      const names = bucket.current;
+      bucket.current = [];
+      setBannerQueue((prev) => [
+        ...prev,
+        { message: formatPeerPresenceMessage(names, kind), type: kind },
+      ]);
+    },
+    [canShowPeerPresenceBanners, formatPeerPresenceMessage],
+  );
+
+  const handlePeerJoined = useCallback(
+    (peerName: string) => {
+      if (isNavigatingAwayRef.current) return;
+      pendingJoinNamesRef.current.push((peerName || '').trim() || 'Someone');
+      if (joinGroupTimerRef.current) clearTimeout(joinGroupTimerRef.current);
+      joinGroupTimerRef.current = setTimeout(
+        () => flushPeerPresenceBanner('joined'),
+        PEER_BANNER_BATCH_MS,
+      );
+    },
+    [flushPeerPresenceBanner],
+  );
+
+  const handlePeerLeft = useCallback(
+    (peerName: string) => {
+      if (isNavigatingAwayRef.current) return;
+      // Ignore leave noise before we're in-call / after teardown starts.
+      if (!canShowPeerPresenceBanners()) return;
+      pendingLeaveNamesRef.current.push((peerName || '').trim() || 'Someone');
+      if (leaveGroupTimerRef.current) clearTimeout(leaveGroupTimerRef.current);
+      leaveGroupTimerRef.current = setTimeout(
+        () => flushPeerPresenceBanner('left'),
+        PEER_BANNER_BATCH_MS,
+      );
+    },
+    [canShowPeerPresenceBanners, flushPeerPresenceBanner],
+  );
+
+  // Flush joins that arrived during prejoin once we are actually in the room.
+  useEffect(() => {
+    if (!(inHmsRoom || presenceConfirmed)) return;
+    if (!pendingJoinNamesRef.current.length) return;
+    if (joinGroupTimerRef.current) clearTimeout(joinGroupTimerRef.current);
+    joinGroupTimerRef.current = setTimeout(() => flushPeerPresenceBanner('joined'), 100);
+  }, [inHmsRoom, presenceConfirmed, flushPeerPresenceBanner]);
 
   // Listen for joins as soon as HMS is mounted — not after presence confirm. Solo hosts often
   // only get confirmed by the first remote PEER_JOINED, which a later-mounted listener misses.
@@ -566,6 +619,13 @@ export default function HMSMeetingInterfaceScreen() {
     }
     setJoinSoundReady(true);
   }, [joinConfig]);
+
+  useEffect(() => {
+    return () => {
+      if (joinGroupTimerRef.current) clearTimeout(joinGroupTimerRef.current);
+      if (leaveGroupTimerRef.current) clearTimeout(leaveGroupTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -2169,7 +2229,11 @@ export default function HMSMeetingInterfaceScreen() {
             onReconnected={handleHmsReconnected}
           />
           {HMSPrebuilt && joinSoundReady && (
-            <MeetingJoinSound enabled={!!authToken && !!meetingId && !hmsError} onPeerJoined={handlePeerJoined} />
+            <MeetingJoinSound
+              enabled={!!authToken && !!meetingId && !hmsError}
+              onPeerJoined={handlePeerJoined}
+              onPeerLeft={handlePeerLeft}
+            />
           )}
 
           {/* Join stuck overlay — Modal keeps HMS mounted (unmounting causes peer.leave client request). */}

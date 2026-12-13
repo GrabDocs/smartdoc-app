@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
+import { TABLET_BREAKPOINT } from '../utils/tabletLayout';
 
-export const NOTES_SPLIT_BREAKPOINT = 780;
+export const NOTES_SPLIT_BREAKPOINT = TABLET_BREAKPOINT;
 export const NOTES_RESIZE_BREAKPOINT = 1024;
 export const NOTES_SIDEBAR_MIN = 280;
 export const NOTES_SIDEBAR_MAX = 360;

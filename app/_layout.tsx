@@ -20,7 +20,7 @@ LogBox.ignoreLogs([
 ]);
 
 import { ShareIntentProvider } from 'expo-share-intent';
-import { SplashScreen, Stack, useRouter, useSegments } from 'expo-router';
+import { SplashScreen, Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -38,10 +38,12 @@ import ActionMenuModal, { type ActionMenuItem } from '../components/ActionMenuMo
 import { ChatGDSheetProvider } from '../contexts/ChatGDSheetContext';
 import { HeaderVisibilityProvider } from '../contexts/HeaderVisibilityContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
+import { useTabletLayout } from '../hooks/useTabletLayout';
 import { apiClient } from '../services/api';
 import { useProgressStore } from '../services/progressService';
 import { checkMinVersion, checkOtaAndFetch, checkSoftStoreUpdate, fetchAppConfig, reportUpdateTelemetry } from '../services/updateService';
 import { refreshDefaultHomePathFromWebUser } from '../utils/defaultHomePath';
+import { shouldShowPersistentBottomNav } from '../utils/persistentBottomNavInset';
 import { runSignatureGCOnLaunch } from '../services/signatureFileGC';
 import { evictStaleSessions } from '../services/signatureSessionCache';
 import AppLockScreen from './components/AppLockScreen';
@@ -91,6 +93,10 @@ function RootLayoutNav() {
   const { isLocked, appLockEnabled } = useAppLock();
   const router = useRouter();
   const segments = useSegments();
+  const pathname = usePathname();
+  const { isTablet } = useTabletLayout();
+  const showShellNav = shouldShowPersistentBottomNav(pathname);
+  const useSideRail = isTablet && showShellNav;
   const pushListenerRef = useRef<{ remove: () => void } | null>(null);
   const receivedNotifListenerRef = useRef<{ remove: () => void } | null>(null);
   const lastNotificationResponse = Notifications.useLastNotificationResponse();
@@ -758,8 +764,12 @@ function RootLayoutNav() {
       )}
       <ChatGDSheetProvider>
       {/* flex:1 wrapper so ChatGD's absolute overlay (no Modal) covers the shell and
-          minimized peeks still let Home/Apps taps pass through. */}
+          minimized peeks still let Home/Apps taps pass through.
+          On tablet shell routes the nav is a side rail (row); phone keeps bottom tabs.
+          ChatGD stays outside the row so it never becomes a third flex column. */}
       <View style={styles.chatGdShell}>
+      <View style={[styles.chatGdShell, useSideRail && styles.chatGdShellTablet]}>
+      {useSideRail ? <PersistentBottomNavigation /> : null}
       <View ref={mainContentRef} style={[styles.mainContainer, { backgroundColor: isDark ? '#151718' : '#fff' }]} accessibilityLabel="Main content">
         <HeaderVisibilityProvider>
         {/* detachInactiveScreens: false — a minimized Reach call keeps HMS mounted under
@@ -810,9 +820,12 @@ function RootLayoutNav() {
           <Stack.Screen name="workspace-invite" options={{ headerShown: false }} />
         </Stack>
         </HeaderVisibilityProvider>
-        <View style={styles.bottomNavContainer}>
-          <PersistentBottomNavigation />
-        </View>
+        {!useSideRail ? (
+          <View style={styles.bottomNavContainer}>
+            <PersistentBottomNavigation />
+          </View>
+        ) : null}
+      </View>
       </View>
       <ChatGDBottomSheetHost />
       </View>
@@ -1078,6 +1091,9 @@ const styles = StyleSheet.create({
   },
   chatGdShell: {
     flex: 1,
+  },
+  chatGdShellTablet: {
+    flexDirection: 'row',
   },
   networkIndicatorContainer: {
     position: 'absolute',

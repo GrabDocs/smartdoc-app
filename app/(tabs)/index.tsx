@@ -20,7 +20,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppHeaderIcon from '../../components/AppHeaderIcon';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
 import { SignatureIcon } from '../../components/SignatureIcon';
+import TabletContentFrame from '../../components/TabletContentFrame';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
+import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 import { apiClient } from '../../services/api';
@@ -216,6 +218,7 @@ function DashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+  const { isTablet } = useTabletLayout();
   const { user, signOut } = useAuth();
   const {
     isHomeAppVisible,
@@ -1099,6 +1102,7 @@ function DashboardScreen() {
 
   return (
     <SafeAreaView style={dynamicStyles.container}>
+      <TabletContentFrame>
       {/* Connection Status Banner */}
       {connectionStatus && !connectionStatus.success && (
         <View style={dynamicStyles.connectionBanner}>
@@ -1352,30 +1356,41 @@ function DashboardScreen() {
         {/* Apps */}
         <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
           <Text style={[dynamicStyles.sectionTitle, { marginBottom: 10 }]}>Apps</Text>
-          <View style={dynamicStyles.quickActionsContainer}>
+          <View
+            style={[
+              dynamicStyles.quickActionsContainer,
+              isTablet && { flexDirection: 'row', flexWrap: 'wrap' },
+            ]}
+          >
             {moreApps.map((app) => (
-              <QuickActionCard
+              <View
                 key={`app-${app.key}`}
-                title={app.title}
-                subtitle={app.subtitle || 'Open'}
-                icon={app.icon}
-                iconElement={app.iconElement}
-                color={app.color}
-                onPress={() => handleQuickAction(app.action)}
-                showLiveMeetingIndicator={app.showLive}
-                styles={dynamicStyles}
-              />
+                style={isTablet ? { width: '48.5%' } : undefined}
+              >
+                <QuickActionCard
+                  title={app.title}
+                  subtitle={app.subtitle || 'Open'}
+                  icon={app.icon}
+                  iconElement={app.iconElement}
+                  color={app.color}
+                  onPress={() => handleQuickAction(app.action)}
+                  showLiveMeetingIndicator={app.showLive}
+                  styles={dynamicStyles}
+                />
+              </View>
             ))}
             {showMoreAppsTile ? (
-              <QuickActionCard
-                key="app-more-apps"
-                title="More Apps"
-                subtitle="Add features"
-                icon="apps-outline"
-                color="#6B7280"
-                onPress={() => router.push('/(tabs)/settings?chooseApps=1' as any)}
-                styles={dynamicStyles}
-              />
+              <View style={isTablet ? { width: '48.5%' } : undefined}>
+                <QuickActionCard
+                  key="app-more-apps"
+                  title="More Apps"
+                  subtitle="Add features"
+                  icon="apps-outline"
+                  color="#6B7280"
+                  onPress={() => router.push('/(tabs)/settings?chooseApps=1' as any)}
+                  styles={dynamicStyles}
+                />
+              </View>
             ) : null}
           </View>
         </View>
@@ -1430,6 +1445,7 @@ function DashboardScreen() {
           />
         </View>
       </MinimizableBottomSheet>
+      </TabletContentFrame>
     </SafeAreaView>
   );
 }

@@ -3,8 +3,10 @@ import { usePathname, useRouter } from 'expo-router';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { shouldShowPersistentBottomNav } from '../../utils/persistentBottomNavInset';
+import { TABLET_SIDE_RAIL_WIDTH } from '../../utils/tabletLayout';
 import { isPrimaryShellRouteActive, navigatePrimaryShell } from '../../utils/tabNavigation';
 
 interface TabItem {
@@ -52,6 +54,7 @@ export default function PersistentBottomNavigation() {
   const pathname = usePathname();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const { isTablet } = useTabletLayout();
 
   if (!shouldShowPersistentBottomNav(pathname)) {
     return null;
@@ -64,17 +67,58 @@ export default function PersistentBottomNavigation() {
 
   const activeColor = colors.isDark ? '#fff' : '#007AFF';
   const inactiveColor = colors.isDark ? colors.textLight : '#999';
+  const surface = colors.isDark ? colors.headerBackground : '#fff';
+
+  if (isTablet) {
+    return (
+      <View
+        style={[
+          styles.rail,
+          {
+            width: TABLET_SIDE_RAIL_WIDTH,
+            backgroundColor: surface,
+            borderRightColor: colors.border,
+            paddingTop: Math.max(insets.top, 12),
+            paddingBottom: Math.max(insets.bottom, 12),
+          },
+        ]}
+        accessibilityRole="tablist"
+      >
+        {tabs.map((tab) => {
+          const active = isPrimaryShellRouteActive(pathname, tab.route);
+          const color = active ? activeColor : inactiveColor;
+          return (
+            <TouchableOpacity
+              key={tab.name}
+              style={[styles.railTab, active && styles.railTabActive]}
+              onPress={() => handleTabPress(tab.route)}
+              activeOpacity={0.7}
+              accessibilityLabel={`${tab.label}, tab`}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              <Ionicons name={tab.icon as any} size={24} color={color} />
+              <Text style={[styles.railLabel, { color }]} numberOfLines={1}>
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  }
 
   return (
     <View
       style={[
         styles.container,
         {
-          backgroundColor: colors.isDark ? colors.headerBackground : '#fff',
+          backgroundColor: surface,
           borderTopColor: colors.border,
           paddingBottom: Math.max(insets.bottom, 5),
         },
       ]}
+      accessibilityRole="tablist"
     >
       {tabs.map((tab) => {
         const active = isPrimaryShellRouteActive(pathname, tab.route);
@@ -118,5 +162,28 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '500',
     marginTop: 2,
+  },
+  rail: {
+    borderRightWidth: StyleSheet.hairlineWidth,
+    alignItems: 'stretch',
+    justifyContent: 'flex-start',
+    gap: 4,
+    zIndex: 100,
+  },
+  railTab: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    marginHorizontal: 6,
+  },
+  railTabActive: {
+    backgroundColor: 'rgba(0, 122, 255, 0.12)',
+  },
+  railLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 4,
   },
 });

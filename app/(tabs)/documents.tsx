@@ -53,6 +53,7 @@ import { useLimitError } from '../../contexts/LimitErrorContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import { useFolderSystem } from '../../hooks/useFolderSystem';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
+import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiClient, apiService } from '../../services/api';
 import { leaveSharedFolder } from '../../services/folderApi';
@@ -226,6 +227,7 @@ export default function QuickFilesScreen() {
   const colors = useThemeColors();
   const { preferences } = useUserPreferences();
   const scrollRestoresHeaderProps = useScrollRestoresHeaderProps();
+  const { documentColumns } = useTabletLayout();
   const { uploadFromGallery, lastUploadTime, pendingUploads, setUploadFolderContext } = useFileStore();
   const [documents, setDocuments] = useState<Document[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -268,6 +270,7 @@ export default function QuickFilesScreen() {
     setShowSortMenu(true);
   }, []);
   const [filterBy, setFilterBy] = useState<FilterOption>('all');
+  const gridColumnCount = documentColumns(filterBy !== 'deleted' && gridView);
 
   const useFolderMode = filterBy !== 'forms' && filterBy !== 'deleted' && filterBy !== 'shared';
 
@@ -2787,8 +2790,7 @@ export default function QuickFilesScreen() {
       flex: 1,
       flexDirection: 'column',
       alignItems: 'center',
-      marginHorizontal: 4,
-      maxWidth: '48%',
+      // Width comes from FlatList numColumns; avoid phone-era 48% cap on iPad.
       minHeight: 120,
     },
     documentIcon: {
@@ -3808,7 +3810,13 @@ export default function QuickFilesScreen() {
         />
       ) : (
       <FlatList
-        key={filterBy === 'deleted' ? 'deleted-list' : gridView ? 'files-grid' : 'files-list'}
+        key={
+          filterBy === 'deleted'
+            ? 'deleted-list'
+            : gridView
+              ? `files-grid-${gridColumnCount}`
+              : 'files-list'
+        }
         data={
           (filterBy === 'deleted' ? filteredDeletedFiles : documentsWithPending) as Array<
             Document | DeletedFileRow
@@ -3824,16 +3832,16 @@ export default function QuickFilesScreen() {
             ? String((item as DeletedFileRow).id)
             : String((item as Document).id)
         }
-        numColumns={filterBy !== 'deleted' && gridView ? 2 : 1}
+        numColumns={gridColumnCount}
         columnWrapperStyle={
-          filterBy !== 'deleted' && gridView
-            ? ({ paddingHorizontal: 8, justifyContent: 'space-between' } as const)
+          gridColumnCount > 1
+            ? ({ paddingHorizontal: 8, justifyContent: 'flex-start', gap: 8 } as const)
             : undefined
         }
         extraData={
           filterBy === 'deleted'
             ? `${filterBy}-${showDeletedKebabMenu}-${selectedDeletedFileForMenu?.id ?? ''}-${deletedActionId ?? ''}-${deletedFiles.map((f) => `${f.id}:${f.restoring ? 1 : 0}`).join(',')}`
-            : `${filterBy}-${gridView}-${selectingFiles}-${selectedFileIds.size}-${preferences.display.show_file_sizes}-${preferences.display.show_upload_dates}`
+            : `${filterBy}-${gridView}-${gridColumnCount}-${selectingFiles}-${selectedFileIds.size}-${preferences.display.show_file_sizes}-${preferences.display.show_upload_dates}`
         }
         style={dynamicStyles.documentsList}
         contentContainerStyle={{ paddingBottom: 88 }}

@@ -1,6 +1,13 @@
+import { Dimensions } from 'react-native';
+import { isTabletWidth } from './tabletLayout';
+
 /** Matches app/components/PersistentBottomNavigation styles. */
 const TAB_BAR_MIN_HEIGHT = 56;
 const TAB_BAR_PADDING_TOP = 5;
+
+function shellUsesSideRail(): boolean {
+  return isTabletWidth(Dimensions.get('window').width);
+}
 
 const TAB_ROOTS = new Set(['index', 'documents', 'chats', 'help', 'settings']);
 
@@ -59,6 +66,10 @@ export function shouldShowPersistentBottomNav(pathname: string | null | undefine
 
 /** Total height of PersistentBottomNavigation (for sheet bottom anchoring). */
 export function persistentBottomNavInset(safeAreaBottom: number): number {
+  // Tablet shell uses a side rail — only clear the home-indicator / safe area.
+  if (shellUsesSideRail()) {
+    return Math.max(safeAreaBottom, 16);
+  }
   return TAB_BAR_MIN_HEIGHT + TAB_BAR_PADDING_TOP + Math.max(safeAreaBottom, 5);
 }
 

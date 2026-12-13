@@ -17,9 +17,11 @@ import {
 const LEARN_FEATURES_URL = 'https://grabdocs.com/features#features-grid';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
+import TabletContentFrame from '../../components/TabletContentFrame';
 import { useScrollRestoresHeaderProps } from '../../contexts/HeaderVisibilityContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiClient } from '../../services/api';
+import { TABLET_FORM_MAX_WIDTH } from '../../utils/tabletLayout';
 import { AnimatedHeaderContainer } from '../components/AnimatedHeaderContainer';
 import { TapToToggleHeaderView } from '../components/TapToToggleHeaderView';
 import { useAuth } from '../context/auth';
@@ -221,6 +223,7 @@ export default function HelpScreen() {
           <AppHeaderTitle>Help & Support</AppHeaderTitle>
         </View>
       </AnimatedHeaderContainer>
+      <TabletContentFrame maxWidth={TABLET_FORM_MAX_WIDTH}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -382,6 +385,7 @@ export default function HelpScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </TabletContentFrame>
       </TapToToggleHeaderView>
     </SafeAreaView>
   );
