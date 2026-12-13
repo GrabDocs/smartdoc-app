@@ -800,6 +800,39 @@ index ff4ab60..bdf219c 100644
  
    const hmsRoomStyles = useHMSRoomStyleSheet((theme) => ({
      iconWrapper: {
+diff --git a/node_modules/@100mslive/react-native-room-kit/src/components/PeerVideoTile/PeerVideoTileView.tsx b/node_modules/@100mslive/react-native-room-kit/src/components/PeerVideoTile/PeerVideoTileView.tsx
+index fe20b66..3b36f02 100644
+--- a/node_modules/@100mslive/react-native-room-kit/src/components/PeerVideoTile/PeerVideoTileView.tsx
++++ b/node_modules/@100mslive/react-native-room-kit/src/components/PeerVideoTile/PeerVideoTileView.tsx
+@@ -150,8 +150,27 @@ export const _PeerVideoTileView = React.forwardRef<
+ 
+     const isLandscapeOrientation = useIsLandscapeOrientation();
+ 
++    // GrabDocs: accent border (B) while this peer is an active speaker. Keep Room Kit audio bars.
++    const isActiveSpeaker = useSelector(
++      (state: RootState) =>
++        state.hmsStates.activeSpeakers.findIndex(
++          (speaker) => speaker.peer.peerID === peer.peerID
++        ) >= 0
++    );
++
+     return (
+-      <View style={styles.container}>
++      <View
++        style={[
++          styles.container,
++          isActiveSpeaker && !isPipModeActive
++            ? {
++                borderWidth: 3,
++                borderColor: '#3B82F6',
++                borderRadius: 8,
++              }
++            : null,
++        ]}
++      >
+         <AvatarView
+           name={peer.name || ''}
+           avatarContainerStyles={
 diff --git a/node_modules/@100mslive/react-native-room-kit/src/components/Preview.tsx b/node_modules/@100mslive/react-native-room-kit/src/components/Preview.tsx
 index e1545ce..483ead6 100644
 --- a/node_modules/@100mslive/react-native-room-kit/src/components/Preview.tsx
@@ -910,6 +943,74 @@ index 1da3e44..8791baf 100644
          });
      }
  
+diff --git a/node_modules/@100mslive/react-native-room-kit/src/components/WebrtcView.tsx b/node_modules/@100mslive/react-native-room-kit/src/components/WebrtcView.tsx
+index 6e76689..746708e 100644
+--- a/node_modules/@100mslive/react-native-room-kit/src/components/WebrtcView.tsx
++++ b/node_modules/@100mslive/react-native-room-kit/src/components/WebrtcView.tsx
+@@ -1,4 +1,4 @@
+-import React, { useMemo } from 'react';
++import React, { useEffect, useMemo, useState } from 'react';
+ import { useSelector } from 'react-redux';
+ import {
+   useSafeAreaFrame,
+@@ -24,7 +24,7 @@ import { OverlayContainer } from './OverlayContainer';
+ import { OverlayedViews } from './OverlayedViews';
+ import { useFooterHeight } from './Footer';
+ import { useHeaderHeight } from './Header';
+-import { Platform, View } from 'react-native';
++import { DeviceEventEmitter, Platform, View } from 'react-native';
+ import { WebrtcTranscriptOverlayView } from './WebrtcTranscriptOverlayView';
+ 
+ interface WebrtcViewProps {
+@@ -50,6 +50,33 @@ export const WebrtcView = React.forwardRef<GridViewRefAttrs, WebrtcViewProps>(
+       (state: RootState) => state.user.spotlightTrackId
+     );
+ 
++    // GrabDocs speaker-focus mode (E): promote active speaker locally without session-store spotlight.
++    const [grabdocsSpeakerFocus, setGrabdocsSpeakerFocus] = useState(
++      () => !!(global as any).__grabdocsSpeakerFocusMode
++    );
++    useEffect(() => {
++      const sub = DeviceEventEmitter.addListener(
++        'grabdocs.reach.speakerFocusMode',
++        (on: boolean) => setGrabdocsSpeakerFocus(!!on)
++      );
++      return () => sub.remove();
++    }, []);
++    const activeSpeakers = useSelector(
++      (state: RootState) => state.hmsStates.activeSpeakers
++    );
++    const activeSpeakerTrackId = useMemo(() => {
++      if (!grabdocsSpeakerFocus || !activeSpeakers?.length) return null;
++      const top = activeSpeakers[0] as any;
++      return (
++        top?.track?.trackId ||
++        top?.peer?.videoTrack?.trackId ||
++        top?.peer?.audioTrack?.trackId ||
++        null
++      );
++    }, [grabdocsSpeakerFocus, activeSpeakers]);
++    const effectiveSpotlightTrackId =
++      activeSpeakerTrackId || spotlightTrackId;
++
+     const screenshareTilesOrWhiteboardAcive = useSelector(
+       (state: RootState) =>
+         state.app.screensharePeerTrackNodes.length > 0 ||
+@@ -65,12 +92,12 @@ export const WebrtcView = React.forwardRef<GridViewRefAttrs, WebrtcViewProps>(
+               ? MaxTilesInOnePage.IN_PORTRAIT_WITH_SCREENSHARES
+               : MaxTilesInOnePage.IN_PORTRAIT
+             : MaxTilesInOnePage.IN_LANDSCAPE,
+-          spotlightTrackId
++          effectiveSpotlightTrackId
+         ),
+       [
+         peerTrackNodes,
+         screenshareTilesOrWhiteboardAcive,
+-        spotlightTrackId,
++        effectiveSpotlightTrackId,
+         isPortrait,
+       ]
+     );
 diff --git a/node_modules/@100mslive/react-native-room-kit/src/components/Whiteboard.tsx b/node_modules/@100mslive/react-native-room-kit/src/components/Whiteboard.tsx
 index 5212ae7..5d6b7a8 100644
 --- a/node_modules/@100mslive/react-native-room-kit/src/components/Whiteboard.tsx

@@ -44,6 +44,11 @@ import {
   MeetingSpeakingWhileMutedBridge,
   unmuteLocalHmsAudio,
 } from '../../components/quick-reach/MeetingSpeakingWhileMutedBridge';
+import {
+  getReachSpeakerFocusMode,
+  setReachSpeakerFocusMode,
+  subscribeReachSpeakerFocusMode,
+} from '../../utils/reachSpeakerFocusMode';
 import { HMS_IOS_SCREENSHARE } from '../../constants/Config';
 import {
   HMS_AUDIO_SESSION_FAILED_EVENT,
@@ -285,6 +290,7 @@ export default function HMSMeetingInterfaceScreen() {
 
   /** Lift the swipe/back guard, then run the navigation once React has re-rendered. */
   const exitMeetingScreen = useCallback((navigate: () => void) => {
+    setReachSpeakerFocusMode(false);
     isNavigatingAwayRef.current = true;
     pendingExitRef.current = navigate;
     setExitAllowed(true);
@@ -431,6 +437,7 @@ export default function HMSMeetingInterfaceScreen() {
   /** True once HMS reports room entry (before/without confirm). Allows heartbeat safety-net upsert. */
   const [inHmsRoom, setInHmsRoom] = useState(false);
   const inHmsRoomRef = useRef(false);
+  const [speakerFocusMode, setSpeakerFocusMode] = useState(getReachSpeakerFocusMode);
   const [showJoinRequestsModal, setShowJoinRequestsModal] = useState(false);
   const [pendingJoinRequestCount, setPendingJoinRequestCount] = useState(0);
   const [pendingJoinRequests, setPendingJoinRequests] = useState<InCallJoinRequest[]>([]);
@@ -446,6 +453,10 @@ export default function HMSMeetingInterfaceScreen() {
   useEffect(() => {
     inHmsRoomRef.current = inHmsRoom;
   }, [inHmsRoom]);
+
+  useEffect(() => {
+    return subscribeReachSpeakerFocusMode(setSpeakerFocusMode);
+  }, []);
 
   useEffect(() => {
     roomIdRef.current = roomId;
@@ -2552,6 +2563,34 @@ export default function HMSMeetingInterfaceScreen() {
                           accessibilityLabel="Minimize meeting"
                           accessibilityHint="Returns to the meeting list without leaving the call"
                         />
+                        {!callMinimized ? (
+                          <TouchableOpacity
+                            style={[
+                              styles.speakerFocusToggle,
+                              speakerFocusMode && styles.speakerFocusToggleOn,
+                              { top: insets.top + 8 },
+                            ]}
+                            onPress={() => setReachSpeakerFocusMode(!speakerFocusMode)}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: speakerFocusMode }}
+                            accessibilityLabel={
+                              speakerFocusMode
+                                ? 'Speaker focus on'
+                                : 'Speaker focus off'
+                            }
+                            accessibilityHint="Large tile for whoever is talking"
+                          >
+                            <Ionicons
+                              name={speakerFocusMode ? 'person' : 'grid'}
+                              size={16}
+                              color="#fff"
+                            />
+                            <Text style={styles.speakerFocusToggleText}>
+                              {speakerFocusMode ? 'Speaker' : 'Gallery'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
                         {showMinimizeTip ? (
                           <View
                             style={[
@@ -2954,6 +2993,26 @@ const styles = StyleSheet.create({
   leaveButtonText: {
     color: '#fff',
     fontSize: 18,
+    fontWeight: '600',
+  },
+  speakerFocusToggle: {
+    position: 'absolute',
+    right: 12,
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(55, 65, 81, 0.92)',
+  },
+  speakerFocusToggleOn: {
+    backgroundColor: 'rgba(37, 99, 235, 0.95)',
+  },
+  speakerFocusToggleText: {
+    color: '#fff',
+    fontSize: 13,
     fontWeight: '600',
   },
   // Absolute over HMS — never a full-screen Modal (Modal ate all call controls).
