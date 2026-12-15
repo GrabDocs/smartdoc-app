@@ -14,7 +14,14 @@ import { WebView } from 'react-native-webview';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { apiClient } from '../../../services/api';
 import { toAlertMessage } from '../../../utils/alertUtils';
+import { noteFidelityCss } from '../../../utils/draftNoteFormat';
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../../../utils/dialogSurfaceStyles';
+import {
+  applyNoteImageFiles,
+  ensureNoteImageFiles,
+  noteImageWebViewProps,
+  noteImagesDirectory,
+} from '../../../utils/noteImageHtml';
 
 export type FileVersionMeta = {
   version: number;
@@ -74,6 +81,7 @@ export default function VersionHistorySheet({
   const [error, setError] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewImages, setPreviewImages] = useState<Record<string, string>>({});
   const [loadingVersion, setLoadingVersion] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
@@ -118,6 +126,7 @@ export default function VersionHistorySheet({
         return;
       }
       setSelectedVersion(version);
+      setPreviewImages({});
       setPreviewHtml(htmlFromVersionSnapshot((res as any).snapshot));
     } catch (e: any) {
       setError(toAlertMessage(e?.message ?? e?.response?.data?.message, 'Failed to load version'));
@@ -155,15 +164,36 @@ export default function VersionHistorySheet({
     }
   };
 
+  useEffect(() => {
+    if (!previewHtml || !fileId) {
+      setPreviewImages({});
+      return;
+    }
+    let cancelled = false;
+    void ensureNoteImageFiles(previewHtml, fileId).then((files) => {
+      if (!cancelled) setPreviewImages(files);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId, previewHtml]);
+
+  const imageBaseUrl = noteImagesDirectory();
   const previewSource = useMemo(() => {
     if (!previewHtml) return null;
-    const body = previewHtml;
+    const body = applyNoteImageFiles(previewHtml, previewImages);
     return {
+      baseUrl: imageBaseUrl || undefined,
       html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" />
-<style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:12px;margin:0;} img{max-width:100%;}</style>
+<style>
+  body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:16px;line-height:1.5;color:#111;background:#fff;padding:12px;margin:0;}
+  h1{font-size:2em;line-height:1.25;} h2{font-size:1.5em;} h3{font-size:1.17em;}
+  table{border-collapse:collapse;width:100%;} td,th{border:1px solid #ccc;padding:4px 6px;vertical-align:top;}
+  ${noteFidelityCss()}
+</style>
 </head><body>${body}</body></html>`,
     };
-  }, [previewHtml]);
+  }, [imageBaseUrl, previewHtml, previewImages]);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -205,6 +235,12 @@ export default function VersionHistorySheet({
               <WebView
                 originWhitelist={['*']}
                 source={previewSource}
+                {...(noteImageWebViewProps(imageBaseUrl) as {
+                  allowingReadAccessToURL?: string;
+                  allowFileAccess?: boolean;
+                  allowFileAccessFromFileURLs?: boolean;
+                  allowUniversalAccessFromFileURLs?: boolean;
+                })}
                 style={styles.previewWeb}
                 scrollEnabled
               />

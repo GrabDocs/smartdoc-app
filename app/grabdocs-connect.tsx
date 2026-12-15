@@ -75,6 +75,7 @@ interface Connection {
   fallback_reason?: string | null;
   preferred_destinations: Record<string, string>;
   storage_backend: string;
+  linked_folders_count?: number;
   credits?: { allowed: boolean; message?: string; remaining?: number | null; limit?: number | null };
 }
 
@@ -112,6 +113,8 @@ interface BrowseItem {
   in_grabdocs?: boolean;
   excluded?: boolean;
   grabdocs_write_tree?: boolean;
+  grabdocs_folder_id?: number | null;
+  provider_link_active?: boolean;
 }
 
 interface Estimate {
@@ -595,8 +598,8 @@ export default function GrabdocsConnectScreen() {
       });
       showToast(
         toDrive
-          ? `New files will be saved on ${conn.display_name}`
-          : 'New files will be saved in GrabDocs',
+          ? `This workspace now syncs both ways with GrabDocs on ${conn.display_name}.`
+          : 'New files will be saved in GrabDocs. Two-way sync for this workspace has stopped.',
       );
       await load();
     }, 'Could not change where new files are saved');
@@ -795,6 +798,53 @@ export default function GrabdocsConnectScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const linkFolderToGrabdocs = (conn: Connection, it: BrowseItem) => {
+    const gdFolderId = it.grabdocs_folder_id;
+    if (!gdFolderId) {
+      showToast('Sync this folder into GrabDocs before linking.', 'error');
+      return;
+    }
+    confirm(
+      'Link to GrabDocs?',
+      `Turn on two-way sync for "${it.name}"? GrabDocs and ${conn.display_name} will stay in sync.`,
+      'Link',
+      () => {
+        void run(async () => {
+          const previewRes = await apiService.client.post(
+            `${CONNECT_BASE}/folders/${gdFolderId}/link-preview`,
+            { connection_id: conn.id, provider_item_id: it.id },
+          );
+          const previewToken = previewRes.data?.preview_token as string | undefined;
+          const counts = previewRes.data?.counts || {};
+          if ((counts.ambiguous || 0) > 0) {
+            throw new Error(
+              `${counts.ambiguous} name collision(s) need a unique match. Rename duplicates on the drive, then try again.`,
+            );
+          }
+          if ((counts.unresolved || 0) > 0) {
+            throw new Error(
+              `${counts.unresolved} file(s) could not be compared yet. Retry when they are available.`,
+            );
+          }
+          const needsMerge =
+            (counts.conflict || 0) > 0 ||
+            (counts.provider_only || 0) > 0 ||
+            (counts.grabdocs_only || 0) > 0;
+          const body: Record<string, unknown> = {
+            provider_item_id: it.id,
+            folder_id: gdFolderId,
+            workspace_id: conn.workspace_id,
+          };
+          if (previewToken && needsMerge) body.preview_token = previewToken;
+          await apiService.client.post(`${CONNECT_BASE}/connections/${conn.id}/links`, body);
+          showToast('Two-way sync started for this folder.');
+          await loadFolder(conn, folderStack[folderStack.length - 1]?.id || 'root');
+          await load();
+        }, 'Could not link folder');
+      },
+    );
   };
 
   const removeFolder = (conn: Connection, it: BrowseItem) => {
@@ -1008,6 +1058,9 @@ export default function GrabdocsConnectScreen() {
                   (selectedCount
                     ? ` · ${plural(selectedCount, 'item', 'items')} selected`
                     : ' · Storage only until you select folders or files')}
+                {conn.linked_folders_count
+                  ? ` · ${plural(conn.linked_folders_count, 'folder', 'folders')} two-way linked`
+                  : ''}
                 {conn.last_synced_at ? ` · Last sync ${formatDate(conn.last_synced_at)}` : ''}
               </Text>
             ) : (
@@ -1188,19 +1241,23 @@ export default function GrabdocsConnectScreen() {
   // ----- picker rows -----
 
   const renderBrowseRow = (it: BrowseItem) => {
-    const disabled = Boolean(it.grabdocs_write_tree || it.skip_label);
+    const disabled = Boolean((it.grabdocs_write_tree && !it.provider_link_active) || it.skip_label);
     const checked = it.is_folder
       ? pickedRoots.has(it.id) && (!it.excluded || addBackFolders.has(it.id))
       : (pickedFiles.has(it.id) || pickedRoots.has(it.id)) && (!it.excluded || pickedFiles.has(it.id));
-    const annotation = it.grabdocs_write_tree
-      ? 'GrabDocs folder (files GrabDocs saves here; not synced)'
-      : it.skip_label
-        ? it.skip_label
-        : it.excluded
-          ? 'Removed from GrabDocs — check to add back'
-          : it.in_grabdocs
-            ? 'In GrabDocs'
-            : '';
+    const annotation = it.grabdocs_write_tree && it.provider_link_active
+      ? 'GrabDocs save folder (two-way linked)'
+      : it.grabdocs_write_tree
+        ? 'GrabDocs folder (files GrabDocs saves here; not synced)'
+        : it.provider_link_active
+          ? 'Two-way linked'
+          : it.skip_label
+            ? it.skip_label
+            : it.excluded
+              ? 'Removed from GrabDocs — check to add back'
+              : it.in_grabdocs
+                ? 'In GrabDocs'
+                : '';
     const canEnter = it.is_folder && !it.grabdocs_write_tree;
     const size = !it.is_folder ? formatSize(it.size) : '';
 
@@ -1269,6 +1326,11 @@ export default function GrabdocsConnectScreen() {
             {body}
           </TouchableOpacity>
         )}
+        {it.is_folder && it.in_grabdocs && !it.excluded && !it.provider_link_active && browseFor ? (
+          <TouchableOpacity onPress={() => linkFolderToGrabdocs(browseFor, it)} hitSlop={8}>
+            <Text style={[styles.linkText, { fontSize: 12 }]}>Link to GrabDocs</Text>
+          </TouchableOpacity>
+        ) : null}
         {it.is_folder && it.in_grabdocs && !it.excluded && browseFor ? (
           <TouchableOpacity onPress={() => removeFolder(browseFor, it)} hitSlop={8}>
             <Text style={[styles.linkText, { color: danger, fontSize: 12 }]}>Remove folder</Text>

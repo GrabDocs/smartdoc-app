@@ -5,7 +5,7 @@
  * Find highlights use the CSS Custom Highlight API, so they never enter el.innerHTML (never saved).
  */
 export const DRAFT_EDITOR_FEATURES_JS = `
-      var GD_LEAF_SEL='p,div,h1,h2,h3,h4,li,td,th,blockquote';
+      var GD_LEAF_SEL='p,div,h1,h2,h3,h4,h5,h6,li,td,th,blockquote';
       var GD_HL=!!(window.CSS&&CSS.highlights&&typeof window.Highlight==='function');
 
       function gdPost(s){ if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage(s); }
@@ -151,16 +151,6 @@ export const DRAFT_EDITOR_FEATURES_JS = `
         return gdLeafBlocks(range);
       }
 
-      function gdDemoteHeadings(root){
-        var hs=root.querySelectorAll('h1,h2,h3,h4,h5,h6');
-        for(var i=0;i<hs.length;i++){
-          var p=document.createElement('p');
-          while(hs[i].firstChild) p.appendChild(hs[i].firstChild);
-          if(hs[i].getAttribute('style')) p.setAttribute('style', hs[i].getAttribute('style'));
-          if(hs[i].parentNode) hs[i].parentNode.replaceChild(p, hs[i]);
-        }
-      }
-
       window.gdHandlePaste=function(e){
         if(!e||!e.clipboardData) return;
         e.preventDefault();
@@ -172,7 +162,6 @@ export const DRAFT_EDITOR_FEATURES_JS = `
           wrap.innerHTML=html;
           var junk=wrap.querySelectorAll('meta,style,xml,link');
           for(var j=0;j<junk.length;j++) junk[j].remove();
-          gdDemoteHeadings(wrap);
           insert=wrap.innerHTML;
         }
         if(!insert&&text){
@@ -185,7 +174,6 @@ export const DRAFT_EDITOR_FEATURES_JS = `
         if(!insert) return;
         gdReadyRange();
         document.execCommand('insertHTML',false,insert);
-        gdDemoteHeadings(el);
         sync();
         gdFindRefresh();
       };
@@ -219,6 +207,7 @@ export const DRAFT_EDITOR_FEATURES_JS = `
         var next=document.createElement(tagName.toLowerCase());
         while(block.firstChild) next.appendChild(block.firstChild);
         if(block.getAttribute('style')) next.setAttribute('style', block.getAttribute('style'));
+        if(block.getAttribute('data-indent')) next.setAttribute('data-indent', block.getAttribute('data-indent'));
         if(!(next.textContent||'').replace(/\\u00a0/g,' ').trim() && !next.querySelector('br,img')) next.innerHTML='<br>';
         if(block.parentNode) block.parentNode.replaceChild(next, block);
         return next;
@@ -261,7 +250,7 @@ export const DRAFT_EDITOR_FEATURES_JS = `
         var range=gdReadyRange();
         if(!range) return;
         var tagName=String(tag||'P').toUpperCase();
-        if(tagName!=='P'&&tagName!=='H2'&&tagName!=='H3'&&tagName!=='H4'&&tagName!=='DIV') tagName='P';
+        if(tagName!=='P'&&tagName!=='H1'&&tagName!=='H2'&&tagName!=='H3'&&tagName!=='H4'&&tagName!=='H5'&&tagName!=='H6'&&tagName!=='DIV') tagName='P';
         var blocks=gdBlocksFromRange(range);
         for(var i=0;i<blocks.length;i++) gdReplaceBlock(blocks[i], tagName);
         sync();
@@ -556,7 +545,7 @@ export const DRAFT_EDITOR_FEATURES_JS = `
       };
 
       window.gdOutline=function(){
-        var hs=el.querySelectorAll('h1,h2,h3'), items=[];
+        var hs=el.querySelectorAll('h1,h2,h3,h4,h5,h6'), items=[];
         for(var i=0;i<hs.length;i++){
           items.push({level:Number(hs[i].nodeName.charAt(1)),text:(hs[i].textContent||'').replace(/\\u00a0/g,' ').trim(),index:i});
         }
@@ -564,7 +553,7 @@ export const DRAFT_EDITOR_FEATURES_JS = `
       };
 
       window.gdScrollToHeading=function(i){
-        var h=el.querySelectorAll('h1,h2,h3')[i];
+        var h=el.querySelectorAll('h1,h2,h3,h4,h5,h6')[i];
         if(!h) return;
         window.scrollTo({top:Math.max(0,h.getBoundingClientRect().top+window.scrollY-16),behavior:'smooth'});
       };
@@ -576,6 +565,8 @@ export function draftEditorFeaturesCss(pageBg: string, isDarkMode: boolean): str
   return `
     #content h2{font-size:1.5em;font-weight:700;margin:0.83em 0 0.4em;padding:0;line-height:1.3}
     #content h3{font-size:1.17em;font-weight:700;margin:1em 0 0.4em;padding:0;line-height:1.35}
+    #content h4{font-size:1em;font-weight:700;margin:1.1em 0 0.3em;padding:0;line-height:1.35}
+    #content h5,#content h6{font-size:0.92em;font-weight:700;margin:1.1em 0 0.3em;padding:0;line-height:1.35}
     ::highlight(gd-find){background-color:#fde68a;color:#111}
     ::highlight(gd-find-active){background-color:#fb923c;color:#111}
     @media (min-width:700px){

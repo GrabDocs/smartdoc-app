@@ -28,7 +28,13 @@ import {
   meetingPollResendInvitees,
   meetingPollRotateShareLink,
 } from '../../../services/meetingPollApi';
+import MeetingPollResultsViews from '../../../components/meeting/MeetingPollResultsViews';
 import { getDeviceIanaTimezone } from '../../../utils/calendarTime';
+import {
+  chartRows,
+  displayOptions,
+  formatAvailabilityLabel,
+} from '../../../utils/meetingPollResults';
 
 function sameYear(values: Array<string | null | undefined>) {
   const years = new Set<string>();
@@ -98,6 +104,28 @@ export default function MeetingPollDetailScreen() {
     return latest ? new Date(latest - 60_000) : null;
   }, [poll?.options]);
   const canExtendClose = Boolean(extendCeiling && extendFloor.getTime() <= extendCeiling.getTime());
+
+  const visibleOptions = useMemo(
+    () =>
+      displayOptions(poll?.options || [], {
+        status: poll?.status,
+        winningOptionId: poll?.winning_option_id,
+      }),
+    [poll?.options, poll?.status, poll?.winning_option_id],
+  );
+
+  const availabilityByOptionId = useMemo(() => {
+    const rows = chartRows(
+      poll?.options || [],
+      poll?.ballots || [],
+      (poll?.invitees || []).length,
+      {
+        status: poll?.status,
+        winningOptionId: poll?.winning_option_id,
+      },
+    );
+    return new Map(rows.map((r) => [r.option.id, r]));
+  }, [poll?.options, poll?.ballots, poll?.invitees, poll?.status, poll?.winning_option_id]);
 
   const load = useCallback(async () => {
     if (!pollId) return;
@@ -457,7 +485,12 @@ export default function MeetingPollDetailScreen() {
             </View>
           ) : null}
 
-          {(poll.options || []).filter((o: any) => !o.passed && new Date(o.start_time).getTime() > Date.now()).map((o: any) => (
+          {visibleOptions.map((o: any) => {
+            const avail = availabilityByOptionId.get(o.id);
+            const availLabel = avail
+              ? formatAvailabilityLabel(avail)
+              : `${o.yes_count} available`;
+            return (
             <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
               <View style={styles.timeRow}>
                 <Text style={[styles.timeCopy, { color: colors.text }]}>
@@ -477,10 +510,11 @@ export default function MeetingPollDetailScreen() {
                 ) : null}
               </View>
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
-                {o.yes_count} available
+                {availLabel}
               </Text>
             </View>
-          ))}
+            );
+          })}
 
           {(poll.invitees || []).length > 0 ? (
             <View style={[styles.card, { borderColor: colors.border }]}>
@@ -561,105 +595,96 @@ export default function MeetingPollDetailScreen() {
             </View>
           ) : null}
 
-          {(poll.ballots || []).length > 0 ? (
-            <View style={{ marginTop: 8 }}>
-              <Text style={{ color: colors.textSecondary, marginBottom: 8, fontWeight: '600' }}>Ballots</Text>
-              {(poll.ballots || []).map((b: any) => (
-                <View key={b.id} style={[styles.card, { borderColor: colors.border }]}>
-                  <Text style={{ color: colors.text, fontWeight: '600' }}>
-                    {b.voter_name} ({b.normalized_voter_email})
-                  </Text>
-                  {(poll.options || []).filter((o: any) => !o.passed && new Date(o.start_time).getTime() > Date.now()).map((o: any) => (
-                    <Text key={o.id} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                      {formatLocal(o.start_time, omitYear)}: {b.votes?.[o.id] ? 'yes' : 'no'}
-                    </Text>
-                  ))}
-                  {poll.status === 'open' &&
-                  poll.consensus?.actions?.can_individual_reconsider &&
-                  b.invitee_id ? (
-                    <TouchableOpacity
-                      style={{ marginTop: 8 }}
-                      disabled={busy}
-                      onPress={() => {
-                        Alert.alert(
-                          'Ask to reconsider',
-                          `Email ${b.normalized_voter_email}?`,
-                          [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Send',
-                              onPress: async () => {
-                                setBusy(true);
-                                try {
-                                  const data = await meetingPollIndividualReconsider(
-                                    pollId,
-                                    b.invitee_id,
-                                    false,
-                                  );
-                                  setPoll(data.poll);
-                                } catch (e: any) {
-                                  if (e?.response?.status === 409) {
-                                    Alert.alert(
-                                      'Already asked',
-                                      e?.response?.data?.error || 'Send again?',
-                                      [
-                                        { text: 'Cancel', style: 'cancel' },
-                                        {
-                                          text: 'Send again',
-                                          onPress: async () => {
-                                            try {
-                                              const again = await meetingPollIndividualReconsider(
-                                                pollId,
-                                                b.invitee_id,
-                                                true,
-                                              );
-                                              setPoll(again.poll);
-                                            } catch (err: any) {
-                                              Alert.alert(
-                                                'Meeting poll',
-                                                err?.response?.data?.error || 'Failed',
-                                              );
-                                            }
-                                          },
+          <View style={{ marginTop: 8 }}>
+            <Text style={{ color: colors.textSecondary, marginBottom: 4, fontWeight: '600' }}>
+              Results
+            </Text>
+            <Text style={{ color: colors.textSecondary, marginBottom: 10, fontSize: 12 }}>
+              Chart ranks times by yes votes. Matrix shows agreements and conflicts.
+            </Text>
+            <MeetingPollResultsViews
+              options={poll.options || []}
+              ballots={poll.ballots || []}
+              inviteeCount={(poll.invitees || []).length}
+              omitYear={omitYear}
+              status={poll.status}
+              winningOptionId={poll.winning_option_id}
+              colors={colors}
+              formatAnswer={formatAnswer}
+              renderBallotActions={(b) =>
+                poll.status === 'open' &&
+                poll.consensus?.actions?.can_individual_reconsider &&
+                b.invitee_id ? (
+                  <TouchableOpacity
+                    style={{ marginTop: 8 }}
+                    disabled={busy}
+                    onPress={() => {
+                      Alert.alert(
+                        'Ask to reconsider',
+                        `Email ${b.normalized_voter_email}?`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Send',
+                            onPress: async () => {
+                              setBusy(true);
+                              try {
+                                const data = await meetingPollIndividualReconsider(
+                                  pollId,
+                                  Number(b.invitee_id),
+                                  false,
+                                );
+                                setPoll(data.poll);
+                              } catch (e: any) {
+                                if (e?.response?.status === 409) {
+                                  Alert.alert(
+                                    'Already asked',
+                                    e?.response?.data?.error || 'Send again?',
+                                    [
+                                      { text: 'Cancel', style: 'cancel' },
+                                      {
+                                        text: 'Send again',
+                                        onPress: async () => {
+                                          try {
+                                            const again = await meetingPollIndividualReconsider(
+                                              pollId,
+                                              Number(b.invitee_id),
+                                              true,
+                                            );
+                                            setPoll(again.poll);
+                                          } catch (err: any) {
+                                            Alert.alert(
+                                              'Meeting poll',
+                                              err?.response?.data?.error || 'Failed',
+                                            );
+                                          }
                                         },
-                                      ],
-                                    );
-                                  } else {
-                                    Alert.alert(
-                                      'Meeting poll',
-                                      e?.response?.data?.error || 'Failed',
-                                    );
-                                  }
-                                } finally {
-                                  setBusy(false);
+                                      },
+                                    ],
+                                  );
+                                } else {
+                                  Alert.alert(
+                                    'Meeting poll',
+                                    e?.response?.data?.error || 'Failed',
+                                  );
                                 }
-                              },
+                              } finally {
+                                setBusy(false);
+                              }
                             },
-                          ],
-                        );
-                      }}
-                    >
-                      <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
-                        Ask to reconsider
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {b.form_answers && Object.keys(b.form_answers).length > 0 ? (
-                    <View style={{ marginTop: 8 }}>
-                      <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                        Form answers
-                      </Text>
-                      {Object.entries(b.form_answers).map(([key, value]) => (
-                        <Text key={key} style={{ color: colors.textSecondary, fontSize: 12 }}>
-                          {key}: {formatAnswer(value)}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-            </View>
-          ) : null}
+                          },
+                        ],
+                      );
+                    }}
+                  >
+                    <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
+                      Ask to reconsider
+                    </Text>
+                  </TouchableOpacity>
+                ) : null
+              }
+            />
+          </View>
 
           {poll.status === 'open' ? (
             <TouchableOpacity onPress={cancel} style={{ marginTop: 16 }}>

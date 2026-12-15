@@ -70,8 +70,17 @@ import {
   FONT_SIZE_PRESETS_PT,
   HEADING_OPTIONS,
   LINE_HEIGHT_PRESETS,
+  noteFidelityCss,
   ptToCssPx,
 } from '../../../utils/draftNoteFormat';
+import {
+  canonicalizeNoteImageHtml,
+  embedNoteImagesAsDataUrls,
+  ensureNoteImageFiles,
+  noteImageSrcScript,
+  noteImageWebViewProps,
+  noteImagesDirectory,
+} from '../../../utils/noteImageHtml';
 import { exportDraftNoteDocx, exportDraftNotePdf, printDraftNote } from '../../../utils/printDraftNote';
 
 function stripHtmlToText(html: string): string {
@@ -133,16 +142,11 @@ function isDraftBodyEmpty(html: string): boolean {
   return !stripHtmlToText(bodyHtml).trim();
 }
 
-/**
- * Notes default to normal paragraphs. The old title H1 made paste/typing inherit heading
- * style; demote it on load so only the H toolbar control creates headings.
- */
+/** Keep Word headings. Only substitute the empty-document placeholder. */
 function ensureDraftHtmlStructure(html: string): string {
   const trimmed = (html || '').trim();
   if (!trimmed || isDraftHtmlEmpty(trimmed)) return EMPTY_DRAFT_HTML;
-  const demoted = trimmed.replace(/<h1\b[^>]*>/gi, '<p>').replace(/<\/h1>/gi, '</p>');
-  if (!demoted.trim() || isDraftHtmlEmpty(demoted)) return EMPTY_DRAFT_HTML;
-  return demoted;
+  return trimmed;
 }
 
 const LOCAL_SAVE_TOAST_MS = 1000;
@@ -151,7 +155,7 @@ const LOCAL_SAVE_TOAST_COOLDOWN_MS = 60000;
 const DRAFT_EDITOR_SCRIPT = `
     (function(){
       var el=document.getElementById('content');
-      var BLOCK_TAGS=['P','DIV','H1','H2','H3','H4','LI'];
+      var BLOCK_TAGS=['P','DIV','H1','H2','H3','H4','H5','H6','LI'];
       try{ document.execCommand('defaultParagraphSeparator', false, 'p'); }catch(e0){}
 
       function send(){
@@ -411,6 +415,16 @@ const DRAFT_EDITOR_SCRIPT = `
         return true;
       }
 
+      function headingEl(range){
+        var node=range.startContainer;
+        if(node.nodeType===3) node=node.parentNode;
+        while(node&&node!==el){
+          if(node.nodeName==='H1') return node;
+          node=node.parentNode;
+        }
+        return null;
+      }
+
       function handleTitleEnter(e){
         var sel=window.getSelection();
         if(!sel||sel.rangeCount===0) return false;
@@ -420,7 +434,7 @@ const DRAFT_EDITOR_SCRIPT = `
         if(e&&e.stopImmediatePropagation) e.stopImmediatePropagation();
         if(titleEnterLock) return true;
         titleEnterLock=true;
-        var h1=el.querySelector('h1');
+        var h1=headingEl(range);
         if(!h1){
           titleEnterLock=false;
           return true;
@@ -430,12 +444,7 @@ const DRAFT_EDITOR_SCRIPT = `
           range.collapse(true);
         }
         markEnterSplit();
-        if(isAtBlockEnd(range, h1)){
-          focusBodyBlock(getBodyBlock());
-          sync();
-        }else if(splitBlockAtCaret(h1, range, 'p')){
-          sync();
-        }
+        if(splitBlockAtCaret(h1, range, 'p')) sync();
         setTimeout(function(){ titleEnterLock=false; }, 80);
         return true;
       }
@@ -602,7 +611,7 @@ ${DRAFT_EDITOR_FEATURES_JS}
         if(!range.collapsed) return;
         var block=getBlock(range);
         if(!block||block.nodeName==='LI'||block.nodeName==='H1') return;
-        if(block.nodeName!=='P'&&block.nodeName!=='DIV'&&block.nodeName!=='H2'&&block.nodeName!=='H3'&&block.nodeName!=='H4') return;
+        if(block.nodeName!=='P'&&block.nodeName!=='DIV'&&block.nodeName!=='H2'&&block.nodeName!=='H3'&&block.nodeName!=='H4'&&block.nodeName!=='H5'&&block.nodeName!=='H6') return;
         e.preventDefault();
         markEnterSplit();
         var asParagraph=block.nodeName!=='P'&&block.nodeName!=='DIV';
@@ -632,13 +641,10 @@ ${DRAFT_EDITOR_FEATURES_JS}
           if((block.nodeName==='P'||block.nodeName==='DIV')&&isAtBlockStart(range, block)){
             var h1=el.querySelector('h1');
             if(h1&&block!==h1){
-              if(isFirstBodyBlock(block)){
+              if(isFirstBodyBlock(block) && isBlockEmpty(block)){
                 e.preventDefault();
-                if(isBlockEmpty(block)){
-                  block.innerHTML='<br>';
-                  placeCursorAtEnd(h1);
-                  sync();
-                }
+                placeCursorAtEnd(h1);
+                sync();
                 return;
               }
               if(isBlockEmpty(block)){
@@ -673,7 +679,7 @@ ${DRAFT_EDITOR_FEATURES_JS}
         if(e.key==='Enter'||e.keyCode===13||e.which===13){
           if(enterSplitLock){ e.preventDefault(); return; }
           if(block.nodeName==='LI') return;
-          if(block.nodeName==='P'||block.nodeName==='DIV'||block.nodeName==='H2'||block.nodeName==='H3'||block.nodeName==='H4'){
+          if(block.nodeName==='P'||block.nodeName==='DIV'||block.nodeName==='H2'||block.nodeName==='H3'||block.nodeName==='H4'||block.nodeName==='H5'||block.nodeName==='H6'){
             e.preventDefault();
             markEnterSplit();
             var asParagraph=block.nodeName!=='P'&&block.nodeName!=='DIV';
@@ -705,33 +711,27 @@ ${DRAFT_EDITOR_FEATURES_JS}
     })();
   `;
 
-/** Note page follows the app theme. Arial is not installed on Android and WebView faux-bolds it. */
-function notePageColors(isDarkMode: boolean) {
-  return isDarkMode
-    ? {
-        bg: '#151718',
-        text: '#ECEDEE',
-        muted: '#9BA1A6',
-        border: 'rgba(236,237,238,0.28)',
-        link: '#60a5fa',
-        quote: '#b0b6bc',
-      }
-    : {
-        bg: '#ffffff',
-        text: '#11181C',
-        muted: '#687076',
-        border: 'rgba(17,24,28,0.22)',
-        link: '#2563eb',
-        quote: '#4b5563',
-      };
+/**
+ * The note page stays white in both app themes, matching the web editor, so imported
+ * Word colors keep their contrast. Arial is not installed on Android and WebView faux-bolds it.
+ */
+function notePageColors() {
+  return {
+    bg: '#ffffff',
+    text: '#11181C',
+    muted: '#687076',
+    border: 'rgba(17,24,28,0.22)',
+    link: '#2563eb',
+    quote: '#4b5563',
+  };
 }
 
 /** Base editor HTML with empty content; real content is injected in onLoadEnd to avoid escaping/timing issues. */
 function getRichEditorBaseHtml(isDarkMode: boolean): string {
-  const page = notePageColors(isDarkMode);
+  const page = notePageColors();
   return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/><meta name="format-detection" content="telephone=no,date=no,address=no,email=no"/><style>
     *{box-sizing:border-box}
-    html{margin:0;padding:0;background:${page.bg};color-scheme:${isDarkMode ? 'dark' : 'light'}}
+    html{margin:0;padding:0;background:${page.bg};color-scheme:light}
     body{margin:0;padding:0 16px 16px 16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:400;font-synthesis:none;line-height:1.5;background:${page.bg};color:${page.text};min-height:100vh;-webkit-user-select:auto;user-select:auto;-webkit-overflow-scrolling:touch;-webkit-text-size-adjust:none;text-size-adjust:none}
     #content{outline:0;min-height:200px;padding-top:0;overflow-wrap:break-word;word-wrap:break-word;word-break:break-word;font-size:16px;font-weight:400;line-height:1.5;color:${page.text}}
     #content p,#content div,#content li{font-size:16px;font-weight:400;line-height:1.5}
@@ -746,7 +746,8 @@ function getRichEditorBaseHtml(isDarkMode: boolean): string {
     #content blockquote{margin:8px 0;padding:4px 0 4px 16px;border-left:3px solid ${page.border};color:${page.quote}}
     #content [style*="margin-left"]{display:block}
     table{border-collapse:collapse;width:100%;margin:8px 0}
-    td,th{border:1px solid ${page.border};padding:8px}
+    td,th{border:1px solid ${page.border};padding:8px;vertical-align:top}
+    ${noteFidelityCss()}
     ${draftEditorFeaturesCss(page.bg, isDarkMode)}
   </style></head><body><div id="content" contenteditable="true"><p><br></p></div>
   <script>${DRAFT_EDITOR_SCRIPT}</script></body></html>`;
@@ -987,6 +988,9 @@ export default function DraftEditScreen() {
   const saveRequestedRef = useRef(false);
   const ignoreFirstEmptyMessageRef = useRef(false);
   const contentToInjectRef = useRef<string>('');
+  const applyNoteImagesRef = useRef<(html: string) => void>(() => {});
+  const draftIdRef = useRef(draftId);
+  draftIdRef.current = draftId;
   const selectionRef = useRef({ start: 0, end: 0 });
   const formatSelectionRef = useRef({ start: 0, end: 0 });
   const lastKnownVersionRef = useRef<number | null>(null);
@@ -1127,6 +1131,7 @@ export default function DraftEditScreen() {
             if (cached) {
               const script = `(function(){ var el=document.getElementById('content'); if(el){ el.innerHTML=${JSON.stringify(safeHtml)}; if(window.gdFindRefresh) window.gdFindRefresh(); } })(); true;`;
               webViewRef.current?.injectJavaScript(script);
+              applyNoteImagesRef.current(safeHtml);
             }
           }
 
@@ -1313,8 +1318,8 @@ export default function DraftEditScreen() {
       console.log('Saving HTML:', normalized.substring(0, 200));
     }
     
-    return normalized;
-  }, []);
+    return canonicalizeNoteImageHtml(normalized, draftId);
+  }, [draftId]);
 
   const handleSave = useCallback(async (textOrHtml?: string, isHtml = false) => {
     if (!draftId || isNaN(draftId) || !userId) return;
@@ -1434,6 +1439,7 @@ export default function DraftEditScreen() {
       setHasUnsavedChanges(false);
       const script = `(function(){ var el=document.getElementById('content'); if(el) el.innerHTML=${JSON.stringify(safeHtml)}; if(window.gdFindRefresh) window.gdFindRefresh(); })(); true;`;
       webViewRef.current?.injectJavaScript(script);
+      applyNoteImagesRef.current(safeHtml);
     } catch (_) {
       // ignore refetch errors
     }
@@ -1598,25 +1604,30 @@ export default function DraftEditScreen() {
     }, 2000);
   }, [handleSave, normalizeHtml, syncFilenameFromTitle, toggleHeader, toggleEnabled]);
 
+  const applyNoteImages = useCallback((html: string) => {
+    if (!html || !/<img\b/i.test(html)) return;
+    const requestId = draftIdRef.current;
+    if (!requestId || requestId <= 0) return;
+    void ensureNoteImageFiles(html, requestId).then((files) => {
+      if (draftIdRef.current !== requestId || !Object.keys(files).length) return;
+      webViewRef.current?.injectJavaScript(noteImageSrcScript(files));
+    });
+  }, []);
+  applyNoteImagesRef.current = applyNoteImages;
+
   const handleWebViewLoadEnd = useCallback(() => {
     const html = contentToInjectRef.current || EMPTY_DRAFT_HTML;
     const script = `(function(){
       var el=document.getElementById('content');
       if(!el) return;
       el.innerHTML=${JSON.stringify(html)};
-      var hs=el.querySelectorAll('h1');
-      for(var i=0;i<hs.length;i++){
-        var p=document.createElement('p');
-        while(hs[i].firstChild) p.appendChild(hs[i].firstChild);
-        hs[i].parentNode.replaceChild(p, hs[i]);
-      }
-      if(!el.querySelector('p,div,h2,h3,li')){
+      if(!el.querySelector('p,div,h1,h2,h3,h4,h5,h6,li,table,ul,ol')){
         var empty=document.createElement('p');
         empty.innerHTML='<br>';
         el.appendChild(empty);
       }
       try{
-        var first=el.querySelector('p,div,h2,h3,li')||el;
+        var first=el.querySelector('p,div,h1,h2,h3,h4,h5,h6,li')||el;
         var range=document.createRange();
         range.selectNodeContents(first);
         range.collapse(true);
@@ -1630,6 +1641,7 @@ export default function DraftEditScreen() {
       }catch(e1){}
     })(); true;`;
     webViewRef.current?.injectJavaScript(script);
+    applyNoteImagesRef.current(html);
   }, []);
 
   /** WebView has no onScrollEndDrag — debounce scroll and restore header only when idle at a scroll extreme. */
@@ -1747,7 +1759,7 @@ export default function DraftEditScreen() {
   const runNoteExport = useCallback(async (kind: 'print' | 'pdf') => {
     setEditorMenuVisible(false);
     const title = stripExtension(currentFilenameRef.current || filename) || 'Note';
-    const html = contentHtmlRef.current || '';
+    const html = await embedNoteImagesAsDataUrls(contentHtmlRef.current || '', draftId);
     try {
       const result = kind === 'print' ? await printDraftNote(title, html) : await exportDraftNotePdf(title, html);
       if (result === 'html-fallback') {
@@ -1759,7 +1771,7 @@ export default function DraftEditScreen() {
     } catch (e: any) {
       Alert.alert('Error', toAlertMessage(e?.message, kind === 'print' ? 'Could not print note' : 'Could not export PDF'));
     }
-  }, [filename]);
+  }, [draftId, filename]);
 
   const runNoteExportDocx = useCallback(async () => {
     setEditorMenuVisible(false);
@@ -2086,9 +2098,13 @@ export default function DraftEditScreen() {
     if (h > 0) setHeaderBlockHeight(h);
   }, []);
 
+  const imageBaseUrl = noteImagesDirectory();
   const webViewSource = useMemo(
-    () => ({ html: getRichEditorBaseHtml(isDarkMode) }),
-    [isDarkMode]
+    () => ({
+      html: getRichEditorBaseHtml(isDarkMode),
+      ...(imageBaseUrl ? { baseUrl: imageBaseUrl } : {}),
+    }),
+    [imageBaseUrl, isDarkMode]
   );
 
   const dynamicStyles = useMemo(() => StyleSheet.create({
@@ -2503,11 +2519,17 @@ export default function DraftEditScreen() {
               ref={webViewRef}
               originWhitelist={['*']}
               source={webViewSource}
+              {...(noteImageWebViewProps(imageBaseUrl) as {
+                allowingReadAccessToURL?: string;
+                allowFileAccess?: boolean;
+                allowFileAccessFromFileURLs?: boolean;
+                allowUniversalAccessFromFileURLs?: boolean;
+              })}
               onLoadEnd={handleWebViewLoadEnd}
               onMessage={handleWebViewMessage}
               onScroll={toggleEnabled ? handleWebViewScrollRestoreHeader : undefined}
               scrollEventThrottle={toggleEnabled ? 16 : undefined}
-              style={[dynamicStyles.editor, { backgroundColor: notePageColors(isDarkMode).bg, minHeight: 200 }]}
+              style={[dynamicStyles.editor, { backgroundColor: notePageColors().bg, minHeight: 200 }]}
               textZoom={100}
               scrollEnabled={true}
               keyboardDisplayRequiresUserAction={false}
@@ -2522,7 +2544,7 @@ export default function DraftEditScreen() {
                 : {})}
             />
           ) : (
-            <View style={[dynamicStyles.editor, { backgroundColor: notePageColors(isDarkMode).bg, minHeight: 200, justifyContent: 'center', alignItems: 'center' }]}>
+            <View style={[dynamicStyles.editor, { backgroundColor: notePageColors().bg, minHeight: 200, justifyContent: 'center', alignItems: 'center' }]}>
               <ActivityIndicator size="small" color={colors.primary} />
             </View>
           )}
@@ -2844,6 +2866,7 @@ export default function DraftEditScreen() {
             if (currentVersion != null) lastKnownVersionRef.current = currentVersion;
             const script = `(function(){ var el=document.getElementById('content'); if(el) el.innerHTML=${JSON.stringify(safeHtml)}; if(window.gdFindRefresh) window.gdFindRefresh(); })(); true;`;
             webViewRef.current?.injectJavaScript(script);
+            applyNoteImagesRef.current(safeHtml);
             if (userId) {
               void draftsCache.saveDraftContent(userId, draftId, {
                 filename: currentFilenameRef.current || 'Untitled Note',
