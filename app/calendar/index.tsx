@@ -1465,7 +1465,7 @@ export default function CalendarHomeScreen() {
             accessibilityRole="button"
             style={styles.headerIconBtn}
           >
-            <AppHeaderIcon name="calendar-outline" color={colors.tint ?? '#007AFF'} />
+            <AppHeaderIcon name="add" color={colors.tint ?? '#007AFF'} />
           </TouchableOpacity>
         </View>
       </View>

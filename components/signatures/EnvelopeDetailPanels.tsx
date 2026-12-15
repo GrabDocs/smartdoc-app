@@ -1,11 +1,12 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FeedbackTouchable } from '../FeedbackTouchable';
 import { resendCooldownKey, useResendCooldown, formatRemainingCountdown } from '../../hooks/useResendCooldown';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { Envelope, EnvelopeRecipient } from '../../types/signature';
 import {
+  canResendRecipientInvite,
   formatEnvelopeDateTime,
   groupSignersByOrder,
   recipientStatusBadge,
@@ -148,9 +149,7 @@ export default function EnvelopeDetailPanels({ envelope, canResend, onResend, on
                   key={r.id}
                   recipient={r}
                   envelopeKey={envelopeKey}
-                  canResend={
-                    canResend && r.status !== 'signed' && r.status !== 'declined'
-                  }
+                  canResend={canResend && canResendRecipientInvite(r.status)}
                   onResend={() => onResend(r.id)}
                 />
               ))}
@@ -195,7 +194,12 @@ export default function EnvelopeDetailPanels({ envelope, canResend, onResend, on
         {isDraft && onDelete ? (
           <FeedbackTouchable
             style={styles.deleteBtn}
-            onPress={onDelete}
+            onPress={() =>
+              Alert.alert('Delete draft?', 'This cannot be undone.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => onDelete() },
+              ])
+            }
             loading={deleting}
             disabled={deleting}
             spinnerColor="#dc2626"

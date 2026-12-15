@@ -185,6 +185,8 @@ const MOBILE_ENDPOINTS = {
   USER_CHAT_SEND: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/send`,
   USER_CHAT_DELIVERED: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/delivered`,
   USER_CHAT_READ: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/read`,
+  USER_CHAT_MESSAGE_RECEIPTS: (chatId: number, messageId: number) =>
+    `/api/v1/web/user-chat/chats/${chatId}/messages/${messageId}/receipts`,
   USER_CHAT_START: '/api/v1/web/user-chat/start-chat',
   USER_CHAT_SEARCH_USERS: '/api/v1/web/user-chat/search-users',
   USER_CHAT_INVITE: '/api/v1/mobile/user-chat/invite',
@@ -5283,6 +5285,21 @@ class ApiService {
       return response.data;
     } catch (error: any) {
       console.debug('ackChatRead failed', error?.message || error);
+      throw error;
+    }
+  }
+
+  /**
+   * Per-recipient delivery/read status for a message the current user sent.
+   */
+  async getMessageReceipts(chatId: number, messageId: number): Promise<ApiResponse> {
+    try {
+      const response = await this.client.get(
+        MOBILE_ENDPOINTS.USER_CHAT_MESSAGE_RECEIPTS(chatId, messageId)
+      );
+      return response.data;
+    } catch (error: any) {
+      console.debug('getMessageReceipts failed', error?.message || error);
       throw error;
     }
   }

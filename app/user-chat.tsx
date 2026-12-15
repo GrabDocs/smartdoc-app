@@ -47,6 +47,7 @@ import { apiService as api } from '../services/api';
 import { secureStorage } from '../utils/storage';
 import { extractLimitErrorData, getErrorResponseData } from '../utils/limitErrorUtils';
 import ChatComposerInput from '../components/ChatComposerInput';
+import MessageReceiptsSheet from '../components/chat/MessageReceiptsSheet';
 import PhoneNumberInput from '../components/PhoneNumberInput';
 import { getChatNetworkErrorMessage, isNetworkError } from '../utils/networkErrors';
 import { isValidEmail } from '../utils/emailValidation';
@@ -114,6 +115,8 @@ interface ChatMessage {
   sender_id?: number | null;
   /** sent | delivered | read — own messages only */
   receipt_status?: 'sent' | 'delivered' | 'read' | null;
+  /** Peer counts for own messages (read ⊆ delivered) */
+  receipt_counts?: { read: number; delivered: number; total: number } | null;
   attachments?: ChatAttachment[];
 }
 
@@ -186,6 +189,8 @@ export default function UserChatScreen() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [isNewChat, setIsNewChat] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [receiptSheetMessageId, setReceiptSheetMessageId] = useState<number | null>(null);
+  const [receiptSheetRefreshToken, setReceiptSheetRefreshToken] = useState(0);
   const [inviteEmail, setInviteEmail] = useState('');
   const [invitePhone, setInvitePhone] = useState('');
   const [inviteSmsConsent, setInviteSmsConsent] = useState(false);
@@ -367,6 +372,7 @@ export default function UserChatScreen() {
                 sender_id: senderId,
                 created_at: data.message.created_at,
                 receipt_status: data.message.receipt_status ?? (isOwnMessage ? 'sent' : null),
+                receipt_counts: isOwnMessage ? data.message.receipt_counts || null : null,
                 attachments: parseMessageAttachments(data.message),
               };
               
@@ -425,9 +431,18 @@ export default function UserChatScreen() {
                     receipt_status: msg.is_own_message
                       ? fresh.receipt_status || msg.receipt_status || 'sent'
                       : null,
+                    receipt_counts: msg.is_own_message
+                      ? fresh.receipt_counts || msg.receipt_counts || null
+                      : null,
                   };
                 })
               );
+              setReceiptSheetMessageId((openId) => {
+                if (openId != null) {
+                  setReceiptSheetRefreshToken((t) => t + 1);
+                }
+                return openId;
+              });
             } catch {
               /* non-fatal */
             }
@@ -1070,6 +1085,7 @@ export default function UserChatScreen() {
             sender_id: senderId,
             created_at: msg.created_at || new Date().toISOString(),
             receipt_status: isOwn ? (msg.receipt_status || 'sent') : null,
+            receipt_counts: isOwn ? msg.receipt_counts || null : null,
             attachments: parseMessageAttachments(msg),
           };
         });
@@ -1425,6 +1441,7 @@ export default function UserChatScreen() {
           sender_id: newMsg.sender_id ?? (userId != null ? Number(userId) : undefined),
           created_at: newMsg.created_at || new Date().toISOString(),
           receipt_status: isOwnMessage ? (newMsg.receipt_status || 'sent') : null,
+          receipt_counts: isOwnMessage ? newMsg.receipt_counts || null : null,
           attachments:
             parsedAttachments.length > 0
               ? parsedAttachments
@@ -2106,6 +2123,13 @@ export default function UserChatScreen() {
     otherMessageTime: {
       color: colors.textSecondary,
     },
+    receiptMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-end',
+      marginTop: 1,
+      gap: 4,
+    },
     receiptTick: {
       fontSize: 11,
       opacity: 0.85,
@@ -2114,6 +2138,10 @@ export default function UserChatScreen() {
     receiptTickRead: {
       color: '#7DD3FC',
       opacity: 1,
+    },
+    receiptSummary: {
+      fontSize: 10,
+      opacity: 0.85,
     },
     inputContainer: {
       flexDirection: 'row',
@@ -2429,24 +2457,57 @@ export default function UserChatScreen() {
                 {item.content}
               </Text>
             )}
-            <Text
-              style={[
-                dynamicStyles.messageTime,
-                isOwnMessage ? dynamicStyles.myMessageTime : dynamicStyles.otherMessageTime,
-              ]}
-            >
-              {formatMessageTime(item.created_at)}
-              {isOwnMessage ? (
+            {isOwnMessage ? (
+              <TouchableOpacity
+                style={dynamicStyles.receiptMetaRow}
+                onPress={() => setReceiptSheetMessageId(item.id)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  item.receipt_status === 'read'
+                    ? 'Read. Show who read this message'
+                    : item.receipt_status === 'delivered'
+                      ? 'Delivered. Show delivery details'
+                      : 'Sent. Show delivery details'
+                }
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text
+                  style={[
+                    dynamicStyles.messageTime,
+                    dynamicStyles.myMessageTime,
+                    { marginTop: 0 },
+                  ]}
+                >
+                  {formatMessageTime(item.created_at)}
+                </Text>
                 <Text
                   style={[
                     dynamicStyles.receiptTick,
+                    dynamicStyles.myMessageTime,
                     item.receipt_status === 'read' && dynamicStyles.receiptTickRead,
                   ]}
                 >
-                  {item.receipt_status === 'sent' || !item.receipt_status ? ' ✓' : ' ✓✓'}
+                  {item.receipt_status === 'sent' || !item.receipt_status ? '✓' : '✓✓'}
                 </Text>
-              ) : null}
-            </Text>
+                {item.receipt_counts &&
+                item.receipt_counts.total > 1 &&
+                item.receipt_counts.read > 0 &&
+                item.receipt_status !== 'read' ? (
+                  <Text style={[dynamicStyles.receiptSummary, dynamicStyles.myMessageTime]}>
+                    Seen by {item.receipt_counts.read}
+                  </Text>
+                ) : null}
+              </TouchableOpacity>
+            ) : (
+              <Text
+                style={[
+                  dynamicStyles.messageTime,
+                  dynamicStyles.otherMessageTime,
+                ]}
+              >
+                {formatMessageTime(item.created_at)}
+              </Text>
+            )}
           </View>
         </View>
       </View>
@@ -3145,6 +3206,14 @@ export default function UserChatScreen() {
       )}
 
       {renderChatMenuModal()}
+
+      <MessageReceiptsSheet
+        visible={receiptSheetMessageId != null}
+        chatId={selectedChat?.id ?? null}
+        messageId={receiptSheetMessageId}
+        refreshToken={receiptSheetRefreshToken}
+        onClose={() => setReceiptSheetMessageId(null)}
+      />
 
       <Modal visible={showInviteModal} animationType="slide" transparent onRequestClose={() => setShowInviteModal(false)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' }}>

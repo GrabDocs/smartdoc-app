@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { useThemeColors } from '../../../hooks/useThemeColors';
@@ -137,6 +137,80 @@ function fitWidthScript(viewWidth: number, minScale: number, reportHeight: boole
 })();`;
 }
 
+function findInjectScript(query: string, activeIndex: number) {
+  const q = JSON.stringify(query || '');
+  const active = Number.isFinite(activeIndex) ? activeIndex : 0;
+  return `
+(function(){
+  var q = ${q};
+  var active = ${active};
+  var root = document.getElementById('gd-fit');
+  if (!root) return true;
+  var marks = root.querySelectorAll('mark.gd-find-hit');
+  for (var i = 0; i < marks.length; i++) {
+    var m = marks[i];
+    var parent = m.parentNode;
+    if (!parent) continue;
+    while (m.firstChild) parent.insertBefore(m.firstChild, m);
+    parent.removeChild(m);
+    parent.normalize();
+  }
+  q = (q || '').trim();
+  if (!q) return true;
+  var needle = q.toLowerCase();
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: function(node) {
+      var p = node.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      var tag = p.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  var hits = [];
+  var node = walker.nextNode();
+  while (node) {
+    var value = node.nodeValue || '';
+    var lower = value.toLowerCase();
+    var from = 0;
+    var idx = lower.indexOf(needle, from);
+    while (idx >= 0) {
+      hits.push({ node: node, start: idx, end: idx + q.length });
+      from = idx + Math.max(q.length, 1);
+      idx = lower.indexOf(needle, from);
+    }
+    node = walker.nextNode();
+  }
+  var wrapped = 0;
+  for (var h = hits.length - 1; h >= 0; h--) {
+    try {
+      var hit = hits[h];
+      var range = document.createRange();
+      range.setStart(hit.node, hit.start);
+      range.setEnd(hit.node, hit.end);
+      var mark = document.createElement('mark');
+      mark.className = 'gd-find-hit';
+      mark.setAttribute('data-find-match', String(h));
+      range.surroundContents(mark);
+      wrapped += 1;
+    } catch (e) {}
+  }
+  var marks = root.querySelectorAll('mark.gd-find-hit');
+  for (var mi = 0; mi < marks.length; mi++) {
+    marks[mi].setAttribute('data-find-match', String(mi));
+    if (mi === active) marks[mi].classList.add('gd-find-hit-active');
+    else marks[mi].classList.remove('gd-find-hit-active');
+  }
+  var activeEl = root.querySelector('mark.gd-find-hit-active');
+  if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (window.ReactNativeWebView) {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'gd-email-find', count: marks.length || wrapped, index: active }));
+  }
+  true;
+})();`;
+}
+
 export function EmailHtmlBody({
   html,
   text,
@@ -148,6 +222,9 @@ export function EmailHtmlBody({
   fill,
   plain,
   reserveBottom = 0,
+  findQuery,
+  findActiveIndex = 0,
+  onFindResult,
 }: {
   html?: string | null;
   text?: string | null;
@@ -166,6 +243,9 @@ export function EmailHtmlBody({
   plain?: boolean;
   /** Leave room below the body (attachment chips) when maximized. */
   reserveBottom?: number;
+  findQuery?: string;
+  findActiveIndex?: number;
+  onFindResult?: (result: { count: number; index: number }) => void;
 }) {
   const colors = useThemeColors();
   const isDark = isDarkProp ?? colors.isDark;
@@ -174,9 +254,14 @@ export function EmailHtmlBody({
   const link = isDark ? '#93C5FD' : '#2563EB';
   const [boxW, setBoxW] = useState(0);
   const [contentH, setContentH] = useState(0);
+  const webRef = useRef<WebView>(null);
   useEffect(() => {
     setContentH(0);
   }, [html, text]);
+  useEffect(() => {
+    if (!webRef.current) return;
+    webRef.current.injectJavaScript(findInjectScript(findQuery || '', findActiveIndex));
+  }, [findQuery, findActiveIndex, html, text, boxW]);
   const readable = !!(expanded || fill || tall);
   // Floor only prevents pathological zero-scale; never clip wide mail for “readability”.
   const minScale = 0.22;
@@ -208,6 +293,8 @@ pre,code{white-space:pre-wrap!important;word-break:break-word!important}
 #gd-fit{display:block;width:100%;max-width:100%;vertical-align:top}
 #gd-fit .gd-quote-ellipsis{display:flex;align-items:center;justify-content:flex-start;width:32px;height:28px;margin:8px 0 2px;padding:0;border:0!important;background:transparent!important;color:${fg}!important;cursor:pointer;-webkit-appearance:none;appearance:none}
 #gd-fit .gd-quote-ellipsis svg{display:block;width:18px!important;height:18px!important;max-width:none!important;fill:${fg}!important;background:transparent!important}
+mark.gd-find-hit{background:#fef08a;color:inherit;border-radius:2px;padding:0 1px}
+mark.gd-find-hit-active{background:#fbbf24;outline:1px solid #d97706}
 </style></head><body>
 <div id="gd-fit">${inner}</div>
 <script>${fitJs}</script>
@@ -241,6 +328,7 @@ pre,code{white-space:pre-wrap!important;word-break:break-word!important}
       }}
     >
       <WebView
+        ref={webRef}
         originWhitelist={['*']}
         source={{ html: sourceHtml, baseUrl: 'https://localhost/' }}
         javaScriptEnabled
@@ -254,9 +342,13 @@ pre,code{white-space:pre-wrap!important;word-break:break-word!important}
         nestedScrollEnabled={!plain}
         bounces={!plain}
         onMessage={(e) => {
-          if (!plain) return;
           try {
             const data = JSON.parse(e.nativeEvent.data);
+            if (data?.type === 'gd-email-find') {
+              onFindResult?.({ count: Number(data.count) || 0, index: Number(data.index) || 0 });
+              return;
+            }
+            if (!plain) return;
             if (data?.type === 'gd-email-height' && data.height > 0 && data.height !== contentH) {
               setContentH(data.height);
             }

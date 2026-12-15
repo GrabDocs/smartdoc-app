@@ -234,10 +234,12 @@ export interface SignerSessionPayload {
   session_generated_at_revision?: number;
   envelope_revision?: number;
   chain?: {
+    /** Routing step (1-based). Parallel cosigners share one step. */
     position?: number;
     total?: number;
     before?: Array<{ name?: string; email?: string }>;
     after?: Array<{ name?: string; email?: string }>;
+    peers?: Array<{ name?: string; email?: string; status?: string }>;
   };
   recipient?: EnvelopeRecipient;
   field_assignments?: EnvelopeFieldAssignment[];

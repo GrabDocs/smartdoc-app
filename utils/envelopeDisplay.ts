@@ -121,6 +121,15 @@ export function recipientStatusBadge(status: string): BadgeStyle {
   );
 }
 
+/**
+ * Resend invite only for recipients whose step is active (or needs a delivery retry).
+ * ``waiting`` means a later routing step — they have not been invited yet.
+ */
+export function canResendRecipientInvite(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return status !== 'signed' && status !== 'declined' && status !== 'waiting';
+}
+
 export function envelopeSourceLabel(envelope: Envelope): string {
   const kind = envelopeSourceType(envelope);
   if (kind === 'fillable') return 'Fillable document';

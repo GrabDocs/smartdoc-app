@@ -4,7 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Image as ExpoImage } from 'expo-image';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -37,6 +37,10 @@ import AppBackButton from './AppBackButton';
 import AppHeaderTitle from './AppHeaderTitle';
 import ExplainDocumentButton from './assist/ExplainDocumentButton';
 import ClientsButton from './clients/ClientsButton';
+import TextFindBar, {
+  HighlightedPlainText,
+  countTextMatches,
+} from './findInText/TextFindBar';
 
 // Conditionally import react-native-pdf (only works in development builds, not Expo Go)
 let Pdf: any = null;
@@ -920,6 +924,9 @@ const TextDocumentViewer = ({
   const [content, setContent] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [findQuery, setFindQuery] = useState('');
+  const [findActive, setFindActive] = useState(0);
+  const scrollRef = useRef<ScrollView>(null);
   const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB limit for text files
 
   useEffect(() => {
@@ -1002,6 +1009,13 @@ const TextDocumentViewer = ({
     loadTextContent();
   }, [fileUrl, authToken]);
 
+  const body = content || '(Empty file)';
+  const matchCount = useMemo(() => countTextMatches(body, findQuery), [body, findQuery]);
+
+  useEffect(() => {
+    setFindActive((prev) => (matchCount === 0 ? 0 : Math.min(prev, matchCount - 1)));
+  }, [matchCount]);
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -1021,13 +1035,43 @@ const TextDocumentViewer = ({
   }
 
   return (
-    <ScrollView 
-      style={[styles.textContainer, { backgroundColor: colors.background }]} 
-      contentContainerStyle={styles.textContent}
-      showsVerticalScrollIndicator={true}
-    >
-      <Text style={[styles.textDocument, { color: colors.text }]} selectable={true}>{content || '(Empty file)'}</Text>
-    </ScrollView>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <TextFindBar
+        query={findQuery}
+        onQueryChange={(value) => {
+          setFindQuery(value);
+          setFindActive(0);
+        }}
+        matchCount={matchCount}
+        activeIndex={findActive}
+        onStep={(direction) => {
+          if (!matchCount) return;
+          setFindActive((prev) => (prev + direction + matchCount) % matchCount);
+        }}
+        colors={{
+          text: colors.text,
+          textSecondary: colors.textSecondary,
+          border: colors.border,
+          background: colors.background,
+          card: colors.card || colors.surface,
+          primary: colors.primary,
+        }}
+        placeholder="Find in file"
+      />
+      <ScrollView
+        ref={scrollRef}
+        style={[styles.textContainer, { backgroundColor: colors.background }]}
+        contentContainerStyle={styles.textContent}
+        showsVerticalScrollIndicator
+      >
+        <HighlightedPlainText
+          text={body}
+          query={findQuery}
+          activeIndex={findActive}
+          style={[styles.textDocument, { color: colors.text }]}
+        />
+      </ScrollView>
+    </View>
   );
 };
 

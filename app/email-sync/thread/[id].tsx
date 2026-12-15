@@ -76,6 +76,7 @@ import {
 import { AttachmentNamesRow, type AttachPreview } from '../_components/AttachmentNamesRow';
 import { formatEmailWhen, senderDisplayName } from '../_components/emailFormat';
 import { EmailHtmlBody } from '../_components/EmailHtmlBody';
+import TextFindBar, { countTextMatches } from '../../../components/findInText/TextFindBar';
 import {
   canReplyAll,
   computeReplyRecipients,
@@ -374,6 +375,9 @@ export default function EmailThreadScreen() {
   const [toneMenu, setToneMenu] = useState(false);
   const [gdOpen, setGdOpen] = useState(false);
   const [fullscreenMessage, setFullscreenMessage] = useState<EmailMessage | null>(null);
+  const [fullscreenFindQuery, setFullscreenFindQuery] = useState('');
+  const [fullscreenFindActive, setFullscreenFindActive] = useState(0);
+  const [fullscreenFindCount, setFullscreenFindCount] = useState(0);
   const [composeFullscreen, setComposeFullscreen] = useState(false);
   /** Mobile threads with 4+ messages hide the middle until this is set. */
   const [threadStackExpanded, setThreadStackExpanded] = useState(false);
@@ -459,6 +463,12 @@ export default function EmailThreadScreen() {
     setBccOpen(false);
     autoComposeRef.current = false;
   }, [threadId]);
+
+  useEffect(() => {
+    setFullscreenFindQuery('');
+    setFullscreenFindActive(0);
+    setFullscreenFindCount(0);
+  }, [fullscreenMessage?.id]);
 
   useEffect(() => {
     if (!composeFullscreen && !fullscreenMessage) return;
@@ -2025,11 +2035,42 @@ export default function EmailThreadScreen() {
 
         {fullscreenMessage ? (
           <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.isDark ? colors.background : '#F3F4F6' }}>
+            <TextFindBar
+              query={fullscreenFindQuery}
+              onQueryChange={(value) => {
+                setFullscreenFindQuery(value);
+                setFullscreenFindActive(0);
+                const plain = messagePlainBody(fullscreenMessage);
+                setFullscreenFindCount(countTextMatches(plain, value));
+              }}
+              matchCount={fullscreenFindCount}
+              activeIndex={fullscreenFindActive}
+              onStep={(direction) => {
+                if (!fullscreenFindCount) return;
+                setFullscreenFindActive(
+                  (prev) => (prev + direction + fullscreenFindCount) % fullscreenFindCount,
+                );
+              }}
+              colors={{
+                text: colors.text,
+                textSecondary: colors.textSecondary,
+                border: colors.border,
+                background: colors.background,
+                card: colors.card || colors.surface,
+                primary: colors.primary,
+              }}
+              placeholder="Find in email"
+            />
             <View style={{ flex: 1, paddingHorizontal: 12, paddingTop: 8, minHeight: 0 }}>
               <EmailHtmlBody
                 html={fullscreenMessage.body_html}
                 text={fullscreenMessage.body_text}
                 fill
+                findQuery={fullscreenFindQuery}
+                findActiveIndex={fullscreenFindActive}
+                onFindResult={(result) => {
+                  setFullscreenFindCount(result.count);
+                }}
               />
             </View>
             <View

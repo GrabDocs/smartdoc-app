@@ -142,6 +142,7 @@ export default function UnifiedSignerShell({
         position={session.chain?.position}
         total={session.chain?.total}
         isMyTurn={session.isMyTurn}
+        peerCount={session.chain?.peers?.length ?? 0}
       />
       {!session.isMyTurn ? (
         <View style={styles.banner}>

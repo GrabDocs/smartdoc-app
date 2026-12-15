@@ -159,25 +159,17 @@ export default function EnvelopeDetailScreen() {
   const isActive = envelope.status === 'sent' || envelope.status === 'in_progress';
   const statusBadge = envelopeStatusBadge(envelope.status);
 
-  const handleDeleteDraft = () => {
-    Alert.alert('Delete draft?', 'This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          setDeleting(true);
-          try {
-            await deleteEnvelopeDraft(eid);
-            invalidateEnvelopeListCache('drafts');
-            router.back();
-          } catch (e: unknown) {
-            Alert.alert('Error', e instanceof Error ? e.message : 'Could not delete');
-          } finally {
-            setDeleting(false);
-          }
-        } },
-    ]);
+  const handleDeleteDraft = async () => {
+    setDeleting(true);
+    try {
+      await deleteEnvelopeDraft(eid);
+      invalidateEnvelopeListCache('drafts');
+      router.back();
+    } catch (e: unknown) {
+      Alert.alert('Error', e instanceof Error ? e.message : 'Could not delete');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleResend = async (recipientId: number) => {
