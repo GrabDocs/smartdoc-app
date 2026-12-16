@@ -1021,12 +1021,14 @@ function DashboardScreen() {
     opacity: 0.5,
   },
   headerBadge: {
-    position: 'absolute',
-    top: -5,
-    right: -5,
+    marginLeft: 4,
     backgroundColor: '#FF3B30',
-    borderRadius: 12,
-    padding: 2,
+    borderRadius: 10,
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   headerBadgeText: {
     fontSize: 10,
@@ -1150,11 +1152,17 @@ function DashboardScreen() {
                   accessibilityLabel="Notifications"
                   accessibilityRole="button"
                 >
-                  <View style={{ position: 'relative' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <AppHeaderIcon name="notifications-outline" color="#007AFF" />
                     {stats.unreadNotifications > 0 ? (
                       <View style={dynamicStyles.headerBadge}>
-                        <Text style={dynamicStyles.headerBadgeText}>{String(stats.unreadNotifications)}</Text>
+                        <Text
+                          style={dynamicStyles.headerBadgeText}
+                          numberOfLines={1}
+                          allowFontScaling={false}
+                        >
+                          {stats.unreadNotifications > 99 ? '99+' : String(stats.unreadNotifications)}
+                        </Text>
                       </View>
                     ) : null}
                   </View>

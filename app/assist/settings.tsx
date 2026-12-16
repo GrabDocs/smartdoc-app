@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useNetworkState } from 'expo-network';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -21,9 +21,8 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import {
   archiveCursorsActive,
   archiveCursorsResumable,
-  archiveCursorKindLabel,
-  archiveCursorStatusLabel,
   archiveCursorStoppable,
+  formatArchiveCursorLine,
   assistConnectionStatusPills,
   cancelAssistArchive,
   dedupeArchiveCursorsForDisplay,
@@ -60,17 +59,18 @@ export default function AssistSettingsScreen() {
   const network = useNetworkState();
   const [status, setStatus] = useState<any>(null);
   const [progress, setProgress] = useState<any>(null);
+  const progressGen = useRef(0);
   const [offline, setOffline] = useState(false);
   const [metaReady, setMetaReady] = useState(false);
 
   const [schedulePolicy, setSchedulePolicy] = useState<'auto_when_complete' | 'confirm_always'>(
     'auto_when_complete',
   );
-  const [scheduleSms, setScheduleSms] = useState(true);
+  const [scheduleSms, setScheduleSms] = useState(false);
   const [scheduleEmail, setScheduleEmail] = useState(true);
   const [savedSchedule, setSavedSchedule] = useState<ScheduleDraft>({
     schedulePolicy: 'auto_when_complete',
-    scheduleSms: true,
+    scheduleSms: false,
     scheduleEmail: true,
   });
   const [scheduleCapture, setScheduleCapture] = useState<string | null>(null);
@@ -85,15 +85,19 @@ export default function AssistSettingsScreen() {
       const policy =
         (schedule.settings.schedule_write_policy as 'auto_when_complete' | 'confirm_always') ||
         'auto_when_complete';
-      const sms = schedule.settings.schedule_sms_enabled !== false;
+      const capture = schedule.capture_number || st?.capture_number || null;
+      const ownerPhone = schedule.settings.schedule_owner_phone || null;
+      const verified = Boolean(schedule.settings.schedule_owner_phone_verified_at);
+      const smsReady = Boolean(capture && ownerPhone && verified);
+      const sms = smsReady && schedule.settings.schedule_sms_enabled === true;
       const email = schedule.settings.schedule_email_enabled !== false;
       setSchedulePolicy(policy);
       setScheduleSms(sms);
       setScheduleEmail(email);
       setSavedSchedule({ schedulePolicy: policy, scheduleSms: sms, scheduleEmail: email });
-      setScheduleCapture(schedule.capture_number || st?.capture_number || null);
-      setScheduleOwnerPhone(schedule.settings.schedule_owner_phone || null);
-      setSchedulePhoneVerified(Boolean(schedule.settings.schedule_owner_phone_verified_at));
+      setScheduleCapture(capture);
+      setScheduleOwnerPhone(ownerPhone);
+      setSchedulePhoneVerified(verified);
     } else {
       setScheduleCapture(st?.capture_number || null);
     }
@@ -133,13 +137,14 @@ export default function AssistSettingsScreen() {
     }
 
     try {
+      const gen = progressGen.current;
       const [st, prog, schedule] = await Promise.all([
         getAssistStatus(),
         getArchiveProgress().catch(() => null),
         getAssistScheduleSettings().catch(() => null),
       ]);
       setStatus(st);
-      if (prog) setProgress(prog);
+      if (prog && gen === progressGen.current) setProgress(prog);
       setOffline(false);
       applyScheduleFromServer(schedule, st);
       const ws =
@@ -164,6 +169,9 @@ export default function AssistSettingsScreen() {
     }
   }, [network.isConnected, offline, loadSettings]);
 
+  const smsSchedulingReady = Boolean(
+    scheduleCapture && scheduleOwnerPhone && schedulePhoneVerified,
+  );
   const setupCompleted = Boolean(status?.setup_completed);
   const cursors = dedupeArchiveCursorsForDisplay(progress?.cursors || status?.cursors || []);
   const syncActive = archiveCursorsActive(cursors);
@@ -183,8 +191,11 @@ export default function AssistSettingsScreen() {
   useEffect(() => {
     if (!setupCompleted || (!syncActive && !syncResumable)) return undefined;
     const timer = setInterval(() => {
+      const gen = progressGen.current;
       void getArchiveProgress()
-        .then(setProgress)
+        .then((prog) => {
+          if (gen === progressGen.current) setProgress(prog);
+        })
         .catch(() => undefined);
     }, 5000);
     return () => clearInterval(timer);
@@ -404,21 +415,14 @@ export default function AssistSettingsScreen() {
                 <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 4 }}>
                   {group.label}
                 </Text>
-                {group.cursors.map((c: any, i: number) => {
-                  const imported = Number(c.messages_imported || 0);
-                  const statusLabel = archiveCursorStatusLabel(c);
-                  return (
+                {group.cursors.map((c: any, i: number) => (
                     <Text
                       key={c.id || `${group.label}-${i}`}
                       style={{ color: colors.textSecondary, marginBottom: 2, marginLeft: 4 }}
                     >
-                      {archiveCursorKindLabel(c.cursor_kind)} · {statusLabel}
-                      {imported > 0 || c.cursor_kind === 'backfill'
-                        ? ` · ${imported} messages`
-                        : ''}
+                      {formatArchiveCursorLine(c)}
                     </Text>
-                  );
-                })}
+                ))}
               </View>
             ))}
             {cursors.some((c: any) => archiveCursorStoppable(c)) ? (
@@ -433,10 +437,25 @@ export default function AssistSettingsScreen() {
                       {
                         text: 'Stop until resume',
                         style: 'destructive',
-                        onPress: () =>
+                        onPress: () => {
+                          progressGen.current += 1;
+                          const gen = progressGen.current;
+                          setProgress((prev: any) => ({
+                            ...(prev || {}),
+                            cursors: (prev?.cursors || status?.cursors || []).map((c: any) =>
+                              archiveCursorStoppable(c) ? { ...c, status: 'cancelled' } : c,
+                            ),
+                          }));
                           void cancelAssistArchive()
-                            .then(() => getArchiveProgress().then(setProgress))
-                            .catch(() => Alert.alert('Archive', 'Could not stop archive')),
+                            .then(() => {
+                              Alert.alert('Archive', 'Archive stopped until you resume.');
+                              return getArchiveProgress().catch(() => null);
+                            })
+                            .then((prog) => {
+                              if (prog && gen === progressGen.current) setProgress(prog);
+                            })
+                            .catch(() => Alert.alert('Archive', 'Could not stop archive'));
+                        },
                       },
                     ],
                   )
@@ -448,12 +467,17 @@ export default function AssistSettingsScreen() {
             {cursors.some((c: any) => RESUMABLE_ARCHIVE.has(c.status)) ? (
               <TouchableOpacity
                 style={[styles.btn, { backgroundColor: '#0369A1', marginTop: 8 }]}
-                onPress={() =>
+                onPress={() => {
+                  progressGen.current += 1;
+                  const gen = progressGen.current;
                   void resumeAssistArchive()
-                    .then(() => getArchiveProgress().then(setProgress))
-                    .then(() => Alert.alert('Archive', 'Resume requested.'))
-                    .catch(() => Alert.alert('Archive', 'Could not resume'))
-                }
+                    .then(() => getArchiveProgress())
+                    .then((prog) => {
+                      if (gen === progressGen.current) setProgress(prog);
+                      Alert.alert('Archive', 'Resume requested.');
+                    })
+                    .catch(() => Alert.alert('Archive', 'Could not resume'));
+                }}
               >
                 <Text style={{ color: '#fff', fontWeight: '700' }}>Resume archive</Text>
               </TouchableOpacity>
@@ -531,11 +555,13 @@ export default function AssistSettingsScreen() {
           Only your verified account phone can text Assist to schedule. Change that number in Settings
           → Profile → Phone.
         </Text>
-        <Text style={{ color: colors.text, marginBottom: 8, fontFamily: 'monospace' }}>
-          {scheduleOwnerPhone && schedulePhoneVerified
-            ? scheduleOwnerPhone
-            : 'No verified schedule phone yet'}
-        </Text>
+        {scheduleOwnerPhone && schedulePhoneVerified ? (
+          <Text style={{ color: colors.text, marginBottom: 8, fontFamily: 'monospace' }}>
+            {scheduleOwnerPhone}
+          </Text>
+        ) : (
+          <Text style={{ color: '#B45309', marginBottom: 8 }}>No verified schedule phone yet</Text>
+        )}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           <TouchableOpacity
             style={[styles.btn, { backgroundColor: '#64748B', paddingVertical: 8, paddingHorizontal: 12 }]}
@@ -554,7 +580,9 @@ export default function AssistSettingsScreen() {
                           const saved = res?.settings || {};
                           setScheduleOwnerPhone(saved.schedule_owner_phone || null);
                           setSchedulePhoneVerified(Boolean(saved.schedule_owner_phone_verified_at));
-                          const sms = saved.schedule_sms_enabled !== false;
+                          const sms =
+                            Boolean(scheduleCapture && saved.schedule_owner_phone && saved.schedule_owner_phone_verified_at) &&
+                            saved.schedule_sms_enabled === true;
                           setScheduleSms(sms);
                           setSavedSchedule((prev) => ({ ...prev, scheduleSms: sms }));
                           Alert.alert(
@@ -583,7 +611,9 @@ export default function AssistSettingsScreen() {
                   const saved = res?.settings || {};
                   setScheduleOwnerPhone(saved.schedule_owner_phone || null);
                   setSchedulePhoneVerified(Boolean(saved.schedule_owner_phone_verified_at));
-                  const sms = saved.schedule_sms_enabled !== false;
+                  const sms =
+                    Boolean(scheduleCapture && saved.schedule_owner_phone && saved.schedule_owner_phone_verified_at) &&
+                    saved.schedule_sms_enabled === true;
                   setScheduleSms(sms);
                   setSavedSchedule((prev) => ({ ...prev, scheduleSms: sms }));
                   Alert.alert('Schedule phone', 'Restored verified account phone for SMS.');
@@ -605,11 +635,14 @@ export default function AssistSettingsScreen() {
         <View style={[styles.rowBetween, { marginBottom: 10 }]}>
           <Text style={{ color: colors.text, flex: 1, paddingRight: 12 }}>SMS scheduling</Text>
           <Switch
-            value={scheduleSms}
-            onValueChange={setScheduleSms}
+            value={smsSchedulingReady && scheduleSms}
+            onValueChange={(next) => {
+              if (smsSchedulingReady) setScheduleSms(next);
+            }}
+            disabled={!smsSchedulingReady}
             trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
             ios_backgroundColor={colors.switchTrackOff}
-            thumbColor={colors.switchThumbAndroid(scheduleSms)}
+            thumbColor={colors.switchThumbAndroid(smsSchedulingReady && scheduleSms)}
           />
         </View>
         <View style={[styles.rowBetween, { marginBottom: 12 }]}>
@@ -657,7 +690,7 @@ export default function AssistSettingsScreen() {
           onPress={() =>
             void saveAssistScheduleSettings({
               schedule_write_policy: schedulePolicy,
-              schedule_sms_enabled: scheduleSms,
+              schedule_sms_enabled: smsSchedulingReady && scheduleSms,
               schedule_email_enabled: scheduleEmail,
             })
               .then((res: any) => {
@@ -794,7 +827,7 @@ export default function AssistSettingsScreen() {
             onPress={() =>
               void saveAssistScheduleSettings({
                 schedule_write_policy: schedulePolicy,
-                schedule_sms_enabled: scheduleSms,
+                schedule_sms_enabled: smsSchedulingReady && scheduleSms,
                 schedule_email_enabled: scheduleEmail,
               })
                 .then((res: any) => {

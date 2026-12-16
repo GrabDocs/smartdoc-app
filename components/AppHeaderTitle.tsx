@@ -17,6 +17,8 @@ type AppHeaderTitleProps = Omit<TextProps, 'children'> & {
   fill?: boolean;
   /** When false, long titles ellipsize instead of shrinking into neighboring actions. */
   shrink?: boolean;
+  /** Sheet titles can wrap at large accessibility font sizes. Default stays one line. */
+  numberOfLines?: number;
 };
 
 /**
@@ -28,6 +30,7 @@ export default function AppHeaderTitle({
   size = APP_HEADER_TITLE_SIZE,
   fill = true,
   shrink = true,
+  numberOfLines = 1,
   ...rest
 }: AppHeaderTitleProps) {
   const colors = useThemeColors();
@@ -45,8 +48,8 @@ export default function AppHeaderTitle({
         style,
         styles.alignLeft, // always left like Email Sync (overrides accidental center)
       ]}
-      numberOfLines={1}
-      adjustsFontSizeToFit={allowScale}
+      numberOfLines={numberOfLines}
+      adjustsFontSizeToFit={allowScale && numberOfLines === 1}
       minimumFontScale={0.72}
       ellipsizeMode="tail"
       allowFontScaling

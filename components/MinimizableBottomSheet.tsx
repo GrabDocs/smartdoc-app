@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BackHandler,
   Keyboard,
+  PixelRatio,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -228,8 +230,12 @@ export default function MinimizableBottomSheet({
     onClose: handleClose,
   };
 
+  const fontScale = Math.max(1, PixelRatio.getFontScale() || 1);
+  const sheetTitleLineHeight = Math.ceil(26 * fontScale);
+  const sheetSubtitleLineHeight = Math.ceil(18 * fontScale);
+
   const defaultHeader = (
-    <View style={styles.header}>
+    <View style={[styles.header, { paddingTop: Math.ceil(12 * Math.min(fontScale, 1.4)) }]}>
       {/* Title-only expand tap when minimized — keep actions outside so close isn't nested. */}
       <Pressable
         style={styles.headerLeft}
@@ -240,11 +246,29 @@ export default function MinimizableBottomSheet({
       >
         {title ? (
           <View style={styles.headerTitles}>
-            <AppHeaderTitle fill={false} shrink={false} size={18} style={styles.sheetTitle}>
+            <AppHeaderTitle
+              fill={false}
+              shrink={false}
+              size={18}
+              numberOfLines={2}
+              style={[
+                styles.sheetTitle,
+                {
+                  lineHeight: sheetTitleLineHeight,
+                  includeFontPadding: Platform.OS === 'android',
+                },
+              ]}
+            >
               {truncateAppHeaderTitle(title)}
             </AppHeaderTitle>
             {(minimized ? minimizedSubtitle : subtitle) ? (
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.subtitle,
+                  { color: colors.textSecondary, lineHeight: sheetSubtitleLineHeight },
+                ]}
+                numberOfLines={2}
+              >
                 {minimized ? minimizedSubtitle : subtitle}
               </Text>
             ) : null}
@@ -431,10 +455,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerLeft: { flex: 1, minWidth: 0 },
-  headerTitles: { flex: 1, minWidth: 0, paddingTop: 2 },
-  sheetTitle: { lineHeight: 24, includeFontPadding: false },
+  headerTitles: { flex: 1, minWidth: 0, paddingTop: 4, paddingBottom: 2 },
+  sheetTitle: { includeFontPadding: true },
   title: { fontSize: 17, fontWeight: '600' },
-  subtitle: { fontSize: 12, marginTop: 4, lineHeight: 16 },
+  subtitle: { fontSize: 12, marginTop: 6 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   headerActionBtn: { padding: 6 },
   bodyHost: { flex: 1 },

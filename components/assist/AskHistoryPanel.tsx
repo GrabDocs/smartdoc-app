@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -8,6 +8,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { API_BASE_URL } from '../../constants/Config';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -19,6 +20,7 @@ import {
   listAssistAskThreads,
   type AssistAskThread,
 } from '../../services/assistApi';
+import { isNetworkError } from '../../utils/networkErrors';
 import GeneralFileViewerModal from '../GeneralFileViewerModal';
 import MinimizableBottomSheet from '../MinimizableBottomSheet';
 import AssistSourceSheet, { type AssistSourceContent } from './AssistSourceSheet';
@@ -36,6 +38,23 @@ type Turn = {
   citations: any[];
   note: string;
 };
+
+function askFailureMessage(e: any): string {
+  const status = e?.response?.status;
+  if (status === 402) return 'Not enough credits to Ask right now.';
+  if (e?.code === 'ECONNABORTED' || /timeout/i.test(String(e?.message || ''))) {
+    return 'Ask took too long. Try again.';
+  }
+  if (isNetworkError(e) || (!e?.response && (e?.request || e?.code === 'ERR_NETWORK'))) {
+    return 'No connection. Connect to the internet and try again.';
+  }
+  return (
+    e?.response?.data?.answer ||
+    e?.response?.data?.message ||
+    e?.response?.data?.error ||
+    'Ask could not be completed. Try again.'
+  );
+}
 
 function citationLabel(c: any): string {
   if (c.kind === 'calendar') {
@@ -65,9 +84,13 @@ function messagesToTurns(
 export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props) {
   const router = useRouter();
   const colors = useThemeColors();
+  const { width, height } = useWindowDimensions();
+  const landscape = width > height;
+  const scrollRef = useRef<ScrollView>(null);
 
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
+  const [askError, setAskError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [threadId, setThreadId] = useState<number | null>(null);
   const [threads, setThreads] = useState<AssistAskThread[]>([]);
@@ -89,6 +112,7 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
   useEffect(() => {
     if (!visible) return;
     setQ('');
+    setAskError('');
     setTurns([]);
     setThreadId(null);
     setSource(null);
@@ -99,6 +123,7 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
 
   const startNew = () => {
     setQ('');
+    setAskError('');
     setTurns([]);
     setThreadId(null);
     refreshThreads();
@@ -109,6 +134,7 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
       const res = await getAssistAskThread(id, ownerUserId);
       setTurns(messagesToTurns(res?.messages || []));
       setThreadId(id);
+      setAskError('');
     } catch {
       setTurns([]);
       setThreadId(null);
@@ -119,10 +145,15 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
     const question = q.trim();
     if (!question) return;
     setLoading(true);
+    setAskError('');
     try {
       const res = await askAssist(question, ownerUserId, threadId);
       // No Sources when Ask failed (e.g. out of credits) or returned no usable answer.
       const showSources = res?.ok !== false && Boolean(res?.answer) && !res?.error;
+      if (res?.ok === false || res?.error || !res?.answer) {
+        setAskError(res?.answer || res?.message || 'Ask could not be completed. Try again.');
+        return;
+      }
       setTurns((prev) => [
         ...prev,
         {
@@ -135,23 +166,18 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
       if (res?.chat_history_id) setThreadId(Number(res.chat_history_id));
       setQ('');
     } catch (e: any) {
-      setTurns((prev) => [
-        ...prev,
-        {
-          question,
-          answer:
-            e?.response?.data?.answer ||
-            e?.response?.data?.error ||
-            (e?.response?.status === 402 ? 'Not enough credits to Ask right now.' : null) ||
-            'Ask failed',
-          citations: [],
-          note: '',
-        },
-      ]);
+      setAskError(askFailureMessage(e));
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (turns.length === 0) return;
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+  }, [turns.length, loading]);
 
   const openCitation = (c: any) => {
     void (async () => {
@@ -201,81 +227,100 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
         heightRatio={0.9}
         minimizable={false}
       >
-        <ScrollView
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }}
-          keyboardShouldPersistTaps="handled"
-        >
-          {turns.length === 0 && threads.length > 0 && (
-            <View style={{ marginBottom: 12 }}>
-              <Text style={{ fontWeight: '700', color: colors.text, marginBottom: 6 }}>Recent</Text>
-              {threads.slice(0, 8).map((t) => (
-                <TouchableOpacity key={t.id} onPress={() => void openThread(t.id)}>
-                  <Text numberOfLines={1} style={{ color: '#0284C7', fontSize: 13, marginBottom: 6 }}>
-                    {t.title || t.last_message_preview || 'Question'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-
-          {turns.map((t, idx) => (
-            <View
-              key={idx}
-              style={[styles.answer, { borderColor: colors.border, backgroundColor: colors.background }]}
-            >
-              <Text style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 8 }}>{t.question}</Text>
-              {!!t.answer && (
-                <MarkdownPlainText
-                  text={t.answer}
-                  style={{ color: colors.text, fontSize: 15, lineHeight: 22 }}
-                />
-              )}
-              {!!t.note && (
-                <Text style={{ color: colors.textSecondary, marginTop: 12, fontSize: 12 }}>{t.note}</Text>
-              )}
-              {t.citations.length > 0 && (
-                <View style={{ marginTop: 12 }}>
-                  <Text style={{ fontWeight: '700', color: colors.text, marginBottom: 6 }}>Sources</Text>
-                  {t.citations.map((c, i) =>
-                    c.kind === 'calendar' ? (
-                      <Text key={i} style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>
-                        {citationLabel(c)}
-                      </Text>
-                    ) : (
-                      <TouchableOpacity key={i} onPress={() => openCitation(c)}>
-                        <Text style={{ color: '#0284C7', fontSize: 12, marginBottom: 4 }}>{citationLabel(c)}</Text>
-                      </TouchableOpacity>
-                    ),
-                  )}
-                </View>
-              )}
-            </View>
-          ))}
-
-          <TextInput
-            value={q}
-            onChangeText={setQ}
-            placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about emails, attachments, calls, or meetings…'}
-            placeholderTextColor={colors.textSecondary}
-            style={[
-              styles.input,
-              { color: colors.text, borderColor: colors.border, backgroundColor: colors.background },
-            ]}
-            multiline
-          />
-          <TouchableOpacity
-            style={[styles.btn, (!q.trim() || loading) && { opacity: 0.6 }]}
-            onPress={() => void run()}
-            disabled={loading || !q.trim()}
+        <View style={styles.sheetBody}>
+          <ScrollView
+            ref={scrollRef}
+            style={styles.scroll}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12 }}
+            keyboardShouldPersistTaps="handled"
           >
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Ask</Text>}
-          </TouchableOpacity>
-          {turns.length > 0 && !loading && (
-            <TouchableOpacity onPress={startNew} style={{ alignItems: 'center', paddingVertical: 6 }}>
-              <Text style={{ color: '#0284C7', fontWeight: '600' }}>New question</Text>
+            {turns.length === 0 && threads.length > 0 && (
+              <View style={{ marginBottom: 12 }}>
+                <Text style={{ fontWeight: '700', color: colors.text, marginBottom: 6 }}>Recent</Text>
+                {threads.slice(0, 8).map((t) => (
+                  <TouchableOpacity key={t.id} onPress={() => void openThread(t.id)}>
+                    <Text numberOfLines={1} style={{ color: '#0284C7', fontSize: 13, marginBottom: 6 }}>
+                      {t.title || t.last_message_preview || 'Question'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {turns.map((t, idx) => (
+              <View
+                key={idx}
+                style={[styles.answer, { borderColor: colors.border, backgroundColor: colors.background }]}
+              >
+                <Text style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 8 }}>{t.question}</Text>
+                {!!t.answer && (
+                  <MarkdownPlainText
+                    text={t.answer}
+                    style={{ color: colors.text, fontSize: 15, lineHeight: 22 }}
+                  />
+                )}
+                {!!t.note && (
+                  <Text style={{ color: colors.textSecondary, marginTop: 12, fontSize: 12 }}>{t.note}</Text>
+                )}
+                {t.citations.length > 0 && (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={{ fontWeight: '700', color: colors.text, marginBottom: 6 }}>Sources</Text>
+                    {t.citations.map((c, i) =>
+                      c.kind === 'calendar' ? (
+                        <Text key={i} style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>
+                          {citationLabel(c)}
+                        </Text>
+                      ) : (
+                        <TouchableOpacity key={i} onPress={() => openCitation(c)}>
+                          <Text style={{ color: '#0284C7', fontSize: 12, marginBottom: 4 }}>{citationLabel(c)}</Text>
+                        </TouchableOpacity>
+                      ),
+                    )}
+                  </View>
+                )}
+              </View>
+            ))}
+          </ScrollView>
+
+          <View style={styles.composer}>
+            {!!askError && (
+              <View style={[styles.answer, { borderColor: colors.border, backgroundColor: colors.background }]}>
+                <Text style={{ color: colors.text, fontSize: 14, marginBottom: 8 }}>{askError}</Text>
+                <TouchableOpacity onPress={() => void run()} disabled={loading || !q.trim()}>
+                  <Text style={{ color: '#0284C7', fontWeight: '700' }}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about emails, attachments, calls, or meetings…'}
+              placeholderTextColor={colors.textSecondary}
+              style={[
+                styles.input,
+                landscape && styles.inputLandscape,
+                { color: colors.text, borderColor: colors.border, backgroundColor: colors.background },
+              ]}
+              multiline
+            />
+            <TouchableOpacity
+              style={[styles.btn, (!q.trim() || loading) && { opacity: 0.6 }]}
+              onPress={() => void run()}
+              disabled={loading || !q.trim()}
+            >
+              {loading ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.btnText}>{askError ? 'Retry' : 'Ask'}</Text>
+              )}
             </TouchableOpacity>
-          )}
-        </ScrollView>
+            {turns.length > 0 && !loading && (
+              <TouchableOpacity onPress={startNew} style={{ alignItems: 'center', paddingVertical: 6 }}>
+                <Text style={{ color: '#0284C7', fontWeight: '600' }}>New question</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
       </MinimizableBottomSheet>
 
       <AssistSourceSheet
@@ -297,6 +342,9 @@ export default function AskHistoryPanel({ visible, onClose, ownerUserId }: Props
 }
 
 const styles = StyleSheet.create({
+  sheetBody: { flex: 1 },
+  scroll: { flex: 1 },
+  composer: { flexShrink: 0, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 },
   input: {
     minHeight: 90,
     borderWidth: 1,
@@ -305,12 +353,16 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     marginBottom: 12,
   },
+  inputLandscape: {
+    minHeight: 56,
+    marginBottom: 8,
+  },
   btn: {
     backgroundColor: '#0284C7',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 8,
   },
   btnText: { color: '#fff', fontWeight: '700' },
   answer: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 12 },

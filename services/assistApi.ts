@@ -102,11 +102,15 @@ export async function getBriefItemSource(itemId: number, ownerUserId?: number) {
 }
 
 export async function askAssist(question: string, ownerUserId?: number, chatHistoryId?: number | null) {
-  const res = await client().post(`${BASE}/ask`, {
-    question,
-    owner_user_id: ownerUserId,
-    ...(chatHistoryId ? { chat_history_id: chatHistoryId } : {}),
-  });
+  const res = await client().post(
+    `${BASE}/ask`,
+    {
+      question,
+      owner_user_id: ownerUserId,
+      ...(chatHistoryId ? { chat_history_id: chatHistoryId } : {}),
+    },
+    { timeout: 90000 },
+  );
   return res.data;
 }
 
@@ -213,7 +217,24 @@ export type AssistArchiveCursor = {
   account_name?: string | null;
   last_error?: string | null;
   updated_at?: string | null;
+  stalled?: boolean;
+  usage_by_category?: Record<string, unknown> | null;
 };
+
+const ARCHIVE_BACKFILL_STALL_MS = 15 * 60 * 1000;
+
+export function archiveCursorStalled(cursor: AssistArchiveCursor | undefined | null): boolean {
+  if (!cursor) return false;
+  if (cursor.stalled) return true;
+  if (String(cursor.cursor_kind || '') !== 'backfill' || String(cursor.status || '') !== 'running') {
+    return false;
+  }
+  const err = String(cursor.last_error || '').toLowerCase();
+  if (err.includes('not making progress') || err.includes('stuck')) return true;
+  const updated = Date.parse(String(cursor.updated_at || ''));
+  if (!Number.isFinite(updated)) return false;
+  return Date.now() - updated >= ARCHIVE_BACKFILL_STALL_MS;
+}
 
 export function archiveCursorKindLabel(kind?: string): string {
   if (kind === 'backfill') return 'Historical import';
@@ -227,7 +248,10 @@ export function archiveCursorStatusLabel(cursor: AssistArchiveCursor): string {
   if (status === 'synced') {
     return cursor?.cursor_kind === 'incremental' ? 'Up to date' : 'Finished';
   }
-  if (status === 'running') return cursor?.cursor_kind === 'incremental' ? 'Syncing' : 'Importing';
+  if (status === 'running') {
+    if (cursor?.cursor_kind === 'backfill' && archiveCursorStalled(cursor)) return 'Stuck';
+    return cursor?.cursor_kind === 'incremental' ? 'Syncing' : 'Importing';
+  }
   if (status === 'paused_credits') return 'Paused — out of credits';
   if (status === 'paused_quota') return 'Paused — quota';
   if (status === 'paused_disconnected') return 'Paused — mailbox disconnected';
@@ -238,6 +262,7 @@ export function archiveCursorStatusLabel(cursor: AssistArchiveCursor): string {
 }
 
 export function formatArchiveCursorLine(cursor: AssistArchiveCursor): string {
+  const mailbox = String(cursor?.mailbox_label || cursor?.account_name || '').trim();
   const kind = archiveCursorKindLabel(cursor?.cursor_kind);
   const status = archiveCursorStatusLabel(cursor);
   const imported = Number(cursor?.messages_imported || 0);
@@ -247,7 +272,8 @@ export function formatArchiveCursorLine(cursor: AssistArchiveCursor): string {
         ? ` · ${imported} messages`
         : ''
       : ` · ${imported} messages`;
-  return `${kind} · ${status}${count}`;
+  const line = `${kind} · ${status}${count}`;
+  return mailbox ? `${mailbox} · ${line}` : line;
 }
 
 export type AssistConnectionPill = {
@@ -371,6 +397,11 @@ export function summarizeArchiveSync(cursors: AssistArchiveCursor[] | undefined 
     const mailbox = pausedBackfill.mailbox_label || 'Mailbox';
     const status = archiveCursorStatusLabel(pausedBackfill).toLowerCase();
     return `${mailbox} archive is ${status} · imported ${Number(pausedBackfill.messages_imported || 0)}. Resume from Settings when ready.`;
+  }
+  const stalledBackfill = backfills.find((c) => c.status === 'running' && archiveCursorStalled(c));
+  if (stalledBackfill) {
+    const mailbox = stalledBackfill.mailbox_label || 'Mailbox';
+    return `${mailbox} historical import looks stuck at ${Number(stalledBackfill.messages_imported || 0)}. Open Settings to retry or stop.`;
   }
   const activeBackfill = backfills.find((c) => c.status === 'running');
   if (activeBackfill) {

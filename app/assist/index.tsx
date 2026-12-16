@@ -29,6 +29,7 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import {
   addBriefItemToCalendar,
+  archiveCursorStalled,
   archiveCursorsActive,
   generateTodayBrief,
   getBriefItemSource,
@@ -135,6 +136,24 @@ function dueInputValue(due?: string | null): string {
   }
 }
 
+const ASSIST_TITLE_MAX_LENGTH = 300;
+
+function isValidAssistDueDate(value: string): boolean {
+  const text = value.trim();
+  if (!text) return true;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 export default function AssistTodayScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ owner_user_id?: string; ask?: string }>();
@@ -147,6 +166,7 @@ export default function AssistTodayScreen() {
   const [mailboxIssue, setMailboxIssue] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [syncActive, setSyncActive] = useState(false);
+  const [syncStalled, setSyncStalled] = useState(false);
   const [setupCompleted, setSetupCompleted] = useState(true);
   const [canGenerateBrief, setCanGenerateBrief] = useState(false);
   const [canRegenerateBrief, setCanRegenerateBrief] = useState(false);
@@ -178,6 +198,7 @@ export default function AssistTodayScreen() {
   const [editTitle, setEditTitle] = useState('');
   const [editDetail, setEditDetail] = useState('');
   const [editDue, setEditDue] = useState('');
+  const [editDueError, setEditDueError] = useState('');
   const [calendarItem, setCalendarItem] = useState<AssistBriefItem | null>(null);
   const [calStart, setCalStart] = useState(() => suggestedCalendarStart());
   const [calEnd, setCalEnd] = useState(() => {
@@ -215,6 +236,7 @@ export default function AssistTodayScreen() {
     );
     setSyncStatus(summarizeArchiveSync(cursors));
     setSyncActive(archiveCursorsActive(cursors));
+    setSyncStalled((cursors || []).some((c: any) => archiveCursorStalled(c)));
     setSetupCompleted(Boolean(brief?.setup_completed));
     setCallsEnabled(Boolean(brief?.calls_enabled));
     setCanGenerateBrief(Boolean(brief?.can_generate) && !brief?.brief);
@@ -263,6 +285,7 @@ export default function AssistTodayScreen() {
         return;
       }
       await loadBrief();
+      Alert.alert('Daily Brief', 'Brief updated.');
     } catch (e: any) {
       Alert.alert('Daily Brief', briefGenerateErrorMessage(e));
     } finally {
@@ -331,8 +354,13 @@ export default function AssistTodayScreen() {
       await patchBriefItem(item.id, { status: 'done' }, ownerId);
       removeFromSectionPanel(item.id);
       await loadBrief();
-    } catch {
-      /* ignore */
+    } catch (e: any) {
+      Alert.alert(
+        'Assist',
+        isNetworkError(e)
+          ? 'No connection. Connect to the internet and try again.'
+          : 'Could not check off this item.',
+      );
     }
   };
 
@@ -415,6 +443,7 @@ export default function AssistTodayScreen() {
     setEditTitle(item.title);
     setEditDetail(item.detail || '');
     setEditDue(dueInputValue(item.due_at));
+    setEditDueError('');
   };
 
   const openCalPicker = (which: 'start' | 'end') => {
@@ -490,28 +519,44 @@ export default function AssistTodayScreen() {
 
   const saveEdit = async () => {
     if (!editing) return;
-    if (!editTitle.trim()) {
+    const title = editTitle.trim();
+    if (!title) {
       Alert.alert('Edit item', 'Title is required.');
       return;
     }
+    if (title.length > ASSIST_TITLE_MAX_LENGTH) {
+      Alert.alert('Edit item', `Title can be at most ${ASSIST_TITLE_MAX_LENGTH} characters.`);
+      return;
+    }
+    const due = editDue.trim();
+    if (due && !isValidAssistDueDate(due)) {
+      setEditDueError('Enter a valid date.');
+      Alert.alert('Edit item', 'Enter a valid date.');
+      return;
+    }
+    setEditDueError('');
     try {
       await patchBriefItem(
         editing.id,
         {
-          title: editTitle.trim(),
+          title,
           detail: editDetail,
-          due_at: editDue.trim() ? editDue.trim() : null,
+          due_at: due ? due : null,
         },
         ownerId,
       );
       setEditing(null);
       await loadBrief();
     } catch (e: any) {
+      const code = e?.response?.data?.error;
       const msg =
         e?.response?.data?.message ||
-        (e?.response?.data?.error === 'title_required' ? 'Title is required.' : null) ||
+        (code === 'title_required' ? 'Title is required.' : null) ||
+        (code === 'title_too_long' ? 'Title can be at most 300 characters.' : null) ||
+        (code === 'invalid_due_at' ? 'Enter a valid date.' : null) ||
         'Could not save the edit.';
-      Alert.alert('Assist', msg);
+      if (code === 'invalid_due_at') setEditDueError('Enter a valid date.');
+      Alert.alert(code === 'invalid_due_at' ? 'Edit item' : 'Assist', msg);
     }
   };
 
@@ -712,49 +757,65 @@ export default function AssistTodayScreen() {
             <View
               style={{
                 backgroundColor: colors.isDark
-                  ? syncActive
-                    ? '#082F49'
-                    : '#022C22'
-                  : syncActive
-                    ? '#F0F9FF'
-                    : '#ECFDF5',
+                  ? syncStalled
+                    ? '#451A03'
+                    : syncActive
+                      ? '#082F49'
+                      : '#022C22'
+                  : syncStalled
+                    ? '#FFFBEB'
+                    : syncActive
+                      ? '#F0F9FF'
+                      : '#ECFDF5',
                 borderRadius: 12,
                 padding: 12,
                 marginBottom: 12,
                 borderWidth: 1,
                 borderColor: colors.isDark
-                  ? syncActive
-                    ? '#075985'
-                    : '#065F46'
-                  : syncActive
-                    ? '#BAE6FD'
-                    : '#A7F3D0',
+                  ? syncStalled
+                    ? '#92400E'
+                    : syncActive
+                      ? '#075985'
+                      : '#065F46'
+                  : syncStalled
+                    ? '#FCD34D'
+                    : syncActive
+                      ? '#BAE6FD'
+                      : '#A7F3D0',
               }}
             >
               <Text
                 style={{
                   color: colors.isDark
-                    ? syncActive
-                      ? '#E0F2FE'
-                      : '#D1FAE5'
-                    : syncActive
-                      ? '#0C4A6E'
-                      : '#064E3B',
+                    ? syncStalled
+                      ? '#FEF3C7'
+                      : syncActive
+                        ? '#E0F2FE'
+                        : '#D1FAE5'
+                    : syncStalled
+                      ? '#92400E'
+                      : syncActive
+                        ? '#0C4A6E'
+                        : '#064E3B',
                   fontWeight: '700',
                   marginBottom: 4,
                 }}
               >
-                {syncActive ? 'Syncing mailbox' : 'Mailbox connected'}
+                {syncStalled ? 'Historical import stuck' : syncActive ? 'Syncing mailbox' : 'Mailbox connected'}
               </Text>
               <Text
                 style={{
                   color: colors.isDark
-                    ? syncActive
-                      ? '#BAE6FD'
-                      : '#A7F3D0'
-                    : syncActive
-                      ? '#0369A1'
-                      : '#065F46',
+                    ? syncStalled
+                      ? '#FEF3C7'
+                      : syncActive
+                        ? '#BAE6FD'
+                        : '#A7F3D0'
+                    : syncStalled
+                      ? '#92400E'
+                      : syncActive
+                        ? '#0369A1'
+                        : '#065F46',
                   fontSize: 13,
                 }}
               >
@@ -926,7 +987,10 @@ export default function AssistTodayScreen() {
 
       <MinimizableBottomSheet
         visible={Boolean(editing)}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setEditDueError('');
+        }}
         title="Edit item"
         subtitle="Updates this Assist follow-up only. The source email is unchanged."
         heightRatio={0.72}
@@ -936,11 +1000,15 @@ export default function AssistTodayScreen() {
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Title</Text>
           <TextInput
             value={editTitle}
-            onChangeText={setEditTitle}
+            onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
+            maxLength={ASSIST_TITLE_MAX_LENGTH}
             placeholder="Title"
             placeholderTextColor={colors.textSecondary}
             style={[styles.editInput, { color: colors.text, borderColor: colors.border }]}
           />
+          <Text style={{ color: colors.textSecondary, fontSize: 11, marginBottom: 8 }}>
+            {editTitle.length}/{ASSIST_TITLE_MAX_LENGTH}
+          </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Notes</Text>
           <TextInput
             value={editDetail}
@@ -953,13 +1021,22 @@ export default function AssistTodayScreen() {
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Due date</Text>
           <TextInput
             value={editDue}
-            onChangeText={setEditDue}
+            onChangeText={(value) => {
+              setEditDue(value);
+              if (editDueError) setEditDueError('');
+            }}
             placeholder="YYYY-MM-DD or leave blank"
             placeholderTextColor={colors.textSecondary}
             accessibilityLabel="Due date"
             accessibilityHint="Optional due date for this follow-up. Used as the suggested start when you add it to calendar."
-            style={[styles.editInput, { color: colors.text, borderColor: colors.border }]}
+            style={[
+              styles.editInput,
+              { color: colors.text, borderColor: editDueError ? '#DC2626' : colors.border },
+            ]}
           />
+          {editDueError ? (
+            <Text style={{ color: '#DC2626', fontSize: 12, marginBottom: 8 }}>{editDueError}</Text>
+          ) : null}
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
             Optional. Suggested date when you add this item to calendar. Leave blank for no due date.
           </Text>
@@ -967,7 +1044,12 @@ export default function AssistTodayScreen() {
             <TouchableOpacity onPress={() => void saveEdit()}>
               <Text style={styles.action}>Save</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setEditing(null)}>
+            <TouchableOpacity
+              onPress={() => {
+                setEditing(null);
+                setEditDueError('');
+              }}
+            >
               <Text style={styles.action}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -1131,15 +1213,16 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     marginBottom: 8,
+    overflow: 'hidden',
   },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  cardLeft: { flex: 1, minWidth: 0 },
+  cardLeft: { flex: 1, minWidth: 0, overflow: 'hidden' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 4 },
   chip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
   chipText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
   due: { fontSize: 12 },
-  title: { fontSize: 16, fontWeight: '600' },
-  detail: { fontSize: 13, marginTop: 4 },
+  title: { fontSize: 16, fontWeight: '600', flexShrink: 1, width: '100%' },
+  detail: { fontSize: 13, marginTop: 4, flexShrink: 1, width: '100%' },
   actionCol: { alignItems: 'flex-end', gap: 8, flexShrink: 0, maxWidth: '42%' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   emptyTitle: { fontSize: 20, fontWeight: '700', marginBottom: 8 },

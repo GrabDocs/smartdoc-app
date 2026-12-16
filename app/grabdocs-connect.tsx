@@ -1021,10 +1021,14 @@ export default function GrabdocsConnectScreen() {
     const flag = providers[p.platform];
     const conn = connectionFor(p.platform);
     const available = Boolean(flag?.enabled);
+    // A leftover connection with the provider flag off is not a live connected drive.
+    const liveConn = conn && available ? conn : null;
     if (!conn && !available && !enabled) return null;
-    const rateLimited = conn?.rate_limited_until && new Date(conn.rate_limited_until) > new Date();
-    const skipped = Object.values(conn?.skip_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
-    const selectedCount = conn?.selected_roots?.length || 0;
+    const rateLimited = Boolean(
+      liveConn?.rate_limited_until && new Date(liveConn.rate_limited_until) > new Date(),
+    );
+    const skipped = Object.values(liveConn?.skip_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+    const selectedCount = liveConn?.selected_roots?.length || 0;
 
     return (
       <View key={p.platform} style={cardStyle}>
@@ -1032,7 +1036,7 @@ export default function GrabdocsConnectScreen() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={styles.titleRow}>
               <Text style={[styles.cardTitle, { color: colors.text }]}>{p.name}</Text>
-              {conn && isSyncing(conn) ? (
+              {liveConn && isSyncing(liveConn) ? (
                 <View style={[styles.badge, { backgroundColor: colors.isDark ? 'rgba(34,197,94,0.18)' : '#F0FDF4' }]}>
                   <View style={styles.dot} />
                   <Text style={[styles.badgeText, { color: colors.isDark ? '#86EFAC' : '#15803D' }]}>
@@ -1040,28 +1044,28 @@ export default function GrabdocsConnectScreen() {
                   </Text>
                 </View>
               ) : null}
-              {conn && showJustSynced(conn) ? (
+              {liveConn && showJustSynced(liveConn) ? (
                 <View style={[styles.badge, { backgroundColor: colors.surface }]}>
                   <Text style={[styles.badgeText, { color: colors.text }]}>Synced</Text>
                 </View>
               ) : null}
             </View>
-            {conn ? (
+            {liveConn ? (
               <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 4 }]}>
-                {conn.account_name || 'Connected'}
-                {!conn.is_active
+                {liveConn.account_name || 'Connected'}
+                {!liveConn.is_active
                   ? ' · Disconnected'
-                  : conn.reconnect_required
+                  : liveConn.reconnect_required
                     ? ' · Reconnect required'
                     : ''}
-                {conn.is_active &&
+                {liveConn.is_active &&
                   (selectedCount
                     ? ` · ${plural(selectedCount, 'item', 'items')} selected`
                     : ' · Storage only until you select folders or files')}
-                {conn.linked_folders_count
-                  ? ` · ${plural(conn.linked_folders_count, 'folder', 'folders')} two-way linked`
+                {liveConn.linked_folders_count
+                  ? ` · ${plural(liveConn.linked_folders_count, 'folder', 'folders')} two-way linked`
                   : ''}
-                {conn.last_synced_at ? ` · Last sync ${formatDate(conn.last_synced_at)}` : ''}
+                {liveConn.last_synced_at ? ` · Last sync ${formatDate(liveConn.last_synced_at)}` : ''}
               </Text>
             ) : (
               <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 4 }]}>
@@ -1093,38 +1097,38 @@ export default function GrabdocsConnectScreen() {
           </TouchableOpacity>
         ) : null}
 
-        {conn ? (
+        {liveConn ? (
           <View style={{ marginTop: 8, gap: 4 }}>
-            {conn.reconnect_blocked ? (
+            {liveConn.reconnect_blocked ? (
               <Text style={[styles.note, { color: amber }]}>
                 Deletion has started and cannot be undone. You cannot reconnect this drive until it
                 finishes.
               </Text>
             ) : null}
-            {conn.is_active && selectedCount > 0 && !conn.first_pass_complete ? (
+            {liveConn.is_active && selectedCount > 0 && !liveConn.first_pass_complete ? (
               <Text style={[styles.note, { color: muted }]}>
-                {firstPassProgressCopy(conn.first_pass_folders_left)} Recent files appear first; each
+                {firstPassProgressCopy(liveConn.first_pass_folders_left)} Recent files appear first; each
                 file shows up once it is indexed.
               </Text>
             ) : null}
-            {conn.credits_paused ? (
+            {liveConn.credits_paused ? (
               <Text style={[styles.note, { color: amber }]}>
                 Sync paused: you are out of AI credits. It resumes automatically when credits are
                 available.
               </Text>
             ) : null}
-            {conn.credits_spent_last_sync ? (
+            {liveConn.credits_spent_last_sync ? (
               <Text style={[styles.noteSmall, { color: muted }]}>
-                Last sync used {conn.credits_spent_last_sync.toLocaleString()} AI credits
+                Last sync used {liveConn.credits_spent_last_sync.toLocaleString()} AI credits
               </Text>
             ) : null}
             {rateLimited ? (
               <Text style={[styles.note, { color: muted }]}>
                 {p.name} asked GrabDocs to slow down. Sync resumes at{' '}
-                {formatDate(conn.rate_limited_until)}.
+                {formatDate(liveConn.rate_limited_until)}.
               </Text>
             ) : null}
-            {conn.last_error && !conn.reconnect_required ? (
+            {liveConn.last_error && !liveConn.reconnect_required ? (
               <Text style={[styles.note, { color: amber }]}>
                 The last sync did not finish. GrabDocs retries automatically.
               </Text>
@@ -1132,42 +1136,42 @@ export default function GrabdocsConnectScreen() {
             {skipped > 0 ? (
               <Text style={[styles.noteSmall, { color: muted }]}>{skippedItemsCopy(skipped)}</Text>
             ) : null}
-            {conn.write_root_name_conflict ? (
+            {liveConn.write_root_name_conflict ? (
               <Text style={[styles.note, { color: amber }]}>
                 {FALLBACK_COPY.grabdocs_folder_name_taken}
               </Text>
-            ) : conn.fallback_active ? (
+            ) : liveConn.fallback_active ? (
               <Text style={[styles.note, { color: amber }]}>
                 Some new files could not be saved on {p.name}, so GrabDocs kept them in GrabDocs
                 storage.
-                {conn.fallback_reason && FALLBACK_COPY[conn.fallback_reason]
-                  ? ` ${FALLBACK_COPY[conn.fallback_reason]}`
+                {liveConn.fallback_reason && FALLBACK_COPY[liveConn.fallback_reason]
+                  ? ` ${FALLBACK_COPY[liveConn.fallback_reason]}`
                   : ''}
               </Text>
             ) : null}
-            {conn.purge?.state === 'pending' ? (
+            {liveConn.purge?.state === 'pending' ? (
               <View>
                 <Text style={[styles.note, { color: colors.text }]}>
                   Imported data deletion is scheduled
-                  {conn.purge.complete_by ? ` (completes by ${formatDate(conn.purge.complete_by)})` : ''}.
+                  {liveConn.purge.complete_by ? ` (completes by ${formatDate(liveConn.purge.complete_by)})` : ''}.
                 </Text>
-                {conn.purge.cancellable ? (
-                  <TouchableOpacity disabled={busy} onPress={() => void cancelPurge(conn)}>
+                {liveConn.purge.cancellable ? (
+                  <TouchableOpacity disabled={busy} onPress={() => void cancelPurge(liveConn)}>
                     <Text style={[styles.linkText, { color: link, marginTop: 4 }]}>Cancel deletion</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
             ) : null}
-            {conn.purge?.state === 'running' ? (
+            {liveConn.purge?.state === 'running' ? (
               <Text style={[styles.note, { color: amber }]}>
                 Deleting imported GrabDocs data
-                {conn.purge.progress?.deleted != null
-                  ? ` (${conn.purge.progress.deleted}/${conn.purge.progress.total || '?'})`
+                {liveConn.purge.progress?.deleted != null
+                  ? ` (${liveConn.purge.progress.deleted}/${liveConn.purge.progress.total || '?'})`
                   : ''}
                 . This cannot be cancelled.
               </Text>
             ) : null}
-            {conn.purge?.state === 'completed' ? (
+            {liveConn.purge?.state === 'completed' ? (
               <Text style={[styles.note, { color: muted }]}>
                 Imported data was deleted. You can reconnect and sync those folders again.
               </Text>
@@ -1175,13 +1179,13 @@ export default function GrabdocsConnectScreen() {
           </View>
         ) : null}
 
-        {conn && conn.is_active && workspaces.length > 0 ? renderWorkspaceLinks(conn, p.name) : null}
+        {liveConn && liveConn.is_active && workspaces.length > 0 ? renderWorkspaceLinks(liveConn, p.name) : null}
 
         {conn ? (
           <View style={styles.btnRow}>
-            {conn.is_active && available ? (
+            {liveConn && liveConn.is_active ? (
               <>
-                <TouchableOpacity style={outlineBtn} onPress={() => void openBrowse(conn)}>
+                <TouchableOpacity style={outlineBtn} onPress={() => void openBrowse(liveConn)}>
                   <Text style={[styles.outlineBtnText, { color: colors.text }]}>
                     {selectedCount ? 'Change selection' : 'Sync folders or files'}
                   </Text>
@@ -1189,7 +1193,7 @@ export default function GrabdocsConnectScreen() {
                 <TouchableOpacity
                   style={[outlineBtn, busy ? { opacity: 0.5 } : null]}
                   disabled={busy}
-                  onPress={() => void syncNow(conn)}
+                  onPress={() => void syncNow(liveConn)}
                 >
                   <Text style={[styles.outlineBtnText, { color: colors.text }]}>Sync now</Text>
                 </TouchableOpacity>
@@ -1229,9 +1233,9 @@ export default function GrabdocsConnectScreen() {
             {p.name} is not enabled yet.
           </Text>
         ) : null}
-        {conn && conn.workspace_id ? (
+        {liveConn && liveConn.workspace_id ? (
           <Text style={[styles.noteSmall, { color: muted, marginTop: 8 }]}>
-            Synced files go to {workspaceName(conn.workspace_id)}.
+            Synced files go to {workspaceName(liveConn.workspace_id)}.
           </Text>
         ) : null}
       </View>

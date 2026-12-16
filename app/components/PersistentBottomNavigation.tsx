@@ -98,7 +98,12 @@ export default function PersistentBottomNavigation() {
               accessibilityState={{ selected: active }}
             >
               <Ionicons name={tab.icon as any} size={24} color={color} />
-              <Text style={[styles.railLabel, { color }]} numberOfLines={1}>
+              <Text
+                style={[styles.railLabel, { color }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+              >
                 {tab.label}
               </Text>
             </TouchableOpacity>
@@ -134,7 +139,12 @@ export default function PersistentBottomNavigation() {
             accessibilityState={{ selected: active }}
           >
             <Ionicons name={tab.icon as any} size={22} color={color} />
-            <Text style={[styles.label, { color }]} numberOfLines={1}>
+            <Text
+              style={[styles.label, { color }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+            >
               {tab.label}
             </Text>
           </TouchableOpacity>
@@ -156,7 +166,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 4,
-    paddingHorizontal: 2,
+    paddingHorizontal: 1,
+    minWidth: 0,
   },
   label: {
     fontSize: 10,
