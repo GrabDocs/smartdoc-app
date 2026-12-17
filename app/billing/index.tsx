@@ -12,6 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -26,13 +27,15 @@ import {
   formatCreditsLabel,
   getBillingInvoices,
   getSettingsUsageStats,
-  getTopupPacks,
+  getTopupCatalog,
   openStripePortal,
   PLAN_CHANGE_KEYS,
   STRIPE_PORTAL_RETURN_URL,
   syncSubscription,
   waitForBillingCycleSync,
   topupPackPriceUsd,
+  customTopupCredits,
+  CUSTOM_TOPUP_RATE_LABEL,
   usagePercent,
   type BillingInvoice,
   type ExtraAiCreditsInfo,
@@ -248,6 +251,8 @@ export default function BillingScreen() {
   const [packs, setPacks] = useState<TopupPack[]>([]);
   const [packsLoading, setPacksLoading] = useState(false);
   const [topupBusy, setTopupBusy] = useState<string | null>(null);
+  const [customTopupAmount, setCustomTopupAmount] = useState('');
+  const [customTopupEnabled, setCustomTopupEnabled] = useState(false);
 
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [invoicesLoading, setInvoicesLoading] = useState(false);
@@ -290,11 +295,12 @@ export default function BillingScreen() {
     setPacksLoading(true);
     setInvoicesLoading(true);
     try {
-      const [p, inv] = await Promise.all([
-        getTopupPacks().catch(() => [] as TopupPack[]),
+      const [catalog, inv] = await Promise.all([
+        getTopupCatalog().catch(() => ({ packs: [] as TopupPack[], customTopupEnabled: false })),
         getBillingInvoices(invoicesMonth || undefined).catch(() => [] as BillingInvoice[]),
       ]);
-      setPacks(p);
+      setPacks(catalog.packs);
+      setCustomTopupEnabled(catalog.customTopupEnabled);
       setInvoices(inv);
     } finally {
       setPacksLoading(false);
@@ -457,11 +463,11 @@ export default function BillingScreen() {
     }
   };
 
-  const handleBuyTopup = async (packId: string) => {
+  const handleBuyTopup = async (packId: string, amountUsd?: number) => {
     setTopupBusy(packId);
     try {
       markPendingExternalCheckout();
-      const res = await createTopupIntent(packId);
+      const res = await createTopupIntent(packId, amountUsd);
       if (!res.redirect_url) {
         Alert.alert('Top-up', 'Could not start checkout');
         return;
@@ -882,10 +888,9 @@ export default function BillingScreen() {
             </Text>
             {packsLoading ? (
               <ActivityIndicator color="#2563EB" />
-            ) : packs.length === 0 ? (
-              <Text style={styles.empty}>No credit packs available right now.</Text>
             ) : (
-              packs.map((pack) => {
+              <>
+              {packs.map((pack) => {
                 const label = pack.pack_id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
                 const price = topupPackPriceUsd(pack.pack_id);
                 return (
@@ -910,7 +915,60 @@ export default function BillingScreen() {
                     </TouchableOpacity>
                   </View>
                 );
-              })
+              })}
+              {customTopupEnabled ? (() => {
+                const trimmed = customTopupAmount.trim();
+                const dollars = /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+                const credits = dollars == null ? null : customTopupCredits(dollars);
+                return (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600' }}>Custom amount</Text>
+                    <TextInput
+                      value={customTopupAmount}
+                      onChangeText={setCustomTopupAmount}
+                      keyboardType="number-pad"
+                      placeholder="100 to 1000"
+                      placeholderTextColor={colors.textSecondary}
+                      accessibilityLabel="Custom top-up amount in dollars"
+                      style={{
+                        marginTop: 8,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.border,
+                        borderRadius: 8,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        color: colors.text,
+                      }}
+                    />
+                    <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 8 }}>
+                      Amount: {credits == null ? (trimmed ? `$${trimmed}` : '—') : `$${dollars}`}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                      Credits you'll receive: {credits == null ? '—' : credits.toLocaleString()}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                      Rate: {CUSTOM_TOPUP_RATE_LABEL}
+                    </Text>
+                    {trimmed !== '' && credits == null ? (
+                      <Text style={{ color: '#DC2626', fontSize: 13, marginTop: 4 }}>
+                        Enter a whole dollar amount from $100 to $1,000.
+                      </Text>
+                    ) : null}
+                    <TouchableOpacity
+                      style={[styles.buyBtn, { marginTop: 8, alignSelf: 'flex-start' }, (!!topupBusy || credits == null) && { opacity: 0.5 }]}
+                      disabled={!!topupBusy || credits == null || dollars == null}
+                      onPress={() => dollars != null && handleBuyTopup('custom', dollars)}
+                    >
+                      {topupBusy === 'custom' ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                      ) : (
+                        <Text style={styles.buyBtnText}>Buy</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                );
+              })() : null}
+              </>
             )}
           </View>
         ) : null}

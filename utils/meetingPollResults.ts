@@ -201,6 +201,99 @@ export function chartRows(
     .sort((a, b) => b.yes - a.yes || a.option.start_time.localeCompare(b.option.start_time));
 }
 
+export const POLL_SUGGESTION_HINT =
+  'Suggested times are the current best path to a shared time. Still mark every time you can make.';
+
+export type PollSuggestionOption = {
+  id: number;
+  start_time: string;
+  yes_count?: number;
+  passed?: boolean;
+};
+
+export type PollSuggestionInput = {
+  options: PollSuggestionOption[];
+  ballotCount: number;
+  totalYesVotes: number;
+  viewerVotes?: Record<string | number, boolean> | null;
+  viewerHasSavedBallot: boolean;
+  nowMs?: number;
+};
+
+function optionIsUpcoming(option: PollSuggestionOption, nowMs: number): boolean {
+  if (option.passed) return false;
+  const start = new Date(option.start_time).getTime();
+  return Number.isFinite(start) && start > nowMs;
+}
+
+function viewerMarkedYes(
+  votes: Record<string | number, boolean> | null | undefined,
+  optionId: number,
+): boolean {
+  if (!votes) return false;
+  return Boolean(votes[optionId] ?? votes[String(optionId)]);
+}
+
+function clearsFloor(otherYes: number, otherBallotCount: number, strictMajority: boolean): boolean {
+  if (otherYes < 2) return false;
+  return strictMajority ? otherYes * 2 > otherBallotCount : otherYes * 2 >= otherBallotCount;
+}
+
+/**
+ * Consensus suggestions from one poll snapshot.
+ * Viewer votes are the saved ballot from that same snapshot, never unsaved checkbox edits.
+ */
+export function suggestedPollOptionIds(input: PollSuggestionInput): number[] {
+  const nowMs = input.nowMs ?? Date.now();
+  const upcoming = (input.options || []).filter((option) => optionIsUpcoming(option, nowMs));
+  if (upcoming.length === 0) return [];
+
+  const ballotCount = Number(input.ballotCount);
+  const totalYesVotes = Number(input.totalYesVotes);
+  if (!Number.isFinite(ballotCount) || !Number.isFinite(totalYesVotes)) return [];
+
+  const viewerHasSavedBallot = Boolean(input.viewerHasSavedBallot);
+  const otherBallotCount = ballotCount - (viewerHasSavedBallot ? 1 : 0);
+  if (otherBallotCount < 2) return [];
+
+  let viewerUpcomingYes = 0;
+  const rows = upcoming.map((option) => {
+    const ownYes = viewerHasSavedBallot && viewerMarkedYes(input.viewerVotes, option.id);
+    if (ownYes) viewerUpcomingYes += 1;
+    const yesCount = typeof option.yes_count === 'number' ? option.yes_count : 0;
+    return {
+      id: option.id,
+      otherYes: Math.max(0, yesCount - (ownYes ? 1 : 0)),
+    };
+  });
+
+  const otherTotalYes = Math.max(0, totalYesVotes - viewerUpcomingYes);
+  const broad = otherTotalYes / otherBallotCount >= upcoming.length / 2;
+  const counts = rows.map((row) => row.otherYes);
+  if (counts.every((count) => count === counts[0])) return [];
+
+  const ranked = [...counts].sort((a, b) => b - a);
+  const leaderYes = ranked[0];
+  const nextHighest = ranked[1] ?? 0;
+
+  if (broad) {
+    if (!clearsFloor(leaderYes, otherBallotCount, true)) return [];
+    const leaders = rows.filter((row) => row.otherYes === leaderYes);
+    if (leaders.length !== 1) return [];
+    // A one-vote lead is not enough when the next time is also a strict-majority candidate.
+    if (leaderYes - nextHighest < 2 && clearsFloor(nextHighest, otherBallotCount, true)) return [];
+    return [leaders[0].id];
+  }
+
+  const qualifying = rows.filter((row) => clearsFloor(row.otherYes, otherBallotCount, false));
+  if (qualifying.length === 0) return [];
+  const qualifyingLead = Math.max(...qualifying.map((row) => row.otherYes));
+  const near = qualifying.filter((row) => qualifyingLead - row.otherYes <= 1);
+  const cap = upcoming.length <= 4 ? 2 : 3;
+  if (near.length > cap) return [];
+  return near.map((row) => row.id);
+}
+
 /**
  * Compact chart from option.yes_count only (public voter page — no named ballots).
  * Without a known invitee roster, never claim "everyone".

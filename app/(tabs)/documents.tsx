@@ -814,6 +814,10 @@ export default function QuickFilesScreen() {
   // Folder-aware My Files: sync file list from useFolderSystem
   useEffect(() => {
     if (!useFolderMode) return;
+    if (!folderSystem.listingReady) {
+      setDocuments([]);
+      return;
+    }
     const mapped = folderSystem.files
       .filter(
         (f) => !isLockedBookmarkFile(f.id, fileIdsInLockedBookmarks, f.in_locked_bookmark)
@@ -833,6 +837,7 @@ export default function QuickFilesScreen() {
     folderSystem.files,
     folderSystem.filesHasMore,
     folderSystem.loading,
+    folderSystem.listingReady,
     filterPendingTrash,
     fileIdsInLockedBookmarks,
   ]);
@@ -874,9 +879,10 @@ export default function QuickFilesScreen() {
 
   const visibleFolders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    if (!folderSystem.listingReady) return [];
     if (!q) return folderSystem.folders;
     return folderSystem.folders.filter((folder) => folder.name.toLowerCase().includes(q));
-  }, [folderSystem.folders, searchQuery]);
+  }, [folderSystem.folders, folderSystem.listingReady, searchQuery]);
 
   // Memoized filtered and sorted documents for better performance
   const filteredAndSortedDocuments = useMemo(() => {
@@ -2029,6 +2035,101 @@ export default function QuickFilesScreen() {
 
     setSelectedDocumentForMenu(document);
     setShowKebabMenu(true);
+  };
+
+  const handleDriveConnectFileDetails = () => {
+    const doc = selectedDocumentForMenu;
+    setShowKebabMenu(false);
+    if (!doc) return;
+    const fileId = Number(doc.id);
+    if (!Number.isFinite(fileId)) return;
+    void (async () => {
+      try {
+        const res = await apiService.client.get(`/api/v1/web/grabdocs-connect/files/${fileId}/sync`);
+        const sync = res.data?.is_owner ? res.data : null;
+        const buttons: { text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }[] = [
+          { text: 'Close', style: 'cancel' },
+        ];
+        const runAction = (action: string, connectionId?: number, confirmMerge = false) => {
+          const request = action === 'sync' && !sync?.file_external && connectionId
+            ? apiService.client.post(`/api/v1/web/grabdocs-connect/files/${fileId}/move-to-drive`, {
+                connection_id: connectionId,
+              })
+            : apiService.client.post(`/api/v1/web/grabdocs-connect/files/${fileId}/connect-action`, {
+                action,
+                connection_id: connectionId,
+                confirm_merge: confirmMerge,
+              });
+          void request.then(() => {
+            Alert.alert(
+              'Drive Connect',
+              action === 'sync'
+                ? (!sync?.file_external ? 'Syncing to the drive. Two-way sync starts when the move finishes.' : 'Two-way sync started.')
+                : action === 'read_only'
+                  ? 'Read only. Drive changes still update GrabDocs.'
+                  : action === 'stop_sync'
+                    ? 'Sync stopped. The file stays where it is.'
+                    : 'Keeping this file in GrabDocs only. The drive copy stays.',
+            );
+          }).catch((err: any) => {
+            const data = err?.response?.data;
+            if (data?.error_code === 'merge_confirm') {
+              Alert.alert(
+                'Copies differ',
+                data.error || 'Keep the drive copy and save the GrabDocs version as a conflicted copy?',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Confirm', onPress: () => runAction('sync', connectionId, true) },
+                ],
+              );
+              return;
+            }
+            Alert.alert('Drive Connect', toAlertMessage(data?.error || err?.message, 'Could not update sync.'));
+          });
+        };
+        const status =
+          sync?.link_paused
+            ? 'Two-way sync paused'
+            : sync?.sync_mode === 'two_way'
+            ? 'Two-way sync'
+            : sync?.read_only
+              ? 'Read only'
+              : 'Not syncing both ways';
+        if (sync?.sync_mode !== 'two_way') {
+          for (const target of sync?.sync_targets || []) {
+            buttons.push({ text: `Sync with ${target.label}`, onPress: () => runAction('sync', target.connection_id) });
+          }
+        }
+        if (sync?.link_paused && sync.link?.id) {
+          buttons.push({
+            text: 'Resume',
+            onPress: () => {
+              void apiService.client.post(`/api/v1/web/grabdocs-connect/links/${sync.link.id}/resume`).then(() => {
+                Alert.alert('Drive Connect', 'Two-way sync resumed.');
+              }).catch((err: any) => {
+                Alert.alert('Drive Connect', toAlertMessage(err?.response?.data?.error || err?.message, 'Could not resume sync.'));
+              });
+            },
+          });
+        }
+        if (sync?.keep_in_grabdocs || sync?.sync_mode === 'two_way') {
+          buttons.push({ text: 'Read only', onPress: () => runAction('read_only', sync?.file_external?.connection_id) });
+        }
+        if (sync?.sync_mode === 'two_way' || sync?.read_only) {
+          buttons.push({
+            text: 'Stop sync',
+            style: 'destructive',
+            onPress: () => runAction('stop_sync', sync?.file_external?.connection_id),
+          });
+        }
+        if (sync?.keep_in_grabdocs) {
+          buttons.push({ text: 'Keep in GrabDocs only', onPress: () => runAction('keep_in_grabdocs') });
+        }
+        Alert.alert(doc.name, status, buttons);
+      } catch (err: any) {
+        Alert.alert(doc.name, toAlertMessage(err?.response?.data?.error || err?.message, 'Could not load Drive Connect details.'));
+      }
+    })();
   };
 
   const handleViewDocument = async () => {
@@ -3439,7 +3540,79 @@ export default function QuickFilesScreen() {
               ? `Last updated: ${new Date(folder.updated_at).toLocaleString()}`
               : null,
           ].filter(Boolean);
-          Alert.alert(folder.name, lines.join('\n'));
+          void (async () => {
+            let sync: any = null;
+            try {
+              const res = await apiService.client.get(`/api/v1/web/grabdocs-connect/folders/${folder.id}/sync`);
+              sync = res.data?.is_owner ? res.data : null;
+            } catch {
+              sync = null;
+            }
+            const buttons: { text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }[] = [
+              { text: 'Close', style: 'cancel' },
+            ];
+            const runAction = (action: string, connectionId?: number, confirmMerge = false, previewToken?: string) => {
+              void apiService.client.post(`/api/v1/web/grabdocs-connect/folders/${folder.id}/connect-action`, {
+                action,
+                connection_id: connectionId,
+                confirm_merge: confirmMerge,
+                preview_token: previewToken,
+              }).then(() => {
+                Alert.alert('Drive Connect', action === 'sync' ? 'Two-way sync started.' : action === 'read_only' ? 'Read only. Drive changes still update GrabDocs.' : action === 'stop_sync' ? 'Sync stopped. Files stay where they are.' : 'Keeping copies in GrabDocs only. Drive copies stay.');
+              }).catch((err: any) => {
+                const data = err?.response?.data;
+                if (data?.error_code === 'merge_confirm') {
+                  Alert.alert(
+                    'Copies differ',
+                    data.error || 'Keep the drive copy and save the GrabDocs version as a conflicted copy?',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Confirm', onPress: () => runAction('sync', connectionId, true, data.preview_token) },
+                    ],
+                  );
+                  return;
+                }
+                Alert.alert('Drive Connect', toAlertMessage(data?.error || err?.message, 'Could not update sync.'));
+              });
+            };
+            if (sync?.sync_mode !== 'two_way') {
+              for (const target of sync?.sync_targets || sync?.link_targets || []) {
+                buttons.push({ text: `Sync with ${target.label}`, onPress: () => runAction('sync', target.connection_id) });
+              }
+            }
+            if (sync?.link_paused && sync.link?.id) {
+              buttons.push({
+                text: 'Resume',
+                onPress: () => {
+                  void apiService.client.post(`/api/v1/web/grabdocs-connect/links/${sync.link.id}/resume`).then(() => {
+                    Alert.alert('Drive Connect', 'Two-way sync resumed.');
+                  }).catch((err: any) => {
+                    Alert.alert('Drive Connect', toAlertMessage(err?.response?.data?.error || err?.message, 'Could not resume sync.'));
+                  });
+                },
+              });
+            }
+            if (sync?.folder_external || sync?.read_only || sync?.link) {
+              buttons.push({ text: 'Read only', onPress: () => runAction('read_only', sync?.folder_external?.connection_id) });
+            }
+            if (sync?.link || sync?.read_only) {
+              buttons.push({
+                text: 'Stop sync',
+                style: 'destructive',
+                onPress: () => runAction('stop_sync', sync?.folder_external?.connection_id || sync?.link?.connection_id),
+              });
+            }
+            if (sync?.keep_in_grabdocs) {
+              buttons.push({
+                text: 'Keep in GrabDocs only',
+                onPress: () => runAction('keep_in_grabdocs'),
+              });
+            }
+            if (sync?.link_paused) lines.push('Two-way sync paused');
+            else if (sync?.sync_mode === 'two_way') lines.push('Two-way sync');
+            else if (sync?.read_only) lines.push('Read only');
+            Alert.alert(folder.name, lines.join('\n'), buttons);
+          })();
           break;
         }
         case 'delete':
@@ -3551,7 +3724,9 @@ export default function QuickFilesScreen() {
 
   // Loading state with bouncing dots
   if (
-    (loading || (useFolderMode && folderSystem.loading)) &&
+    (useFolderMode
+      ? !folderSystem.hasListedOnce && folderSystem.loading
+      : loading) &&
     documents.length === 0 &&
     filterBy !== 'deleted'
   ) {
@@ -3869,7 +4044,7 @@ export default function QuickFilesScreen() {
             <DocumentsFolderBar
               breadcrumb={folderSystem.breadcrumb}
               folders={visibleFolders}
-              loading={folderSystem.loading}
+              loading={!folderSystem.listingReady || folderSystem.loading}
               sortBy={sortBy}
               onSortPress={showSortOptions}
               selecting={selectingFiles}
@@ -3935,6 +4110,11 @@ export default function QuickFilesScreen() {
                 </Text>
               </View>
             )
+          ) : useFolderMode && !folderSystem.listingReady ? (
+            <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#007AFF" />
+              <Text style={[dynamicStyles.emptySubtext, { marginTop: 8 }]}>Loading folder…</Text>
+            </View>
           ) : (
           <View style={dynamicStyles.emptyContainer}>
             <Ionicons name="folder-open-outline" size={64} color="#ccc" />
@@ -4137,6 +4317,13 @@ export default function QuickFilesScreen() {
             >
               <Ionicons name="eye-outline" size={20} color="#007AFF" />
               <Text style={dynamicStyles.kebabMenuText}>View</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={dynamicStyles.kebabMenuItem}
+              onPress={handleDriveConnectFileDetails}
+            >
+              <Ionicons name="cloud-outline" size={20} color="#007AFF" />
+              <Text style={dynamicStyles.kebabMenuText}>Drive Connect</Text>
             </TouchableOpacity>
             
             {/* Show View Responses option for forms */}

@@ -62,6 +62,13 @@ interface Connection {
   };
   selected_roots: string[];
   selected_root_labels?: Record<string, string>;
+  read_only_roots?: string[];
+  read_only_file_ids?: string[];
+  sync_folder_ids?: string[];
+  sync_file_ids?: string[];
+  sync_selection_count?: number;
+  credit_shortfall_message?: string | null;
+  merge_pending?: { kind?: string; name?: string; provider_item_id?: string }[];
   first_pass_complete: boolean;
   first_pass_folders_left?: number;
   syncing?: boolean;
@@ -115,6 +122,7 @@ interface BrowseItem {
   grabdocs_write_tree?: boolean;
   grabdocs_folder_id?: number | null;
   provider_link_active?: boolean;
+  read_only?: boolean;
 }
 
 interface Estimate {
@@ -313,6 +321,8 @@ export default function GrabdocsConnectScreen() {
   const [browseLoading, setBrowseLoading] = useState(false);
   const [pickedRoots, setPickedRoots] = useState<Set<string>>(new Set());
   const [pickedFiles, setPickedFiles] = useState<Set<string>>(new Set());
+  const [pickedReadOnly, setPickedReadOnly] = useState<Set<string>>(new Set());
+  const [creditShortfall, setCreditShortfall] = useState<string | null>(null);
   const [rootLabels, setRootLabels] = useState<Record<string, string>>({});
   const [addBackFolders, setAddBackFolders] = useState<Set<string>>(new Set());
   const [folderStack, setFolderStack] = useState<{ id: string; name: string }[]>([]);
@@ -480,7 +490,7 @@ export default function GrabdocsConnectScreen() {
       connections.some(
         (c) =>
           c.syncing ||
-          (c.is_active && (c.selected_roots?.length || 0) > 0 && !c.first_pass_complete),
+          (c.is_active && (c.sync_selection_count || c.selected_roots?.length || 0) > 0 && !c.first_pass_complete),
       ) || Object.keys(pendingSync).length > 0;
     if (!needsPoll) return undefined;
     const timer = setInterval(() => {
@@ -736,8 +746,10 @@ export default function GrabdocsConnectScreen() {
     setEstimate(null);
     setEstimateLowCredits(false);
     setFolderStack([{ id: 'root', name: rootName }]);
-    setPickedRoots(new Set(conn.selected_roots || []));
-    setPickedFiles(new Set());
+    setPickedRoots(new Set([...(conn.sync_folder_ids || conn.selected_roots || [])]));
+    setPickedFiles(new Set(conn.sync_file_ids || []));
+    setPickedReadOnly(new Set([...(conn.read_only_roots || []), ...(conn.read_only_file_ids || [])]));
+    setCreditShortfall(null);
     setAddBackFolders(new Set());
     setRootLabels(conn.selected_root_labels || {});
     setBrowseItems([]);
@@ -770,31 +782,49 @@ export default function GrabdocsConnectScreen() {
     await loadFolder(browseFor, next[next.length - 1].id);
   };
 
-  const saveSelection = async (opts: { acceptPartial?: boolean; confirmEstimate?: boolean } = {}) => {
+  const saveSelection = async () => {
     if (!browseFor) return;
     setBusy(true);
+    setCreditShortfall(null);
     try {
-      await apiService.client.post(`${CONNECT_BASE}/connections/${browseFor.id}/selection`, {
+      const res = await apiService.client.post(`${CONNECT_BASE}/connections/${browseFor.id}/selection`, {
         selected_roots: Array.from(new Set([...Array.from(pickedRoots), ...Array.from(pickedFiles)])),
         selected_root_labels: rootLabels,
         selected_file_ids: Array.from(pickedFiles),
         add_back_folder_ids: Array.from(addBackFolders),
-        accept_partial: Boolean(opts.acceptPartial),
-        confirm_estimate: Boolean(opts.confirmEstimate),
+        read_only_roots: Array.from(pickedReadOnly).filter((id) => pickedRoots.has(id)),
+        read_only_file_ids: Array.from(pickedReadOnly).filter((id) => pickedFiles.has(id)),
       });
       showToast('Sync started. Safe to leave this page.');
       markSyncStarted(browseFor.id);
       closeBrowse();
+      if ((res.data?.merge_pending || []).length) {
+        showToast('Some copies differ. Confirm the first join before two-way sync starts.', 'info');
+      }
       await load();
     } catch (err: any) {
       const data = err?.response?.data;
-      const code = data?.error_code;
-      if (data?.estimate && (code === 'confirm_estimate' || code === 'insufficient_credits')) {
-        setEstimate(data.estimate);
-        setEstimateLowCredits(code === 'insufficient_credits' || data.enough_credits === false);
+      if (data?.error_code === 'insufficient_credits') {
+        const message = data?.error || 'Not enough AI credits to start sync. Add credits, then start sync again.';
+        setCreditShortfall(message);
+        showToast(message, 'error');
       } else {
         showToast(errMessage(err, 'Could not save your selection'), 'error');
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmMerge = async (conn: Connection) => {
+    setBusy(true);
+    try {
+      await apiService.client.post(`${CONNECT_BASE}/connections/${conn.id}/confirm-merge`, {});
+      showToast('Two-way sync started. Drive copies stay; GrabDocs versions that differ are saved as conflicted copies.');
+      markSyncStarted(conn.id);
+      await load();
+    } catch (err: any) {
+      showToast(errMessage(err, 'Could not confirm the first join'), 'error');
     } finally {
       setBusy(false);
     }
@@ -828,10 +858,7 @@ export default function GrabdocsConnectScreen() {
               `${counts.unresolved} file(s) could not be compared yet. Retry when they are available.`,
             );
           }
-          const needsMerge =
-            (counts.conflict || 0) > 0 ||
-            (counts.provider_only || 0) > 0 ||
-            (counts.grabdocs_only || 0) > 0;
+          const needsMerge = (counts.conflict || 0) > 0;
           const body: Record<string, unknown> = {
             provider_item_id: it.id,
             folder_id: gdFolderId,
@@ -883,6 +910,9 @@ export default function GrabdocsConnectScreen() {
       next.delete(it.id);
       delete labels[it.id];
       backs.delete(it.id);
+      const ro = new Set(pickedReadOnly);
+      ro.delete(it.id);
+      setPickedReadOnly(ro);
     }
     setPickedRoots(next);
     setRootLabels(labels);
@@ -896,6 +926,9 @@ export default function GrabdocsConnectScreen() {
     else {
       next.delete(it.id);
       roots.delete(it.id);
+      const ro = new Set(pickedReadOnly);
+      ro.delete(it.id);
+      setPickedReadOnly(ro);
     }
     setPickedFiles(next);
     setPickedRoots(roots);
@@ -1028,7 +1061,7 @@ export default function GrabdocsConnectScreen() {
       liveConn?.rate_limited_until && new Date(liveConn.rate_limited_until) > new Date(),
     );
     const skipped = Object.values(liveConn?.skip_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
-    const selectedCount = liveConn?.selected_roots?.length || 0;
+    const selectedCount = liveConn?.sync_selection_count || liveConn?.selected_roots?.length || 0;
 
     return (
       <View key={p.platform} style={cardStyle}>
@@ -1111,11 +1144,26 @@ export default function GrabdocsConnectScreen() {
                 file shows up once it is indexed.
               </Text>
             ) : null}
+            {liveConn.credit_shortfall_message ? (
+              <Text style={[styles.note, { color: amber }]}>{liveConn.credit_shortfall_message}</Text>
+            ) : null}
             {liveConn.credits_paused ? (
               <Text style={[styles.note, { color: amber }]}>
                 Sync paused: you are out of AI credits. It resumes automatically when credits are
                 available.
               </Text>
+            ) : null}
+            {(liveConn.merge_pending || []).length > 0 ? (
+              <View style={{ marginTop: 8 }}>
+                <Text style={[styles.note, { color: amber }]}>
+                  GrabDocs and {liveConn.display_name} have different copies for{' '}
+                  {(liveConn.merge_pending || []).map((m) => m.name || m.provider_item_id).join(', ')}.
+                  Confirm to keep the drive copy and save the GrabDocs version as a conflicted copy.
+                </Text>
+                <TouchableOpacity disabled={busy} onPress={() => void confirmMerge(liveConn)}>
+                  <Text style={styles.linkText}>Confirm first join</Text>
+                </TouchableOpacity>
+              </View>
             ) : null}
             {liveConn.credits_spent_last_sync ? (
               <Text style={[styles.noteSmall, { color: muted }]}>
@@ -1253,15 +1301,17 @@ export default function GrabdocsConnectScreen() {
       ? 'GrabDocs save folder (two-way linked)'
       : it.grabdocs_write_tree
         ? 'GrabDocs folder (files GrabDocs saves here; not synced)'
-        : it.provider_link_active
-          ? 'Two-way linked'
-          : it.skip_label
-            ? it.skip_label
-            : it.excluded
-              ? 'Removed from GrabDocs — check to add back'
-              : it.in_grabdocs
-                ? 'In GrabDocs'
-                : '';
+          : it.provider_link_active
+          ? 'Two-way sync'
+          : it.read_only
+            ? 'Read only'
+            : it.skip_label
+              ? it.skip_label
+              : it.excluded
+                ? 'Removed from GrabDocs — check to add back'
+                : it.in_grabdocs
+                  ? 'In GrabDocs — save and sync to turn on two-way sync'
+                  : '';
     const canEnter = it.is_folder && !it.grabdocs_write_tree;
     const size = !it.is_folder ? formatSize(it.size) : '';
 
@@ -1330,9 +1380,19 @@ export default function GrabdocsConnectScreen() {
             {body}
           </TouchableOpacity>
         )}
-        {it.is_folder && it.in_grabdocs && !it.excluded && !it.provider_link_active && browseFor ? (
-          <TouchableOpacity onPress={() => linkFolderToGrabdocs(browseFor, it)} hitSlop={8}>
-            <Text style={[styles.linkText, { fontSize: 12 }]}>Link to GrabDocs</Text>
+        {checked && !disabled ? (
+          <TouchableOpacity
+            onPress={() => {
+              const next = new Set(pickedReadOnly);
+              if (next.has(it.id)) next.delete(it.id);
+              else next.add(it.id);
+              setPickedReadOnly(next);
+            }}
+            hitSlop={8}
+          >
+            <Text style={[styles.linkText, { fontSize: 12 }]}>
+              {pickedReadOnly.has(it.id) ? 'Read only on' : 'Read only'}
+            </Text>
           </TouchableOpacity>
         ) : null}
         {it.is_folder && it.in_grabdocs && !it.excluded && browseFor ? (
@@ -1403,6 +1463,16 @@ export default function GrabdocsConnectScreen() {
               AI credits remaining: {sharedCreditsRemaining.toLocaleString()}
             </Text>
           ) : null}
+          <View style={[styles.card, { borderColor: colors.border, marginTop: 4 }]}>
+            <Text style={[styles.cardTitle, { color: colors.text, fontSize: 15 }]}>Where new files are saved</Text>
+            <Text style={[styles.noteSmall, { color: muted, marginTop: 6 }]}>
+              Eligible new uploads still appear in GrabDocs; their bytes go to a GrabDocs folder on
+              the drive you choose, not GrabDocs storage. Sync imports, drafts, fillable forms, and
+              files of 100 MB or more stay in GrabDocs storage. Each workspace can use only one
+              drive; workspaces already using another connected drive are listed only there. Move
+              shared files to GrabDocs before you leave a workspace.
+            </Text>
+          </View>
         </View>
 
         {PROVIDER_ORDER.map((p) => renderCard(p))}
@@ -1656,8 +1726,8 @@ export default function GrabdocsConnectScreen() {
               Select folders and files to sync
             </Text>
             <Text style={[styles.noteSmall, { color: muted }]}>
-              Files stay on {browseFor?.display_name}. Indexing uses AI credits. Safe to leave this page
-              after you save.
+              Selected folders and files sync both ways. Turn on Read only to follow the drive without
+              writing GrabDocs changes back. Indexing uses AI credits. Safe to leave this page after you save.
             </Text>
             <Text style={[styles.noteSmall, { color: muted, marginTop: 4 }]}>
               Tap a folder to open it. Tap the checkbox to select it.
@@ -1706,7 +1776,13 @@ export default function GrabdocsConnectScreen() {
                     const next = new Set(pickedRoots);
                     next.delete('');
                     if (!checked) next.add('root');
-                    else next.delete('root');
+                    else {
+                      next.delete('root');
+                      const ro = new Set(pickedReadOnly);
+                      ro.delete('root');
+                      ro.delete('');
+                      setPickedReadOnly(ro);
+                    }
                     setPickedRoots(next);
                   }}
                 />
@@ -1716,6 +1792,21 @@ export default function GrabdocsConnectScreen() {
                     Entire {folderStack[0]?.name}
                   </Text>
                 </View>
+                {(pickedRoots.has('root') || pickedRoots.has('')) ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const next = new Set(pickedReadOnly);
+                      next.delete('');
+                      if (next.has('root')) next.delete('root');
+                      else next.add('root');
+                      setPickedReadOnly(next);
+                    }}
+                  >
+                    <Text style={[styles.linkText, { fontSize: 12 }]}>
+                      {pickedReadOnly.has('root') || pickedReadOnly.has('') ? 'Read only on' : 'Read only'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             ) : null}
 
@@ -1764,7 +1855,7 @@ export default function GrabdocsConnectScreen() {
             ) : null}
           </ScrollView>
 
-          {estimate ? (
+          {creditShortfall ? (
             <View
               style={[
                 styles.estimate,
@@ -1775,13 +1866,7 @@ export default function GrabdocsConnectScreen() {
               ]}
             >
               <Text style={{ color: colors.isDark ? '#FDE68A' : '#92400E', fontSize: 13 }}>
-                About {estimate.files.toLocaleString()}
-                {estimate.truncated ? '+' : ''} file(s), roughly {estimate.tokens.toLocaleString()}
-                {estimate.truncated ? '+' : ''} AI credits to index
-                {estimate.truncated ? ' (estimate may be higher)' : ''}.
-                {estimateLowCredits
-                  ? ' You may not have enough credits. Sync anyway and it pauses when credits run out, or add credits first.'
-                  : ' Confirm to start syncing.'}
+                {creditShortfall}
               </Text>
             </View>
           ) : null}
@@ -1792,33 +1877,13 @@ export default function GrabdocsConnectScreen() {
               { borderTopColor: colors.border, paddingBottom: insets.bottom + 12 },
             ]}
           >
-            {estimate ? (
-              <TouchableOpacity
-                style={[
-                  styles.primaryBtn,
-                  { marginTop: 0, backgroundColor: estimateLowCredits ? '#D97706' : '#2563EB' },
-                  busy ? { opacity: 0.5 } : null,
-                ]}
-                disabled={busy}
-                onPress={() =>
-                  void saveSelection(
-                    estimateLowCredits ? { acceptPartial: true } : { confirmEstimate: true },
-                  )
-                }
-              >
-                <Text style={styles.primaryBtnText}>
-                  {estimateLowCredits ? 'Sync anyway' : 'Confirm sync'}
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.primaryBtn, { marginTop: 0 }, busy ? { opacity: 0.5 } : null]}
-                disabled={busy}
-                onPress={() => void saveSelection()}
-              >
-                <Text style={styles.primaryBtnText}>Save and sync</Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              style={[styles.primaryBtn, { marginTop: 0 }, busy ? { opacity: 0.5 } : null]}
+              disabled={busy}
+              onPress={() => void saveSelection()}
+            >
+              <Text style={styles.primaryBtnText}>Save and sync</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={styles.textBtn} onPress={closeBrowse}>
               <Text style={[styles.textBtnLabel, { color: colors.text }]}>Cancel</Text>
             </TouchableOpacity>

@@ -44,6 +44,7 @@ import {
     bookingListEventTypes,
     bookingListForms,
     bookingListSignups,
+    bookingReorderEventTypes,
     bookingRequestReschedule,
     bookingPeriodImpact,
     bookingSlotHealth,
@@ -261,12 +262,21 @@ type EventType = {
   duration_minutes: number;
   kind: string;
   active: boolean;
+  sort_order?: number;
   form_id?: number | null;
   seat_limit?: number | null;
   add_reach_link?: boolean;
   custom_meeting_url?: string | null;
   form_problem?: string | null;
 };
+
+function compareEventTypes(a: EventType, b: EventType) {
+  const aOrder = typeof a.sort_order === 'number' ? a.sort_order : Number.POSITIVE_INFINITY;
+  const bOrder = typeof b.sort_order === 'number' ? b.sort_order : Number.POSITIVE_INFINITY;
+  if (aOrder !== bOrder) return aOrder - bOrder;
+  return Number(!!b.active) - Number(!!a.active) || b.id - a.id;
+}
+
 type Signup = {
   id: number;
   guest_name: string;
@@ -401,6 +411,7 @@ export default function CalendarSchedulingScreen() {
   const [saveTimeConflicts, setSaveTimeConflicts] = useState<AvailabilityConflict[] | null>(null);
   const skipSaveConflictClearRef = useRef(false);
   const [creating, setCreating] = useState(false);
+  const [reordering, setReordering] = useState(false);
   const [draftFiles, setDraftFiles] = useState<PendingFile[]>([]);
   const [filesOpen, setFilesOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -984,13 +995,6 @@ export default function CalendarSchedulingScreen() {
   };
 
   const createType = async () => {
-    if (!addReach && !meetingLink.trim()) {
-      notify(
-        'Could not create event type',
-        'Enter a meeting link, or leave Reach on.',
-      );
-      return;
-    }
     setCreating(true);
     try {
       const created = await bookingCreateEventType({
@@ -1038,10 +1042,34 @@ export default function CalendarSchedulingScreen() {
   const selected = types.find((item) => item.id === selectedType) || null;
   const showTabs = eventsView === 'list';
   const title = eventsView === 'detail' ? (selected?.name || 'Event') : 'Scheduling';
-  // Active event types first, newest within each group. Inactive types stay at the bottom.
   const listedTypes = useMemo(
-    () => [...types].sort((a, b) => Number(!!b.active) - Number(!!a.active) || b.id - a.id),
+    () => [...types].sort(compareEventTypes),
     [types],
+  );
+
+  const moveEventType = useCallback(
+    async (typeId: number, direction: -1 | 1) => {
+      if (reordering) return;
+      const ordered = [...types].sort(compareEventTypes);
+      const index = ordered.findIndex((item) => item.id === typeId);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= ordered.length) return;
+      const next = [...ordered];
+      const [picked] = next.splice(index, 1);
+      next.splice(nextIndex, 0, picked);
+      setTypes(next.map((item, sortOrder) => ({ ...item, sort_order: sortOrder })));
+      setReordering(true);
+      try {
+        const response = await bookingReorderEventTypes(next.map((item) => item.id));
+        setTypes(response.event_types || next);
+      } catch (err: any) {
+        Alert.alert('Scheduling', err?.response?.data?.error || 'Could not reorder these event types.');
+        await load();
+      } finally {
+        setReordering(false);
+      }
+    },
+    [load, reordering, types],
   );
 
   const toggleEventActive = useCallback(
@@ -1602,6 +1630,7 @@ export default function CalendarSchedulingScreen() {
                 placeholderTextColor={colors.textSecondary}
                 onFocus={revealFocusedField}
               />
+              <Text style={styles.unavailable}>Optional. Leave blank to meet in person.</Text>
             </View>
           ) : null}
           <TouchableOpacity
@@ -1616,7 +1645,7 @@ export default function CalendarSchedulingScreen() {
         {listedTypes.length === 0 ? (
           <Text style={styles.empty}>No event types yet. Create one above to get a booking link.</Text>
         ) : (
-          listedTypes.map((item) => {
+          listedTypes.map((item, index) => {
             return (
               <View key={item.id} style={styles.card}>
                 <View style={styles.typeHead}>
@@ -1632,6 +1661,28 @@ export default function CalendarSchedulingScreen() {
                   </Text>
                 ) : null}
                 <View style={styles.actionRow}>
+                  {listedTypes.length > 1 ? (
+                    <>
+                      <TouchableOpacity
+                        style={[styles.action, (reordering || index === 0) && styles.buttonDisabled]}
+                        disabled={reordering || index === 0}
+                        onPress={() => void moveEventType(item.id, -1)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Move ${item.name} up`}
+                      >
+                        <Text style={styles.actionText}>Move up</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.action, (reordering || index === listedTypes.length - 1) && styles.buttonDisabled]}
+                        disabled={reordering || index === listedTypes.length - 1}
+                        onPress={() => void moveEventType(item.id, 1)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Move ${item.name} down`}
+                      >
+                        <Text style={styles.actionText}>Move down</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : null}
                   <TouchableOpacity
                     style={styles.action}
                     onPress={async () => {

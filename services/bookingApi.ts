@@ -68,6 +68,11 @@ export async function bookingUpdateEventType(typeId: number, body: Record<string
   return response.data;
 }
 
+export async function bookingReorderEventTypes(ids: number[]) {
+  const response = await client().put('/api/v1/booking/event-types/reorder', { ids });
+  return response.data;
+}
+
 export async function bookingDeactivateEventType(typeId: number) {
   const response = await client().delete(`/api/v1/booking/event-types/${typeId}`);
   return response.data;

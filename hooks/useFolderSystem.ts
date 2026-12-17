@@ -35,6 +35,9 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   const [breadcrumb, setBreadcrumb] = useState<BreadcrumbItem[]>(ROOT_BREADCRUMB);
   const [loading, setLoading] = useState(false);
   const [filesLoading, setFilesLoading] = useState(false);
+  /** Folder id whose listing is currently on screen. Undefined until the first listing lands. */
+  const [listingFolderId, setListingFolderId] = useState<number | null | undefined>(undefined);
+  const [hasListedOnce, setHasListedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScope, setSearchScope] = useState<FileListScope>(fileListScope);
@@ -72,6 +75,8 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   }, []);
 
   const applySnapshot = useCallback((snap: FolderListingSnapshot) => {
+    setListingFolderId(snap.folderId);
+    setHasListedOnce(true);
     setFolders(snap.folders);
     filesRef.current = snap.files;
     setFiles(snap.files);
@@ -251,18 +256,43 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   );
   loadFolderViewRef.current = (id) => loadFolderView(id);
 
+  const beginFolderTransition = useCallback(
+    (folderId: number | null, nextBreadcrumb?: BreadcrumbItem[]) => {
+      const key = folderCacheKey(folderId, workspaceId);
+      const cached = cacheRef.current.get(key);
+      const fresh = !!cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS;
+      if (fresh && cached) {
+        applySnapshot(cached);
+        return;
+      }
+      setListingFolderId(undefined);
+      setFolders([]);
+      filesRef.current = [];
+      setFiles([]);
+      setFilesHasMore(false);
+      if (nextBreadcrumb) setBreadcrumb(nextBreadcrumb);
+    },
+    [applySnapshot, workspaceId]
+  );
+
   const openFolder = useCallback(
     (folderId: number) => {
+      const row = folders.find((folder) => folder.id === folderId);
+      const nextBreadcrumb = row
+        ? [...breadcrumb.filter((item) => item.id !== folderId), { id: folderId, name: row.name }]
+        : undefined;
+      beginFolderTransition(folderId, nextBreadcrumb);
       setCurrentFolderId(folderId);
       void loadFolderView(folderId);
     },
-    [loadFolderView]
+    [beginFolderTransition, breadcrumb, folders, loadFolderView]
   );
 
   const goToRoot = useCallback(() => {
+    beginFolderTransition(null, ROOT_BREADCRUMB);
     setCurrentFolderId(null);
     void loadFolderView(null);
-  }, [loadFolderView]);
+  }, [beginFolderTransition, loadFolderView]);
 
   const goToBreadcrumb = useCallback(
     (index: number) => {
@@ -271,10 +301,11 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
         goToRoot();
         return;
       }
+      beginFolderTransition(item.id, breadcrumb.slice(0, index + 1));
       setCurrentFolderId(item.id);
       void loadFolderView(item.id);
     },
-    [breadcrumb, goToRoot, loadFolderView]
+    [beginFolderTransition, breadcrumb, goToRoot, loadFolderView]
   );
 
   const syncFromServer = useCallback((opts?: { silent?: boolean }) => {
@@ -382,6 +413,9 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
     files,
     breadcrumb,
     loading,
+    listingFolderId,
+    listingReady: listingFolderId !== undefined && listingFolderId === currentFolderId,
+    hasListedOnce,
     filesLoading,
     error,
     searchQuery,

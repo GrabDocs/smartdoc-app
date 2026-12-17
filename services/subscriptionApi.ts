@@ -135,17 +135,29 @@ export async function getMyPlan(): Promise<any> {
 }
 
 export async function getTopupPacks(): Promise<TopupPack[]> {
+  const catalog = await getTopupCatalog();
+  return catalog.packs;
+}
+
+export async function getTopupCatalog(): Promise<{ packs: TopupPack[]; customTopupEnabled: boolean }> {
   try {
     const { data } = await client().get('/api/subscription/topup-packs');
-    return Array.isArray(data?.packs) ? data.packs : [];
+    return {
+      packs: Array.isArray(data?.packs) ? data.packs : [],
+      customTopupEnabled: data?.custom_topup_enabled === true,
+    };
   } catch (error: any) {
     throw new Error(apiErrorMessage(error, 'Failed to load credit packs'));
   }
 }
 
-export async function createTopupIntent(packId: string): Promise<{ intent_id?: string; redirect_url?: string }> {
+export async function createTopupIntent(
+  packId: string,
+  amountUsd?: number,
+): Promise<{ intent_id?: string; redirect_url?: string }> {
   try {
-    const { data } = await client().post('/api/subscription/topup-intents', { pack_id: packId });
+    const body = amountUsd != null ? { amount_usd: amountUsd } : { pack_id: packId };
+    const { data } = await client().post('/api/subscription/topup-intents', body);
     return data;
   } catch (error: any) {
     throw new Error(apiErrorMessage(error, 'Failed to start top-up'));
@@ -251,10 +263,24 @@ export async function waitForBillingCycleSync(
 }
 
 export function topupPackPriceUsd(packId: string): number | null {
-  if (packId === 'starter_pack') return 7;
-  if (packId === 'growth_pack') return 25;
-  if (packId === 'enterprise_pack') return 75;
+  if (packId === 'starter_pack') return 5;
+  if (packId === 'growth_pack') return 15;
+  if (packId === 'enterprise_pack') return 30;
   return null;
+}
+
+export const CUSTOM_TOPUP_MIN_USD = 100;
+export const CUSTOM_TOPUP_MAX_USD = 1000;
+export const CUSTOM_TOPUP_RATE_LABEL = '2,000,000 credits per $30';
+
+export function customTopupCredits(amountUsd: number): number | null {
+  if (!Number.isInteger(amountUsd)) return null;
+  if (amountUsd < CUSTOM_TOPUP_MIN_USD || amountUsd > CUSTOM_TOPUP_MAX_USD) return null;
+  const scaled = amountUsd * 2_000_000;
+  const step = 30_000;
+  let thousandUnits = Math.floor(scaled / step);
+  if ((scaled % step) * 2 >= step) thousandUnits += 1;
+  return thousandUnits * 1000;
 }
 
 export function formatCreditsLabel(tokens: number): string {
