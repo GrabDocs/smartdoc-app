@@ -19,6 +19,11 @@ describe('draftEditorWebViewFeatures', () => {
       'gdExec',
       'gdToggleLink',
       'gdInsertTable',
+      'gdSelectAll',
+      'gdCopySelection',
+      'gdCutSelection',
+      'gdDeleteSelection',
+      'gdPasteText',
       'gdSaveRange',
       'gdHandlePaste',
     ]) {

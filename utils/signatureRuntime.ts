@@ -6,12 +6,19 @@ import type {
   ReplaceDocumentsInput,
   RuntimeDocument,
   RuntimeField,
+  SignerDocumentPagesPayload,
   SignerSessionPayload,
   SignerSourcePayload,
   WizardField,
   WizardSourceDraft,
   WizardStep,
 } from '../types/signature';
+import {
+  formatSignerShortDate,
+  normalizeEnvelopeDateValue,
+  shapeEnvelopeFieldValueForApi,
+  signerLocalTimezone,
+} from './envelopeDateValue';
 import { makeFieldKey, parseFieldKey } from './fieldKeys';
 import { parseAsUTC } from './timeFormatting';
 
@@ -19,7 +26,7 @@ function resolveSignerSourceType(source: SignerSourcePayload): SignerSourcePaylo
   return source.source_type ?? source.type;
 }
 
-function normalizeFormFieldType(type: string | undefined | null): string {
+export function normalizeFormFieldType(type: string | undefined | null): string {
   if (type == null || typeof type !== 'string') return 'textbox';
   const norm = type
     .trim()
@@ -30,15 +37,22 @@ function normalizeFormFieldType(type: string | undefined | null): string {
   const known: Record<string, string> = {
     textbox: 'textbox',
     text: 'textbox',
+    textarea: 'multiline textbox',
+    'text area': 'multiline textbox',
     'multiline textbox': 'multiline textbox',
     multiline: 'multiline textbox',
     'multiline label': 'multiline label',
     dropdown: 'dropdown',
+    select: 'dropdown',
+    radio: 'dropdown',
     checkbox: 'checkbox',
     datetime: 'datetime',
     date: 'date',
     signature: 'signature',
     initials: 'initials',
+    email: 'email',
+    phone: 'phone',
+    number: 'number',
   };
   if (known[norm]) return known[norm];
   if (norm === 'multi select dropdown' || norm === 'multiselect') {
@@ -57,6 +71,82 @@ export function isDateFieldType(type: string | undefined | null): boolean {
   return t === 'date' || t === 'datetime';
 }
 
+/** Free-text entry controls (name, notes, email, phone, number). */
+export function isTextFieldType(type: string | undefined | null): boolean {
+  const t = normalizeFormFieldType(type);
+  return (
+    t === 'textbox' ||
+    t === 'multiline textbox' ||
+    t === 'email' ||
+    t === 'phone' ||
+    t === 'number'
+  );
+}
+
+export function isMultilineTextFieldType(type: string | undefined | null): boolean {
+  return normalizeFormFieldType(type) === 'multiline textbox';
+}
+
+/** Single-choice lists (dropdown / select / radio). */
+export function isChoiceFieldType(type: string | undefined | null): boolean {
+  return normalizeFormFieldType(type) === 'dropdown';
+}
+
+export function isMultiChoiceFieldType(type: string | undefined | null): boolean {
+  return normalizeFormFieldType(type) === 'multi-select dropdown';
+}
+
+export function textFieldDisplayValue(val: unknown): string {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => (typeof item === 'string' || typeof item === 'number' ? String(item) : ''))
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const text = (val as { text?: unknown }).text;
+    if (typeof text === 'string') return text;
+  }
+  return '';
+}
+
+export function parseSignerDateValue(val: unknown): Date {
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const o = val as { iso?: unknown; display?: unknown };
+    if (typeof o.iso === 'string' && o.iso.trim()) {
+      const d = parseAsUTC(o.iso);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    if (typeof o.display === 'string' && o.display.trim()) {
+      const d = new Date(o.display);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+  if (typeof val === 'string' && val.trim()) {
+    const d = new Date(val);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+
+export function normalizeFieldOptions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const options = raw
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const o = item as { label?: unknown; value?: unknown; name?: unknown };
+        const label = o.label ?? o.value ?? o.name;
+        return typeof label === 'string' ? label.trim() : '';
+      }
+      return '';
+    })
+    .filter(Boolean);
+  return options.length > 0 ? options : undefined;
+}
+
 /** Read display text from a date field value (string or `{ display, iso }` from Phase 6). */
 export function dateFieldDisplayText(val: unknown): string {
   if (typeof val === 'string' && val.trim()) return val.trim();
@@ -66,11 +156,8 @@ export function dateFieldDisplayText(val: unknown): string {
   if (typeof o.iso === 'string' && o.iso.trim()) {
     const d = parseAsUTC(o.iso);
     if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
+      const tz = typeof o.timezone === 'string' ? o.timezone : undefined;
+      return formatSignerShortDate(d, tz);
     }
   }
   return '';
@@ -85,15 +172,10 @@ export function buildSignerAutoFillDate(now: Date = new Date()): {
   display: string;
   timezone: string;
 } {
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const display = now.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
+  const timezone = signerLocalTimezone();
   return {
     iso: now.toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    display,
+    display: formatSignerShortDate(now, timezone),
     timezone,
   };
 }
@@ -139,6 +221,7 @@ function coerceFormJsonFields(raw: unknown): WizardField[] {
       y: typeof f.y === 'number' ? f.y : undefined,
       w: typeof f.w === 'number' ? f.w : undefined,
       h: typeof f.h === 'number' ? f.h : undefined,
+      options: normalizeFieldOptions(f.options),
     }))
     .filter((f) => f.id);
 }
@@ -192,6 +275,7 @@ function structuredSchemaToWizardFields(settings?: Record<string, unknown>): Wiz
           type: normalizeFormFieldType(String(field.type ?? 'textbox')),
           label: String(field.label ?? name),
           required: Boolean(field.required),
+          options: normalizeFieldOptions(field.options),
         });
       }
     }
@@ -245,12 +329,14 @@ function recipientFieldsFromPayload(payload: SignerSessionPayload): EnvelopeFiel
 }
 
 function wizardFieldToRuntime(f: WizardField, assignment?: EnvelopeFieldAssignment): RuntimeField {
+  const options = normalizeFieldOptions(f.options);
   return Object.freeze({
     key: makeFieldKey(f.id, f.rev ?? 1),
     type: normalizeFormFieldType(String(f.type)),
     label: f.label || f.id,
     required: assignment?.required ?? f.required ?? false,
     assignedRecipientId: assignment?.recipient_id,
+    options: options ? Object.freeze([...options]) : undefined,
     rect:
       f.page != null && f.x != null && f.y != null && f.w != null && f.h != null
         ? Object.freeze({ page: f.page, x: f.x, y: f.y, w: f.w, h: f.h })
@@ -291,6 +377,7 @@ function normalizeSourceDocument(
     templateFields = source.template_fields.map((f) => ({
       ...f,
       type: normalizeFormFieldType(String(f.type)),
+      options: normalizeFieldOptions((f as WizardField).options ?? (f as { options?: unknown }).options),
     }));
   } else if (sourceType === 'form') {
     templateFields = resolveFormTemplateFields(source);
@@ -306,22 +393,102 @@ function normalizeSourceDocument(
   const pages = (source.page_images ?? []).map((imageUrl, index) =>
     Object.freeze({ index, imageUrl }),
   );
+  const resolvedType = sourceType ?? 'form';
+  const needsPages =
+    resolvedType === 'fillable' ||
+    resolvedType === 'attachment' ||
+    interactive === false;
+  const pagesLazy =
+    needsPages &&
+    (source.pages_lazy === true || pages.length === 0);
 
   return Object.freeze({
     documentId,
     documentKey: source.document_key,
-    sourceType: sourceType ?? 'form',
+    sourceType: resolvedType,
     title: source.display_name || source.document_key,
     pages: Object.freeze(pages),
     fields: Object.freeze(fields),
     interactive,
-    requiresAssignment: sourceType !== 'attachment' && fields.length > 0,
+    requiresAssignment: resolvedType !== 'attachment' && fields.length > 0,
     capabilities: buildCapabilities(sourceType, source, isMyTurn, editableKeys, hasSignFields),
+    pagesLazy,
     metadata: Object.freeze({
-      templateId: undefined,
+      templateId: source.template_id ?? undefined,
       formId: undefined,
       fileId: undefined,
     }),
+  });
+}
+
+/** Fillable / attachment (or non-interactive) docs need page images; forms do not. */
+export function runtimeDocNeedsPageImages(doc: {
+  sourceType?: string | null;
+  interactive?: boolean;
+}): boolean {
+  if (!doc) return false;
+  if (doc.sourceType === 'fillable' || doc.sourceType === 'attachment') return true;
+  if (doc.interactive === false) return true;
+  return false;
+}
+
+/**
+ * Merge lazy-fetched page images into a session doc.
+ * Keeps existing field schemas from the open payload; updates templateId when provided.
+ */
+export function applyDocumentPagesToSession(
+  session: NormalizedSignerSession,
+  documentKey: string,
+  payload: Pick<SignerDocumentPagesPayload, 'page_images' | 'template_fields' | 'template_id'>,
+  assignments: EnvelopeFieldAssignment[] = [],
+): NormalizedSignerSession {
+  const pageImages = Array.isArray(payload.page_images) ? payload.page_images : [];
+  const documents = session.documents.map((doc) => {
+    if (doc.documentKey !== documentKey) return doc;
+
+    let fields = doc.fields;
+    // Prefer open-payload fields; only adopt lazy template_fields when we had none.
+    if (
+      fields.length === 0 &&
+      Array.isArray(payload.template_fields) &&
+      payload.template_fields.length > 0
+    ) {
+      const assignmentMap = new Map(
+        assignments
+          .filter((a) => !a.document_id || a.document_id === doc.documentId)
+          .map((a) => [a.field_key, a]),
+      );
+      fields = Object.freeze(
+        payload.template_fields.map((f) => {
+          const wf: WizardField = {
+            ...f,
+            type: normalizeFormFieldType(String(f.type)),
+          };
+          const key = makeFieldKey(wf.id, wf.rev ?? 1);
+          return wizardFieldToRuntime(wf, assignmentMap.get(key) ?? assignmentMap.get(wf.id));
+        }),
+      );
+    }
+
+    const pages = Object.freeze(
+      pageImages.map((imageUrl, index) => Object.freeze({ index, imageUrl })),
+    );
+
+    return Object.freeze({
+      ...doc,
+      pages,
+      fields,
+      pagesLazy: false,
+      metadata: Object.freeze({
+        ...doc.metadata,
+        templateId: payload.template_id ?? doc.metadata.templateId,
+      }),
+    });
+  });
+
+  return Object.freeze({
+    ...session,
+    documents: Object.freeze(documents),
   });
 }
 
@@ -402,6 +569,7 @@ export function runtimeFieldsToWizard(fields: RuntimeField[]): WizardField[] {
       y: f.rect?.y,
       w: f.rect?.w,
       h: f.rect?.h,
+      options: f.options ? [...f.options] : undefined,
     };
   });
 }
@@ -431,11 +599,15 @@ function lookupFieldType(session: NormalizedSignerSession, fieldKey: string): st
   return undefined;
 }
 
-/** Match web ``shapeSignerFieldValueForApi`` — backend requires ``{ image: string }`` for signatures. */
+/**
+ * Match web ``shapeSignerFieldValueForApi`` / ``shapeEnvelopeFieldValueForApi``.
+ * Returns ``{ omit: true }`` for empty dates (server auto-fill).
+ */
 export async function shapeSignerFieldValueForApi(
   raw: unknown,
   fieldType?: string | null,
-): Promise<unknown> {
+  timezone: string = signerLocalTimezone(),
+): Promise<{ value: unknown; omit?: false } | { omit: true }> {
   const looksLikeSignature =
     raw &&
     typeof raw === 'object' &&
@@ -443,39 +615,51 @@ export async function shapeSignerFieldValueForApi(
     (typeof (raw as Record<string, unknown>).imageUri === 'string' ||
       typeof (raw as Record<string, unknown>).image === 'string');
 
-  if (!isSignFieldType(fieldType) && !looksLikeSignature) return raw;
-
-  if (typeof raw === 'string' && raw.trim()) {
-    return { image: raw };
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-
-  const o = raw as Record<string, unknown>;
-  if (typeof o.image === 'string' && o.image.trim()) {
-    return { image: o.image };
-  }
-  if (typeof o.imageUri === 'string' && o.imageUri.trim()) {
-    const uri = o.imageUri;
-    if (uri.startsWith('data:')) {
-      return { image: uri };
+  if (isSignFieldType(fieldType) || looksLikeSignature) {
+    if (typeof raw === 'string' && raw.trim()) {
+      return { value: { image: raw } };
     }
-    const { readFileBase64 } = await import('../services/signatureSessionCache');
-    const b64 = await readFileBase64(uri);
-    return { image: `data:image/png;base64,${b64}` };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { value: raw };
+    }
+    const o = raw as Record<string, unknown>;
+    if (typeof o.image === 'string' && o.image.trim()) {
+      return { value: { image: o.image } };
+    }
+    if (typeof o.imageUri === 'string' && o.imageUri.trim()) {
+      const uri = o.imageUri;
+      if (uri.startsWith('data:')) {
+        return { value: { image: uri } };
+      }
+      const { readFileBase64 } = await import('../services/signatureSessionCache');
+      const b64 = await readFileBase64(uri);
+      return { value: { image: `data:image/png;base64,${b64}` } };
+    }
+    return { value: raw };
   }
-  return raw;
+
+  if (isDateFieldType(fieldType)) {
+    const normalized = normalizeEnvelopeDateValue(raw, timezone);
+    if (!normalized) return { omit: true };
+    return { value: normalized };
+  }
+
+  return shapeEnvelopeFieldValueForApi(fieldType, raw, timezone);
 }
 
 export async function shapeSignerValuesForApi(
   session: NormalizedSignerSession,
   values: Record<string, unknown>,
   editableKeys: ReadonlySet<string> = session.editableFieldKeys,
+  timezone: string = signerLocalTimezone(),
 ): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(values)) {
     if (!isFieldEditable(editableKeys, key)) continue;
     const fieldType = lookupFieldType(session, key);
-    out[key] = await shapeSignerFieldValueForApi(val, fieldType);
+    const shaped = await shapeSignerFieldValueForApi(val, fieldType, timezone);
+    if ('omit' in shaped && shaped.omit) continue;
+    out[key] = shaped.value;
   }
   return out;
 }

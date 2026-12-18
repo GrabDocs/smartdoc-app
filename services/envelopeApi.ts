@@ -6,6 +6,7 @@ import type {
   FieldAssignmentInput,
   RecipientInput,
   ReplaceDocumentsInput,
+  SignerDocumentPagesPayload,
   SignerSessionPayload,
 } from '../types/signature';
 import { apiClient } from './api';
@@ -247,11 +248,23 @@ export async function getSignSession(envelopeId: string | number) {
   return request<SignerSessionPayload>('GET', `/${envSeg(envelopeId)}/sign-session`);
 }
 
+/** Lazy page images for one envelope document (authenticated session signer). */
+export async function getSessionDocumentPages(
+  envelopeId: string | number,
+  documentKey: string,
+) {
+  return request<SignerDocumentPagesPayload>(
+    'GET',
+    `/${envSeg(envelopeId)}/session-documents/${encodeURIComponent(documentKey)}`,
+  );
+}
+
 export async function sessionAutosave(
   envelopeId: string | number,
   values: Record<string, unknown>,
   sessionRevision?: number,
   signal?: AbortSignal,
+  timezone?: string,
 ) {
   return request<{ success: boolean; saved: number }>(
     'POST',
@@ -260,6 +273,7 @@ export async function sessionAutosave(
       signal,
       data: {
         values,
+        ...(timezone ? { timezone } : {}),
         ...(sessionRevision != null ? { session_generated_at_revision: sessionRevision } : {}),
       },
     },
@@ -315,11 +329,20 @@ export async function getSignView(token: string) {
   return request<SignerSessionPayload>('GET', `/sign/${encodeURIComponent(token)}`);
 }
 
+/** Lazy page images for one envelope document (public token signer). */
+export async function getTokenDocumentPages(token: string, documentKey: string) {
+  return request<SignerDocumentPagesPayload>(
+    'GET',
+    `/sign/${encodeURIComponent(token)}/documents/${encodeURIComponent(documentKey)}`,
+  );
+}
+
 export async function tokenAutosave(
   token: string,
   values: Record<string, unknown>,
   sessionRevision?: number,
   signal?: AbortSignal,
+  timezone?: string,
 ) {
   return request<{ success: boolean; saved: number; envelope_revision?: number }>(
     'POST',
@@ -328,6 +351,7 @@ export async function tokenAutosave(
       signal,
       data: {
         values,
+        ...(timezone ? { timezone } : {}),
         ...(sessionRevision != null ? { session_generated_at_revision: sessionRevision } : {}),
       },
     },

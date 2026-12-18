@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { RuntimeDocument } from '../../types/signature';
 import { sessionAttachmentViewed, tokenAttachmentViewed } from '../../services/envelopeApi';
+import PinchablePageStack from './PinchablePageStack';
 
 interface Props {
   document: RuntimeDocument;
@@ -31,25 +32,32 @@ export default function AttachmentDocTab({ document, envelopeId, isTokenMode, to
   }, [document.documentKey, envelopeId, isTokenMode, onViewed, token]);
 
   return (
-    <ScrollView style={styles.scroll}>
-      <Text style={[styles.title, { color: colors.text }]}>{document.title}</Text>
-      <Text style={[styles.hint, { color: colors.textSecondary }]}>Reference document (view only)</Text>
-      {document.pages.map((p) => (
-        <Image key={p.index} source={{ uri: p.imageUrl }} style={styles.page} resizeMode="contain" />
-      ))}
-      {document.pages.length === 0 ? (
+    <PinchablePageStack
+      contentContainerStyle={styles.content}
+      header={
+        <>
+          <Text style={[styles.title, { color: colors.text }]}>{document.title}</Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            Reference document (view only)
+          </Text>
+        </>
+      }
+      pages={document.pages.map((p) => ({
+        key: String(p.index),
+        uri: p.imageUrl,
+      }))}
+      empty={
         <View style={styles.empty}>
           <Text style={{ color: colors.textSecondary }}>No preview available</Text>
         </View>
-      ) : null}
-    </ScrollView>
+      }
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, padding: 14 },
+  content: { padding: 14, paddingBottom: 24 },
   title: { fontSize: 18, fontWeight: '600', marginBottom: 4 },
   hint: { fontSize: 13, marginBottom: 16 },
-  page: { width: '100%', height: 480, marginBottom: 12, backgroundColor: '#f5f5f5' },
   empty: { padding: 40, alignItems: 'center' },
 });

@@ -34,6 +34,8 @@ export interface WizardField {
   y?: number;
   w?: number;
   h?: number;
+  /** Dropdown / multi-select choices when the template defines them. */
+  options?: string[];
   /** Soft-delete flag. When true, field is excluded from live editor but sent in PATCH payload. */
   deleted?: boolean;
   /** Local-only: last interaction timestamp for z-index bump. Not persisted. */
@@ -210,10 +212,27 @@ export interface SignerSourcePayload {
   display_name?: string;
   interactive?: boolean;
   document_role?: string;
+  /** Embedded pages (legacy single-doc). Multi-doc envelopes omit these and set pages_lazy. */
   page_images?: string[];
+  page_count?: number;
+  /** True when page_images must be fetched via session-documents / sign/.../documents. */
+  pages_lazy?: boolean;
   template_fields?: WizardField[];
+  template_id?: number | null;
   json_fields?: unknown;
   settings?: Record<string, unknown>;
+}
+
+/** Lazy page payload from GET …/session-documents/<key> or …/sign/<token>/documents/<key>. */
+export interface SignerDocumentPagesPayload {
+  success?: boolean;
+  document_key: string;
+  type?: string;
+  page_images: string[];
+  page_count?: number;
+  template_fields?: WizardField[];
+  template_id?: number | null;
+  page_images_error?: string;
 }
 
 export interface SignerFieldAssignmentRow {
@@ -318,6 +337,8 @@ export interface RuntimeField {
   readonly required: boolean;
   readonly assignedRecipientId?: number;
   readonly rect?: { page: number; x: number; y: number; w: number; h: number };
+  /** Dropdown / multi-select choices when the template defines them. */
+  readonly options?: readonly string[];
   readonly schema?: unknown;
   readonly visibility?: {
     visibleIf?: unknown;
@@ -348,6 +369,8 @@ export interface RuntimeDocument {
   readonly interactive: boolean;
   readonly requiresAssignment: boolean;
   readonly capabilities: RuntimeDocumentCapabilities;
+  /** True when this doc needs a lazy page fetch (fillable/attachment) and pages are empty. */
+  readonly pagesLazy?: boolean;
   readonly metadata: {
     templateId?: number;
     formId?: number;

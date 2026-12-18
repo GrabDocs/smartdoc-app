@@ -8,8 +8,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -20,6 +18,7 @@ import { waitForFillDocument, type FillDocumentResponse } from '../../../service
 
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
+import PinchablePageStack from '../../../components/signatures/PinchablePageStack';
 import { truncateAppHeaderTitle } from '../../../utils/chatTitleDisplay';
 
 export default function FillSessionScreen() {
@@ -103,16 +102,13 @@ export default function FillSessionScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.pages}>
-        {doc.page_images.map((uri, index) => (
-          <Image
-            key={`page-${index}`}
-            source={{ uri }}
-            style={styles.pageImage}
-            resizeMode="contain"
-          />
-        ))}
-      </ScrollView>
+      <PinchablePageStack
+        contentContainerStyle={styles.pages}
+        pages={doc.page_images.map((uri, index) => ({
+          key: `page-${index}`,
+          uri,
+        }))}
+      />
     </SafeAreaView>
   );
 }
@@ -125,7 +121,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 10,
-    gap: 12},
+    gap: 12,
+  },
   headerTitle: { fontSize: 17, fontWeight: '600' },
-  pages: { padding: 12, paddingBottom: 24, gap: 16, alignItems: 'center' },
-  pageImage: { width: '100%', aspectRatio: 0.77, backgroundColor: '#fff' } });
+  pages: { padding: 12, paddingBottom: 24, alignItems: 'center' },
+});

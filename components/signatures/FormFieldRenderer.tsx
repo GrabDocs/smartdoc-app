@@ -1,8 +1,19 @@
 import React, { useEffect, useRef } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { RuntimeDocument } from '../../types/signature';
-import { hasFieldSignature, isDateFieldType, isFieldEditable, isSignFieldType, dateFieldDisplayText } from '../../utils/signatureRuntime';
+import {
+  dateFieldDisplayText,
+  hasFieldSignature,
+  isChoiceFieldType,
+  isDateFieldType,
+  isFieldEditable,
+  isMultiChoiceFieldType,
+  isMultilineTextFieldType,
+  isSignFieldType,
+  isTextFieldType,
+  textFieldDisplayValue,
+} from '../../utils/signatureRuntime';
 import { isLockedIdentityField } from '../../utils/signerGuide';
 
 interface Props {
@@ -84,20 +95,58 @@ export default function FormFieldRenderer({
                     : '—'}
               </Text>
             ) : isDateFieldType(f.type) ? (
-              <Text style={[styles.dateValue, { color: colors.text }]}>
-                {dateFieldDisplayText(val) || '—'}
-              </Text>
+              <TouchableOpacity
+                disabled={!editable}
+                onPress={() => onFieldPress(f.key, f.type)}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.dateValue, { color: colors.text }]}>
+                  {dateFieldDisplayText(val) || (editable ? 'Tap to choose date' : '—')}
+                </Text>
+              </TouchableOpacity>
+            ) : isChoiceFieldType(f.type) || isMultiChoiceFieldType(f.type) ? (
+              <TouchableOpacity
+                style={[styles.choiceBtn, { borderColor: colors.border }]}
+                disabled={!editable}
+                onPress={() => onFieldPress(f.key, f.type)}
+                accessibilityRole="button"
+              >
+                <Text style={{ color: textFieldDisplayValue(val) ? colors.text : colors.textSecondary }}>
+                  {textFieldDisplayValue(val) || (editable ? 'Tap to choose' : '—')}
+                </Text>
+              </TouchableOpacity>
+            ) : isTextFieldType(f.type) ? (
+              <TextInput
+                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                editable={editable}
+                value={textFieldDisplayValue(val)}
+                onChangeText={(t) => onTextChange(f.key, t)}
+                placeholder={f.label}
+                placeholderTextColor={colors.textSecondary}
+                multiline={isMultilineTextFieldType(f.type)}
+                autoFocus={focused && editable}
+                keyboardType={
+                  f.type === 'email'
+                    ? 'email-address'
+                    : f.type === 'phone'
+                      ? 'phone-pad'
+                      : f.type === 'number'
+                        ? 'numeric'
+                        : 'default'
+                }
+                autoComplete={f.type === 'email' ? 'email' : 'name'}
+                textContentType={f.type === 'email' ? 'emailAddress' : 'name'}
+                importantForAutofill="yes"
+              />
             ) : (
               <TextInput
                 style={[styles.input, { color: colors.text, borderColor: colors.border }]}
                 editable={editable}
-                value={typeof val === 'string' ? val : ''}
+                value={textFieldDisplayValue(val)}
                 onChangeText={(t) => onTextChange(f.key, t)}
                 placeholder={f.label}
                 placeholderTextColor={colors.textSecondary}
-                autoComplete="name"
-                textContentType="name"
-                importantForAutofill="yes"
+                autoFocus={focused && editable}
               />
             )}
           </View>
@@ -115,4 +164,9 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontWeight: '500', marginBottom: 6 },
   input: { borderWidth: 1, borderRadius: 8, padding: 10, fontSize: 16 },
   dateValue: { fontSize: 16, paddingVertical: 8 },
+  choiceBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+  },
 });

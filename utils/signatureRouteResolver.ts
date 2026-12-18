@@ -84,6 +84,21 @@ export function hubFillSessionRoute(token: string): Href {
   return `/signatures/fill/${encodeURIComponent(token)}` as Href;
 }
 
+/**
+ * Web ``/fill?envelopeToken=…`` → token signer.
+ * Web ``/fill?envelopeId=…`` → authenticated session signer (not the plain fill share viewer).
+ */
+export function hubEnvelopeFillDeepLink(params: {
+  envelopeToken?: string | null;
+  envelopeId?: string | null;
+}): Href {
+  const token = String(params.envelopeToken || '').trim();
+  if (token) return `/signatures/sign/token/${encodeURIComponent(token)}` as Href;
+  const id = String(params.envelopeId || '').trim();
+  if (id) return `/signatures/sign/${encodeURIComponent(id)}` as Href;
+  return hubFillRoute();
+}
+
 export function hubFillCompleteRoute(params: {
   templateId?: string | number;
   filledFileId?: string | number;

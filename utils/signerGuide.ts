@@ -6,12 +6,16 @@
 import type { NormalizedSignerSession, RuntimeField } from '../types/signature';
 import {
   hasFieldSignature,
+  isChoiceFieldType,
   isDateFieldType,
   isFieldEditable,
+  isMultiChoiceFieldType,
   isSignFieldType,
+  isTextFieldType,
+  textFieldDisplayValue,
 } from './signatureRuntime';
 
-export type SignerGuideKind = 'signature' | 'initials' | 'text' | 'checkbox';
+export type SignerGuideKind = 'signature' | 'initials' | 'text' | 'checkbox' | 'dropdown';
 
 export interface SignerGuideStop {
   id: string;
@@ -25,32 +29,19 @@ export interface SignerGuideStop {
   required: boolean;
 }
 
-function normalizeGuideType(type: string | undefined | null): string {
-  return String(type || '').trim().toLowerCase();
-}
-
 export function signerGuideActionLabel(kind: SignerGuideKind): string {
   if (kind === 'signature') return 'Sign';
   if (kind === 'initials') return 'Initial';
   if (kind === 'checkbox') return 'Check';
+  if (kind === 'dropdown') return 'Choose';
   return 'Fill in';
 }
 
-export function isSignerGuideKind(type: string): type is SignerGuideKind {
-  const t = normalizeGuideType(type);
-  return t === 'signature' || t === 'initials' || t === 'text' || t === 'checkbox';
-}
-
-/** True when this signer still has to act on the field. Dates are server-filled. */
+/** True when this signer still has to act on the field. Dates are auto-filled. */
 export function isSignerGuideValueFilled(kind: SignerGuideKind, value: unknown): boolean {
   if (kind === 'signature' || kind === 'initials') return hasFieldSignature(value);
-  if (kind === 'text') {
-    if (typeof value === 'string') return value.trim().length > 0;
-    if (value && typeof value === 'object' && 'text' in (value as object)) {
-      const text = (value as { text?: unknown }).text;
-      return typeof text === 'string' && text.trim().length > 0;
-    }
-    return false;
+  if (kind === 'text' || kind === 'dropdown') {
+    return textFieldDisplayValue(value).trim().length > 0;
   }
   if (kind === 'checkbox') {
     if (typeof value === 'object' && value != null && 'checked' in value) {
@@ -79,9 +70,17 @@ export function nextSignerGuideStop(
 
 function fieldGuideKind(field: RuntimeField): SignerGuideKind | null {
   if (isDateFieldType(field.type)) return null;
-  const t = normalizeGuideType(field.type);
-  if (!isSignerGuideKind(t)) return null;
-  return t;
+  if (isSignFieldType(field.type)) {
+    return normalizeFormSignKind(field.type);
+  }
+  if (field.type === 'checkbox') return 'checkbox';
+  if (isChoiceFieldType(field.type) || isMultiChoiceFieldType(field.type)) return 'dropdown';
+  if (isTextFieldType(field.type)) return 'text';
+  return null;
+}
+
+function normalizeFormSignKind(type: string): 'signature' | 'initials' {
+  return type === 'initials' ? 'initials' : 'signature';
 }
 
 export function buildSignerGuideStops(

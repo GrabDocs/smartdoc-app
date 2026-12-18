@@ -690,13 +690,16 @@ ${DRAFT_EDITOR_FEATURES_JS}
       });
 
       var lastTap=0;
-      el.addEventListener('touchend',function(e){
+      el.addEventListener('touchend',function(){
         var now=Date.now();
-        if(now-lastTap<300){
-          if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage('__DOUBLE_TAP__');
-          e.preventDefault();
-        }
+        var isDouble=now-lastTap<300;
         lastTap=now;
+        if(!isDouble) return;
+        setTimeout(function(){
+          var sel=window.getSelection();
+          if(sel&&!sel.isCollapsed) return;
+          if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage('__DOUBLE_TAP__');
+        },40);
       });
 
       function resetTopScroll(){
@@ -1565,6 +1568,21 @@ export default function DraftEditScreen() {
       return;
     }
 
+    if (rawHtml.startsWith('__CLIP__:')) {
+      try {
+        const payload = JSON.parse(rawHtml.slice('__CLIP__:'.length));
+        const text = typeof payload?.text === 'string' ? payload.text : '';
+        if (!text) {
+          Alert.alert('Nothing selected', 'Select some text first.');
+          return;
+        }
+        void Clipboard.setStringAsync(text);
+      } catch {
+        /* ignore malformed clipboard payloads */
+      }
+      return;
+    }
+
     if (rawHtml.startsWith('__OUTLINE__:')) {
       try {
         const items = JSON.parse(rawHtml.slice('__OUTLINE__:'.length));
@@ -1998,15 +2016,58 @@ export default function DraftEditScreen() {
         : `${others.length} people are editing`;
 
   const editorMoreButtonRef = useRef<View>(null);
+  const editMenuButtonRef = useRef<View>(null);
   const [editorMenuVisible, setEditorMenuVisible] = useState(false);
   const [editorMenuAnchor, setEditorMenuAnchor] = useState({ top: 0, right: 0 });
+  const [editMenuVisible, setEditMenuVisible] = useState(false);
+  const [editMenuAnchor, setEditMenuAnchor] = useState({ top: 0, right: 0 });
 
   const handleEditorMoreOptions = useCallback(() => {
+    setEditMenuVisible(false);
     editorMoreButtonRef.current?.measureInWindow((x, y, width, height) => {
       const screenWidth = Dimensions.get('window').width;
       setEditorMenuAnchor({ top: y + height + 6, right: screenWidth - x - width });
       setEditorMenuVisible(true);
     });
+  }, []);
+
+  const handleOpenEditMenu = useCallback(() => {
+    setEditorMenuVisible(false);
+    editMenuButtonRef.current?.measureInWindow((x, y, width, height) => {
+      const screenWidth = Dimensions.get('window').width;
+      setEditMenuAnchor({ top: y + height + 6, right: screenWidth - x - width });
+      setEditMenuVisible(true);
+    });
+  }, []);
+
+  const copySelection = useCallback(() => {
+    setEditMenuVisible(false);
+    webViewRef.current?.injectJavaScript(gdCall('gdCopySelection'));
+  }, []);
+
+  const cutSelection = useCallback(() => {
+    setEditMenuVisible(false);
+    webViewRef.current?.injectJavaScript(gdCall('gdCutSelection'));
+  }, []);
+
+  const deleteSelection = useCallback(() => {
+    setEditMenuVisible(false);
+    webViewRef.current?.injectJavaScript(gdCall('gdDeleteSelection'));
+  }, []);
+
+  const selectAllText = useCallback(() => {
+    setEditMenuVisible(false);
+    webViewRef.current?.injectJavaScript(gdCall('gdSelectAll'));
+  }, []);
+
+  const pasteClipboard = useCallback(async () => {
+    setEditMenuVisible(false);
+    const text = await Clipboard.getStringAsync();
+    if (!text) {
+      Alert.alert('Nothing to paste', 'The clipboard is empty.');
+      return;
+    }
+    webViewRef.current?.injectJavaScript(gdCall('gdPasteText', text));
   }, []);
 
   const handleCreateShareLink = useCallback(async () => {
@@ -2131,6 +2192,8 @@ export default function DraftEditScreen() {
     },
     headerActions: { flexDirection: 'row', alignItems: 'center' },
     headerBtn: { padding: 8, marginTop: 4 },
+    headerMenuBtn: { paddingHorizontal: 8, paddingVertical: 8 },
+    headerMenuBtnText: { fontSize: 16, fontWeight: '600', color: colors.primary || '#007AFF' },
     offlineBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2380,6 +2443,7 @@ export default function DraftEditScreen() {
     },
     popoverItemIcon: { marginRight: 12 },
     popoverItemText: { fontSize: 16, color: colors.text, flex: 1 },
+    popoverItemTextDisabled: { fontSize: 16, color: colors.textSecondary, flex: 1 },
     popoverItemTextDestructive: { fontSize: 16, color: '#FF3B30', flex: 1 },
   }), [colors, isDarkMode]);
 
@@ -2465,6 +2529,15 @@ export default function DraftEditScreen() {
                 onPress={() => { if (shareLink) setShowSendLinkModal(true); else setShowShareModal(true); }}
               >
                 <AppHeaderIcon name="share-outline" color={colors.primary || '#007AFF'} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                ref={editMenuButtonRef}
+                style={dynamicStyles.headerMenuBtn}
+                onPress={handleOpenEditMenu}
+                accessibilityLabel="Edit"
+                accessibilityRole="button"
+              >
+                <Text style={dynamicStyles.headerMenuBtnText}>Edit</Text>
               </TouchableOpacity>
               <TouchableOpacity ref={editorMoreButtonRef} style={dynamicStyles.headerBtn} onPress={handleEditorMoreOptions}>
                 <AppHeaderIcon name="ellipsis-horizontal-circle" color={colors.primary || '#007AFF'} />
@@ -2570,6 +2643,18 @@ export default function DraftEditScreen() {
               <Ionicons name="arrow-redo-outline" size={24} color={colors.text} />
             </TouchableOpacity>
             )}
+
+            <View style={dynamicStyles.toolBtnDivider} />
+
+            <TouchableOpacity style={dynamicStyles.toolBtn} onPressIn={persistEditorSelection} onPress={cutSelection} accessibilityLabel="Cut">
+              <Ionicons name="cut-outline" size={22} color={colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity style={dynamicStyles.toolBtn} onPressIn={persistEditorSelection} onPress={copySelection} accessibilityLabel="Copy">
+              <Ionicons name="copy-outline" size={22} color={colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity style={dynamicStyles.toolBtn} onPressIn={persistEditorSelection} onPress={() => { void pasteClipboard(); }} accessibilityLabel="Paste">
+              <Ionicons name="clipboard-outline" size={22} color={colors.text} />
+            </TouchableOpacity>
 
             <View style={dynamicStyles.toolBtnDivider} />
 
@@ -3160,6 +3245,57 @@ export default function DraftEditScreen() {
           </TouchableOpacity>
         </TouchableOpacity>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={editMenuVisible} transparent animationType="fade" onRequestClose={() => setEditMenuVisible(false)}>
+        <TouchableWithoutFeedback onPress={() => setEditMenuVisible(false)}>
+          <View style={dynamicStyles.popoverOverlay}>
+            <View style={[dynamicStyles.popoverCard, { top: editMenuAnchor.top, right: editMenuAnchor.right }]}>
+              <TouchableOpacity
+                style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]}
+                disabled={!canUndo}
+                onPress={() => {
+                  setEditMenuVisible(false);
+                  execCommandAndSync('undo');
+                }}
+              >
+                <Ionicons name="arrow-undo-outline" size={20} color={canUndo ? colors.text : colors.textSecondary} style={dynamicStyles.popoverItemIcon} />
+                <Text style={canUndo ? dynamicStyles.popoverItemText : dynamicStyles.popoverItemTextDisabled}>Undo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]}
+                disabled={!canRedo}
+                onPress={() => {
+                  setEditMenuVisible(false);
+                  execCommandAndSync('redo');
+                }}
+              >
+                <Ionicons name="arrow-redo-outline" size={20} color={canRedo ? colors.text : colors.textSecondary} style={dynamicStyles.popoverItemIcon} />
+                <Text style={canRedo ? dynamicStyles.popoverItemText : dynamicStyles.popoverItemTextDisabled}>Redo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={cutSelection}>
+                <Ionicons name="cut-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                <Text style={dynamicStyles.popoverItemText}>Cut</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={copySelection}>
+                <Ionicons name="copy-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                <Text style={dynamicStyles.popoverItemText}>Copy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={() => { void pasteClipboard(); }}>
+                <Ionicons name="clipboard-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                <Text style={dynamicStyles.popoverItemText}>Paste</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={selectAllText}>
+                <Ionicons name="text-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                <Text style={dynamicStyles.popoverItemText}>Select all</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={dynamicStyles.popoverItem} onPress={deleteSelection}>
+                <Ionicons name="backspace-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
+                <Text style={dynamicStyles.popoverItemText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableWithoutFeedback>
       </Modal>
 
       {/* Editor ... popover */}

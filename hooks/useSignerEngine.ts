@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../app/context/auth';
 import {
   EnvelopeApiError,
+  getSessionDocumentPages,
   getSignSession,
   getSignView,
+  getTokenDocumentPages,
   isPhoneVerificationRequiredError,
   makeIdempotencyKey,
   sessionAutosave,
@@ -35,12 +37,15 @@ import type {
   PendingSubmission,
   SessionState,
 } from '../types/signature';
+import { signerLocalTimezone } from '../utils/envelopeDateValue';
 import {
+  applyDocumentPagesToSession,
   buildSignerAutoFillDate,
   dateFieldDisplayText,
   isDateFieldType,
   isFieldEditable,
   normalizeSignerPayload,
+  runtimeDocNeedsPageImages,
   shapeSignerValuesForApi,
 } from '../utils/signatureRuntime';
 import { errorLogger } from '../services/errorLogger';
@@ -98,6 +103,10 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
   const [fieldValues, setFieldValues] = useState<Record<string, unknown>>({});
   const [error, setError] = useState<string | null>(null);
   const [pendingSubmission, setPendingSubmission] = useState<PendingSubmission | null>(null);
+  /** document_key → loading/error for lazy page fetches */
+  const [docPagesStatus, setDocPagesStatus] = useState<
+    Record<string, 'loading' | 'error' | 'loaded'>
+  >({});
 
   const autosaveSeqRef = useRef(0);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,6 +119,9 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
   const optsRef = useRef(opts);
   const userIdRef = useRef(userId);
   const hydrateInFlightRef = useRef(false);
+  const pagesInFlightRef = useRef<Set<string>>(new Set());
+  const docPagesStatusRef = useRef(docPagesStatus);
+  docPagesStatusRef.current = docPagesStatus;
   fieldValuesRef.current = fieldValues;
   pendingSubmissionRef.current = pendingSubmission;
   sessionRef.current = session;
@@ -155,6 +167,64 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     },
     [persistCache],
   );
+
+  /**
+   * Lazy-load page images for one document (fillable/attachment).
+   * Cached after first success — no refetch when pages already present.
+   * Skips until phone OTP is verified when required.
+   */
+  const ensureDocumentPages = useCallback(async (documentKey: string) => {
+    const key = String(documentKey || '').trim();
+    if (!key) return;
+    const sess = sessionRef.current;
+    if (!sess) return;
+    if (sess.phoneVerificationRequired && !sess.phoneVerified) return;
+
+    const doc = sess.documents.find((d) => d.documentKey === key);
+    if (!doc || !runtimeDocNeedsPageImages(doc)) return;
+    if (doc.pages.length > 0) {
+      setDocPagesStatus((prev) => (prev[key] === 'loaded' ? prev : { ...prev, [key]: 'loaded' }));
+      return;
+    }
+    if (pagesInFlightRef.current.has(key)) return;
+
+    pagesInFlightRef.current.add(key);
+    setDocPagesStatus((prev) => ({ ...prev, [key]: 'loading' }));
+    try {
+      const o = optsRef.current;
+      const payload =
+        o.token
+          ? await getTokenDocumentPages(o.token, key)
+          : o.envelopeId
+            ? await getSessionDocumentPages(o.envelopeId, key)
+            : null;
+      if (!payload) throw new Error('Missing envelope id or token');
+      if (payload.page_images_error) {
+        throw new Error(payload.page_images_error);
+      }
+      const next = applyDocumentPagesToSession(sessionRef.current ?? sess, key, payload);
+      setSession(next);
+      sessionRef.current = next;
+      setDocPagesStatus((prev) => ({ ...prev, [key]: 'loaded' }));
+    } catch (e: unknown) {
+      if (isPhoneVerificationRequiredError(e)) {
+        setError('Phone verification required before continuing.');
+        setDocPagesStatus((prev) => {
+          const { [key]: _removed, ...rest } = prev;
+          return rest;
+        });
+        return;
+      }
+      setDocPagesStatus((prev) => ({ ...prev, [key]: 'error' }));
+      setError(e instanceof Error ? e.message : 'Could not load document pages.');
+      errorLogger.logError(e instanceof Error ? e : new Error(String(e)), {
+        errorType: 'signature_document_pages_failed',
+        metadata: { documentKey: key, envelopeSessionId: envelopeSessionIdRef.current },
+      });
+    } finally {
+      pagesInFlightRef.current.delete(key);
+    }
+  }, []);
 
   const hydrate = useCallback(async () => {
     const o = optsRef.current;
@@ -249,6 +319,26 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       } else {
         setState('active');
       }
+
+      // Multi-doc open payload is metadata-only — fetch pages for the first
+      // fillable/attachment after phone OTP (if any) is satisfied.
+      const phoneOk = !normalized.phoneVerificationRequired || normalized.phoneVerified;
+      if (phoneOk) {
+        const firstNeeding = normalized.documents.find(
+          (d) => runtimeDocNeedsPageImages(d) && d.pages.length === 0,
+        );
+        if (firstNeeding) {
+          void ensureDocumentPages(firstNeeding.documentKey);
+        } else {
+          for (const d of normalized.documents) {
+            if (runtimeDocNeedsPageImages(d) && d.pages.length > 0) {
+              setDocPagesStatus((prev) =>
+                prev[d.documentKey] === 'loaded' ? prev : { ...prev, [d.documentKey]: 'loaded' },
+              );
+            }
+          }
+        }
+      }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to load signing session';
       setError(msg);
@@ -282,12 +372,25 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     setState((s) => (s === 'active' || s === 'offline_dirty' ? 'autosaving' : s));
     try {
       const o = optsRef.current;
-      const shaped = await shapeSignerValuesForApi(session, delta);
+      const timezone = signerLocalTimezone();
+      const shaped = await shapeSignerValuesForApi(session, delta, session.editableFieldKeys, timezone);
       if (Object.keys(shaped).length === 0) return;
       if (isTokenMode && o.token) {
-        await tokenAutosave(o.token, shaped, session.sessionGeneratedAtRevision, controller.signal);
+        await tokenAutosave(
+          o.token,
+          shaped,
+          session.sessionGeneratedAtRevision,
+          controller.signal,
+          timezone,
+        );
       } else if (o.envelopeId) {
-        await sessionAutosave(o.envelopeId, shaped, session.sessionGeneratedAtRevision, controller.signal);
+        await sessionAutosave(
+          o.envelopeId,
+          shaped,
+          session.sessionGeneratedAtRevision,
+          controller.signal,
+          timezone,
+        );
       }
       if (controller.signal.aborted || seq < autosaveSeqRef.current) return;
       pendingDeltaRef.current = {};
@@ -465,11 +568,17 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
         startedAt,
       });
       setState('uploading');
-      const shapedValues = await shapeSignerValuesForApi(session, fieldValuesRef.current);
+      const timezone = signerLocalTimezone();
+      const shapedValues = await shapeSignerValuesForApi(
+        session,
+        fieldValuesRef.current,
+        session.editableFieldKeys,
+        timezone,
+      );
       const payload = {
         values: shapedValues,
         doc_pages,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone,
         session_generated_at_revision: session.sessionGeneratedAtRevision,
       };
       setState('awaiting_server');
@@ -563,7 +672,9 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     fieldValues,
     error,
     pendingSubmission,
+    docPagesStatus,
     setFieldValue,
+    ensureDocumentPages,
     submit,
     decline,
     reloadAfterConflict,

@@ -7,6 +7,8 @@
  *
  * Core invariant: always use a fixed-size container (renderedW × renderedH),
  * never rely on Image resizeMode="contain" intrinsic layout for field positioning.
+ *
+ * Pinch-to-zoom matches PreparePageCanvas (zoom multiplies fit scale; scroll center preserved).
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,18 +17,30 @@ import {
   FlatList,
   Image,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import { captureRef } from 'react-native-view-shot';
 import AlignmentDebugOverlay from './prepare/AlignmentDebugOverlay';
+import { usePinchZoomGesture } from '../../hooks/usePinchZoomGesture';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { RuntimeDocument } from '../../types/signature';
-import { fieldImageUri, isFieldEditable, dateFieldDisplayText } from '../../utils/signatureRuntime';
+import {
+  dateFieldDisplayText,
+  fieldImageUri,
+  isChoiceFieldType,
+  isDateFieldType,
+  isFieldEditable,
+  isMultiChoiceFieldType,
+  isMultilineTextFieldType,
+  isSignFieldType,
+  isTextFieldType,
+  textFieldDisplayValue,
+} from '../../utils/signatureRuntime';
 import {
   buildAlignmentOverlays,
   computeRenderedSize,
@@ -108,13 +122,27 @@ export default function PdfFieldRenderer({
     [pageDim, viewportSize.w, viewportSize.h],
   );
 
-  const zoomLevel = 1;
+  const { zoomLevel, pinchGesture, pinchScrollLocked, onScroll, isPinchingRef } =
+    usePinchZoomGesture({
+      fitScale,
+      pageDim: pageDim ?? null,
+      viewportSize,
+      scrollRef,
+      initialZoom: 1,
+    });
+
   const { renderedW, renderedH } = hasValidDimensions && fitScale
     ? computeRenderedSize({ width: pageDim!.width, height: pageDim!.height }, fitScale, zoomLevel)
     : { renderedW: 0, renderedH: 0 };
 
+  const showVerticalScrollIndicator =
+    viewportSize.h > 0 && renderedH > viewportSize.h + 1;
+  const showHorizontalScrollIndicator =
+    viewportSize.w > 0 && renderedW > viewportSize.w + 1;
+
   useEffect(() => {
     if (!focusFieldKey || !hasValidDimensions || !scrollRef.current) return;
+    if (isPinchingRef.current) return;
     const field = document.fields.find((f) => f.key === focusFieldKey && f.rect?.page === activePage);
     if (!field?.rect) return;
     const pixelRect = fieldToPixelRect(
@@ -124,7 +152,16 @@ export default function PdfFieldRenderer({
     );
     const targetY = Math.max(0, pixelRect.top - Math.max(24, viewportSize.h * 0.2));
     scrollRef.current.scrollTo({ y: targetY, animated: true });
-  }, [focusFieldKey, activePage, hasValidDimensions, renderedW, renderedH, document.fields, viewportSize.h]);
+  }, [
+    focusFieldKey,
+    activePage,
+    hasValidDimensions,
+    renderedW,
+    renderedH,
+    document.fields,
+    viewportSize.h,
+    isPinchingRef,
+  ]);
 
   const showDebug = isDebugAlignmentEnabled();
 
@@ -214,10 +251,19 @@ export default function PdfFieldRenderer({
           <ScrollView
             ref={scrollRef}
             style={styles.pageScroll}
-            contentContainerStyle={styles.pageScrollContent}
-            showsVerticalScrollIndicator={renderedH > viewportSize.h + 1}
-            bounces={renderedH > viewportSize.h + 1}
+            contentContainerStyle={[
+              styles.pageScrollContent,
+              showHorizontalScrollIndicator ? { minWidth: renderedW } : null,
+              showVerticalScrollIndicator ? { minHeight: renderedH } : null,
+            ]}
+            scrollEventThrottle={16}
+            onScroll={onScroll}
+            showsVerticalScrollIndicator={showVerticalScrollIndicator}
+            showsHorizontalScrollIndicator={showHorizontalScrollIndicator}
+            bounces={showVerticalScrollIndicator || showHorizontalScrollIndicator}
+            scrollEnabled={!pinchScrollLocked}
           >
+          <GestureDetector gesture={pinchGesture}>
           <View
             ref={ref}
             collapsable={false}
@@ -311,7 +357,15 @@ export default function PdfFieldRenderer({
                 );
               }
 
-              if (f.type === 'text') {
+              if (isTextFieldType(f.type)) {
+                const keyboardType =
+                  f.type === 'email'
+                    ? 'email-address'
+                    : f.type === 'phone'
+                      ? 'phone-pad'
+                      : f.type === 'number'
+                        ? 'numeric'
+                        : 'default';
                 return (
                   <TextInput
                     key={f.key}
@@ -328,23 +382,25 @@ export default function PdfFieldRenderer({
                       },
                     ]}
                     editable={editable}
-                    value={typeof val === 'string' ? val : ''}
+                    value={textFieldDisplayValue(val)}
                     onChangeText={(t) => onTextChange(f.key, t)}
                     placeholder={f.label}
                     placeholderTextColor={colors.textSecondary}
-                    multiline={pixelRect.height > 40}
+                    multiline={isMultilineTextFieldType(f.type) || pixelRect.height > 40}
+                    autoFocus={focused && editable}
+                    keyboardType={keyboardType}
                     underlineColorAndroid="transparent"
-                    autoComplete="name"
-                    textContentType="name"
+                    autoComplete={f.type === 'email' ? 'email' : 'name'}
+                    textContentType={f.type === 'email' ? 'emailAddress' : 'name'}
                     importantForAutofill="yes"
                   />
                 );
               }
 
-              if (f.type === 'date' || f.type === 'datetime') {
+              if (isDateFieldType(f.type)) {
                 const dateText = dateFieldDisplayText(val);
                 return (
-                  <View
+                  <TouchableOpacity
                     key={f.key}
                     style={[
                       styles.fieldBox,
@@ -353,11 +409,15 @@ export default function PdfFieldRenderer({
                         top: pixelRect.top,
                         width: pixelRect.width,
                         height: pixelRect.height,
-                        borderColor: `${colors.primary}88`,
+                        borderColor: focused ? '#2563eb' : `${colors.primary}88`,
+                        borderWidth: focused ? 3 : 1.5,
                         backgroundColor: FIELD_OVERLAY_BACKGROUND,
                       },
                     ]}
+                    disabled={!editable}
+                    onPress={() => onFieldPress(f.key, f.type)}
                     accessibilityLabel={dateText ? `Date ${dateText}` : f.label}
+                    accessibilityRole="button"
                   >
                     <Text
                       style={{
@@ -370,8 +430,49 @@ export default function PdfFieldRenderer({
                     >
                       {dateText || f.label}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                 );
+              }
+
+              if (isChoiceFieldType(f.type) || isMultiChoiceFieldType(f.type)) {
+                const choiceText = textFieldDisplayValue(val);
+                return (
+                  <TouchableOpacity
+                    key={f.key}
+                    style={[
+                      styles.fieldBox,
+                      {
+                        left: pixelRect.left,
+                        top: pixelRect.top,
+                        width: pixelRect.width,
+                        height: pixelRect.height,
+                        borderColor: focused ? '#2563eb' : editable ? colors.primary : `${colors.primary}55`,
+                        borderWidth: focused ? 3 : 1.5,
+                        backgroundColor: FIELD_OVERLAY_BACKGROUND,
+                      },
+                    ]}
+                    disabled={!editable}
+                    onPress={() => onFieldPress(f.key, f.type)}
+                    accessibilityRole="button"
+                    accessibilityLabel={choiceText || f.label}
+                  >
+                    <Text
+                      style={{
+                        fontSize: Math.max(Math.min(pixelRect.height * 0.4, 13), 9),
+                        color: choiceText ? colors.text : colors.textSecondary,
+                        textAlign: 'center',
+                        paddingHorizontal: 4,
+                      }}
+                      numberOfLines={2}
+                    >
+                      {choiceText || f.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }
+
+              if (!isSignFieldType(f.type)) {
+                return null;
               }
 
               const imgUri = fieldImageUri(val);
@@ -419,6 +520,7 @@ export default function PdfFieldRenderer({
               <AlignmentDebugOverlay overlays={debugOverlays} />
             )}
           </View>
+          </GestureDetector>
           </ScrollView>
         )}
       </View>

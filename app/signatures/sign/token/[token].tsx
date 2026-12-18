@@ -105,6 +105,8 @@ export default function TokenSignScreen() {
             onDecline={() => void engine.decline()}
             onBack={handleBack}
             onReloadConflict={() => void engine.reloadAfterConflict()}
+            onEnsureDocumentPages={(key) => void engine.ensureDocumentPages(key)}
+            docPagesStatus={engine.docPagesStatus}
           />
           {captureHost}
         </>

@@ -1,5 +1,14 @@
 import type { WizardField } from '../types/signature';
-import { fieldImageUri } from './signatureRuntime';
+import {
+  dateFieldDisplayText,
+  fieldImageUri,
+  isChoiceFieldType,
+  isDateFieldType,
+  isMultiChoiceFieldType,
+  isSignFieldType,
+  isTextFieldType,
+  textFieldDisplayValue,
+} from './signatureRuntime';
 
 export type TemplateFieldValuePayload = {
   image?: string;
@@ -17,7 +26,7 @@ export function buildTemplateFieldValues(
     const val = fieldValues[field.id];
     if (val == null) continue;
 
-    if (field.type === 'signature' || field.type === 'initials') {
+    if (isSignFieldType(field.type)) {
       const image = fieldImageUri(val);
       if (image) out[field.id] = { image };
       continue;
@@ -26,8 +35,15 @@ export function buildTemplateFieldValues(
       out[field.id] = { checked: Boolean(val) };
       continue;
     }
-    if (field.type === 'text' || field.type === 'date') {
-      const text = typeof val === 'string' ? val.trim() : '';
+    if (
+      isTextFieldType(field.type) ||
+      isDateFieldType(field.type) ||
+      isChoiceFieldType(field.type) ||
+      isMultiChoiceFieldType(field.type)
+    ) {
+      const text = isDateFieldType(field.type)
+        ? dateFieldDisplayText(val)
+        : textFieldDisplayValue(val).trim();
       if (text) out[field.id] = { text };
     }
   }
@@ -41,14 +57,22 @@ export function validateRequiredFillFields(
   const required = fields.filter((f) => !f.deleted && f.required);
   const missing = required.filter((field) => {
     const val = fieldValues[field.id];
-    if (field.type === 'signature' || field.type === 'initials') {
+    if (isSignFieldType(field.type)) {
       return !fieldImageUri(val);
     }
     if (field.type === 'checkbox') {
       return false;
     }
-    if (field.type === 'text' || field.type === 'date') {
-      return !(typeof val === 'string' && val.trim());
+    if (
+      isTextFieldType(field.type) ||
+      isDateFieldType(field.type) ||
+      isChoiceFieldType(field.type) ||
+      isMultiChoiceFieldType(field.type)
+    ) {
+      const text = isDateFieldType(field.type)
+        ? dateFieldDisplayText(val)
+        : textFieldDisplayValue(val).trim();
+      return !text;
     }
     return val == null;
   });

@@ -175,7 +175,9 @@ export default function SignatureCaptureModal({
             ) : null}
 
             {allowDraw && mode === 'draw' ? (
-              <View style={[styles.canvasFrame, { borderColor: colors.border, backgroundColor: `${colors.border}33` }]}>
+              // Always white "paper" so dark ink stays visible in dark mode and
+              // matches how the signature will look when stamped on a document.
+              <View style={[styles.canvasFrame, { borderColor: colors.border }]}>
                 <View
                   ref={canvasRef}
                   style={styles.canvasCapture}
@@ -269,10 +271,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 8,
     overflow: 'hidden',
+    backgroundColor: '#ffffff',
   },
   canvasCapture: {
     flex: 1,
-    backgroundColor: 'transparent',
+    backgroundColor: '#ffffff',
   },
   typeArea: { gap: 8 },
   typeInput: {

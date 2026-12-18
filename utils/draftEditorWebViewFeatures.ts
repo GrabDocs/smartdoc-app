@@ -416,6 +416,67 @@ export const DRAFT_EDITOR_FEATURES_JS = `
         sync();
       };
 
+      function gdSelectedText(){
+        var range=gdReadyRange(false);
+        if(!range||range.collapsed) return '';
+        var frag=range.cloneContents();
+        var holder=document.createElement('div');
+        holder.appendChild(frag);
+        return (holder.innerText||holder.textContent||'').replace(/\\u00a0/g,' ');
+      }
+
+      function gdPostClip(text){
+        gdPost('__CLIP__:'+JSON.stringify({op:text?'copy':'empty',text:text||''}));
+      }
+
+      window.gdSelectAll=function(){
+        try{ el.focus(); }catch(eSel){}
+        var range=document.createRange();
+        range.selectNodeContents(el);
+        var sel=window.getSelection();
+        if(!sel) return;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        gdSavedRange=range.cloneRange();
+        gdExpandedRange=range.cloneRange();
+      };
+
+      window.gdCopySelection=function(){
+        gdPostClip(gdSelectedText());
+      };
+
+      window.gdCutSelection=function(){
+        var text=gdSelectedText();
+        gdPostClip(text);
+        if(!text) return;
+        var range=gdReadyRange();
+        if(!range||range.collapsed) return;
+        range.deleteContents();
+        gdExpandedRange=null;
+        sync();
+        gdFindRefresh();
+      };
+
+      window.gdDeleteSelection=function(){
+        var range=gdReadyRange();
+        if(!range||range.collapsed){
+          gdPostClip('');
+          return;
+        }
+        range.deleteContents();
+        gdExpandedRange=null;
+        sync();
+        gdFindRefresh();
+      };
+
+      window.gdPasteText=function(text){
+        if(text==null||text==='') return;
+        gdReadyRange();
+        document.execCommand('insertText',false,String(text));
+        sync();
+        gdFindRefresh();
+      };
+
       var gdFind={q:'',ranges:[],idx:0};
 
       function gdCollectMatches(q){

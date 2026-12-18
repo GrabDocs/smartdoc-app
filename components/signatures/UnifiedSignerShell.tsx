@@ -2,16 +2,26 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View } from 'react-native';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { PendingSubmission, SessionState } from '../../types/signature';
 import type { NormalizedSignerSession } from '../../types/signature';
-import { isSignFieldType } from '../../utils/signatureRuntime';
+import { parseFillDate } from '../../utils/fillDate';
+import {
+  buildSignerAutoFillDate,
+  isChoiceFieldType,
+  isDateFieldType,
+  isMultiChoiceFieldType,
+  isSignFieldType,
+  parseSignerDateValue,
+} from '../../utils/signatureRuntime';
 import {
   buildSignerGuideStops,
   nextSignerGuideStop,
@@ -23,6 +33,8 @@ import PdfFieldRenderer from './PdfFieldRenderer';
 import FormFieldRenderer from './FormFieldRenderer';
 import AttachmentDocTab from './AttachmentDocTab';
 import SignatureCaptureModal from './SignatureCaptureModal';
+import FillDatePickerModal from './FillDatePickerModal';
+import SignerChoiceModal from './SignerChoiceModal';
 import type { SignerUIActions } from '../../hooks/useSignerUIState';
 import AppBackButton from '../AppBackButton';
 import AppHeaderTitle from '../AppHeaderTitle';
@@ -45,6 +57,14 @@ interface Props {
   onReloadConflict: () => void;
 }
 
+function findField(session: NormalizedSignerSession, fieldKey: string) {
+  for (const doc of session.documents) {
+    const field = doc.fields.find((f) => f.key === fieldKey);
+    if (field) return field;
+  }
+  return null;
+}
+
 export default function UnifiedSignerShell({
   session,
   fieldValues,
@@ -64,6 +84,18 @@ export default function UnifiedSignerShell({
   const doc = session.documents[ui.activeDocIndex];
   const busy = ['compositing', 'uploading', 'awaiting_server', 'autosaving', 'checking_submission'].includes(state);
   const [guideFocus, setGuideFocus] = useState<SignerGuideStop | null>(null);
+  const [dateModal, setDateModal] = useState<{
+    fieldKey: string;
+    label: string;
+    value: Date;
+    expandNonce: number;
+  } | null>(null);
+  const [choiceModal, setChoiceModal] = useState<{
+    fieldKey: string;
+    label: string;
+    options: readonly string[];
+    multi: boolean;
+  } | null>(null);
 
   const guideStops = useMemo(
     () => buildSignerGuideStops(session, fieldValues),
@@ -80,21 +112,87 @@ export default function UnifiedSignerShell({
       : null
   );
 
+  const openDateEditor = useCallback(
+    (fieldKey: string) => {
+      const field = findField(session, fieldKey);
+      const current = parseSignerDateValue(fieldValues[fieldKey]);
+      if (Platform.OS === 'android') {
+        DateTimePickerAndroid.open({
+          value: current,
+          mode: 'date',
+          onChange: (event, date) => {
+            if (event.type === 'set' && date) {
+              onFieldValue(fieldKey, buildSignerAutoFillDate(date));
+            }
+          },
+        });
+        return;
+      }
+      setDateModal((prev) => ({
+        fieldKey,
+        label: field?.label || 'Date',
+        value: current,
+        expandNonce: (prev?.expandNonce ?? 0) + 1,
+      }));
+    },
+    [session, fieldValues, onFieldValue],
+  );
+
+  const openChoiceEditor = useCallback(
+    (fieldKey: string, multi: boolean) => {
+      const field = findField(session, fieldKey);
+      setChoiceModal({
+        fieldKey,
+        label: field?.label || (multi ? 'Choose options' : 'Choose'),
+        options: field?.options ?? [],
+        multi,
+      });
+    },
+    [session],
+  );
+
   const goToGuideStop = useCallback((stop: SignerGuideStop) => {
     setGuideFocus(stop);
     ui.setActiveDocIndex(stop.docIndex);
     ui.setActivePage(stop.page);
-    if (isSignFieldType(stop.kind)) {
-      // Open capture after the page/doc switch commits.
-      requestAnimationFrame(() => ui.setSignatureModalFieldKey(stop.fieldKey));
-    }
-  }, [ui]);
+    requestAnimationFrame(() => {
+      if (isSignFieldType(stop.kind)) {
+        ui.setSignatureModalFieldKey(stop.fieldKey);
+        return;
+      }
+      const field = findField(session, stop.fieldKey);
+      const type = field?.type || stop.kind;
+      if (isDateFieldType(type)) {
+        openDateEditor(stop.fieldKey);
+        return;
+      }
+      if (isMultiChoiceFieldType(type)) {
+        openChoiceEditor(stop.fieldKey, true);
+        return;
+      }
+      if (isChoiceFieldType(type) || stop.kind === 'dropdown') {
+        openChoiceEditor(stop.fieldKey, false);
+      }
+    });
+  }, [ui, session, openDateEditor, openChoiceEditor]);
 
-  const handleFieldPress = (key: string, type: string) => {
+  const handleFieldPress = useCallback((key: string, type: string) => {
     if (isSignFieldType(type)) {
       ui.setSignatureModalFieldKey(key);
+      return;
     }
-  };
+    if (isDateFieldType(type)) {
+      openDateEditor(key);
+      return;
+    }
+    if (isMultiChoiceFieldType(type)) {
+      openChoiceEditor(key, true);
+      return;
+    }
+    if (isChoiceFieldType(type)) {
+      openChoiceEditor(key, false);
+    }
+  }, [ui, openDateEditor, openChoiceEditor]);
 
   const handlePrimarySubmit = () => {
     const requiredStops = guideStops.filter((s) => s.required);
@@ -297,6 +395,37 @@ export default function UnifiedSignerShell({
           ui.setSignatureModalFieldKey(null);
         }}
       />
+      {dateModal ? (
+        <FillDatePickerModal
+          key={dateModal.fieldKey}
+          visible
+          expandNonce={dateModal.expandNonce}
+          fieldLabel={dateModal.label}
+          value={dateModal.value}
+          onClose={() => setDateModal(null)}
+          onSave={(dateStr) => {
+            onFieldValue(dateModal.fieldKey, buildSignerAutoFillDate(parseFillDate(dateStr)));
+            setDateModal(null);
+          }}
+        />
+      ) : null}
+      {choiceModal ? (
+        <SignerChoiceModal
+          visible
+          fieldLabel={choiceModal.label}
+          options={choiceModal.options}
+          multi={choiceModal.multi}
+          value={fieldValues[choiceModal.fieldKey]}
+          onClose={() => setChoiceModal(null)}
+          onSave={(next) => {
+            onFieldValue(
+              choiceModal.fieldKey,
+              Array.isArray(next) ? next.join(', ') : next,
+            );
+            setChoiceModal(null);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
