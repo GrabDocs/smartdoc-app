@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -154,15 +155,22 @@ export default function UnifiedSignerShell({
       : null
   );
 
+  const androidDateOpenRef = React.useRef(false);
+
   const openDateEditor = useCallback(
     (fieldKey: string) => {
+      Keyboard.dismiss();
       const field = findField(session, fieldKey);
       const current = parseSignerDateValue(fieldValues[fieldKey]);
       if (Platform.OS === 'android') {
+        // Native dialog — guard against re-entry while the picker is already up.
+        if (androidDateOpenRef.current) return;
+        androidDateOpenRef.current = true;
         DateTimePickerAndroid.open({
           value: current,
           mode: 'date',
           onChange: (event, date) => {
+            androidDateOpenRef.current = false;
             if (event.type === 'set' && date) {
               onFieldValue(fieldKey, buildSignerAutoFillDate(date));
             }
@@ -204,6 +212,7 @@ export default function UnifiedSignerShell({
     // Defer capture UI so the doc tab + page scroll can paint first.
     requestAnimationFrame(() => {
       if (isSignFieldType(stop.kind)) {
+        Keyboard.dismiss();
         ui.setSignatureModalFieldKey(stop.fieldKey);
         return;
       }
@@ -226,6 +235,7 @@ export default function UnifiedSignerShell({
 
   const handleFieldPress = useCallback((key: string, type: string) => {
     if (isSignFieldType(type)) {
+      Keyboard.dismiss();
       ui.setSignatureModalFieldKey(key);
       return;
     }
@@ -234,10 +244,12 @@ export default function UnifiedSignerShell({
       return;
     }
     if (isMultiChoiceFieldType(type)) {
+      Keyboard.dismiss();
       openChoiceEditor(key, true);
       return;
     }
     if (isChoiceFieldType(type)) {
+      Keyboard.dismiss();
       openChoiceEditor(key, false);
     }
   }, [ui, openDateEditor, openChoiceEditor]);
@@ -280,9 +292,12 @@ export default function UnifiedSignerShell({
       } · ${guideStops.length} left`
     : null;
 
+  // Modals must sit outside KeyboardAvoidingView — nesting RN Modal inside KAV
+  // makes the dialog invisible while a focused TextInput still raises the keyboard.
   return (
+    <View style={[styles.wrap, { backgroundColor: colors.background }]}>
     <KeyboardAvoidingView
-      style={[styles.wrap, { backgroundColor: colors.background }]}
+      style={styles.wrap}
       // iOS needs padding; Android already uses softwareKeyboardLayoutMode:"resize"
       // plus Pdf/FormFieldRenderer scroll-above-keyboard — avoid double offset.
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -462,6 +477,7 @@ export default function UnifiedSignerShell({
           </TouchableOpacity>
         </View>
       </View>
+    </KeyboardAvoidingView>
       <SignatureCaptureModal
         visible={!!ui.signatureModalFieldKey}
         expandNonce={ui.signatureModalExpandNonce}
@@ -508,7 +524,7 @@ export default function UnifiedSignerShell({
           }}
         />
       ) : null}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

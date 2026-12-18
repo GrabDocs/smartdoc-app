@@ -182,7 +182,13 @@ export default function FormFieldRenderer({
               </TouchableOpacity>
             ) : isChoiceFieldType(f.type) || isMultiChoiceFieldType(f.type) ? (
               <TouchableOpacity
-                style={[styles.choiceBtn, { borderColor: colors.border }]}
+                style={[
+                  styles.choiceBtn,
+                  {
+                    borderColor: colors.border,
+                    backgroundColor: colors.isDark ? colors.card : '#ffffff',
+                  },
+                ]}
                 disabled={!editable}
                 onPress={() => onFieldPress(f.key, f.type)}
                 accessibilityRole="button"
@@ -196,7 +202,14 @@ export default function FormFieldRenderer({
                 ref={(node) => {
                   textInputRefs.current[f.key] = node;
                 }}
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                style={[
+                  styles.input,
+                  {
+                    color: colors.text,
+                    borderColor: colors.border,
+                    backgroundColor: colors.isDark ? colors.card : '#ffffff',
+                  },
+                ]}
                 editable={editable}
                 value={textFieldDisplayValue(val)}
                 onChangeText={(t) => onTextChange(f.key, t)}
@@ -217,6 +230,7 @@ export default function FormFieldRenderer({
                         ? 'numeric'
                         : 'default'
                 }
+                keyboardAppearance={colors.isDark ? 'dark' : 'light'}
                 autoComplete={f.type === 'email' ? 'email' : 'name'}
                 textContentType={f.type === 'email' ? 'emailAddress' : 'name'}
                 importantForAutofill="yes"
@@ -226,7 +240,14 @@ export default function FormFieldRenderer({
                 ref={(node) => {
                   textInputRefs.current[f.key] = node;
                 }}
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                style={[
+                  styles.input,
+                  {
+                    color: colors.text,
+                    borderColor: colors.border,
+                    backgroundColor: colors.isDark ? colors.card : '#ffffff',
+                  },
+                ]}
                 editable={editable}
                 value={textFieldDisplayValue(val)}
                 onChangeText={(t) => onTextChange(f.key, t)}
@@ -237,6 +258,7 @@ export default function FormFieldRenderer({
                 }}
                 placeholder={f.label}
                 placeholderTextColor={colors.textSecondary}
+                keyboardAppearance={colors.isDark ? 'dark' : 'light'}
               />
             )}
           </View>

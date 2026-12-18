@@ -454,6 +454,11 @@ export default function PdfFieldRenderer({
                       : f.type === 'number'
                         ? 'numeric'
                         : 'default';
+                // Opaque fill + matching text — transparent fields inherit the white PDF
+                // page while dark-theme `colors.text` stays light, so typing vanishes.
+                const fieldBg = colors.isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(255, 255, 255, 0.94)';
+                const fieldFg = colors.isDark ? '#f8fafc' : '#0f172a';
+                const fieldPlaceholder = colors.isDark ? '#94a3b8' : '#64748b';
                 return (
                   <TextInput
                     key={f.key}
@@ -467,7 +472,8 @@ export default function PdfFieldRenderer({
                         top: pixelRect.top,
                         width: pixelRect.width,
                         height: pixelRect.height,
-                        color: colors.text,
+                        color: fieldFg,
+                        backgroundColor: fieldBg,
                         borderColor: focused ? '#2563eb' : colors.primary,
                         borderWidth: focused ? 3 : 1.5,
                       },
@@ -482,9 +488,10 @@ export default function PdfFieldRenderer({
                       }
                     }}
                     placeholder={f.label}
-                    placeholderTextColor={colors.textSecondary}
+                    placeholderTextColor={fieldPlaceholder}
                     multiline={isMultilineTextFieldType(f.type) || pixelRect.height > 40}
                     keyboardType={keyboardType}
+                    keyboardAppearance={colors.isDark ? 'dark' : 'light'}
                     underlineColorAndroid="transparent"
                     autoComplete={f.type === 'email' ? 'email' : 'name'}
                     textContentType={f.type === 'email' ? 'emailAddress' : 'name'}
@@ -495,6 +502,8 @@ export default function PdfFieldRenderer({
 
               if (isDateFieldType(f.type)) {
                 const dateText = dateFieldDisplayText(val);
+                const fieldBg = colors.isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(255, 255, 255, 0.94)';
+                const fieldFg = colors.isDark ? '#f8fafc' : '#0f172a';
                 return (
                   <TouchableOpacity
                     key={f.key}
@@ -507,7 +516,7 @@ export default function PdfFieldRenderer({
                         height: pixelRect.height,
                         borderColor: focused ? '#2563eb' : `${colors.primary}88`,
                         borderWidth: focused ? 3 : 1.5,
-                        backgroundColor: FIELD_OVERLAY_BACKGROUND,
+                        backgroundColor: fieldBg,
                       },
                     ]}
                     disabled={!editable}
@@ -518,7 +527,7 @@ export default function PdfFieldRenderer({
                     <Text
                       style={{
                         fontSize: Math.max(Math.min(pixelRect.height * 0.4, 13), 9),
-                        color: colors.text,
+                        color: fieldFg,
                         textAlign: 'center',
                         paddingHorizontal: 2,
                       }}
@@ -532,6 +541,9 @@ export default function PdfFieldRenderer({
 
               if (isChoiceFieldType(f.type) || isMultiChoiceFieldType(f.type)) {
                 const choiceText = textFieldDisplayValue(val);
+                const fieldBg = colors.isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(255, 255, 255, 0.94)';
+                const fieldFg = colors.isDark ? '#f8fafc' : '#0f172a';
+                const fieldMuted = colors.isDark ? '#94a3b8' : '#64748b';
                 return (
                   <TouchableOpacity
                     key={f.key}
@@ -544,7 +556,7 @@ export default function PdfFieldRenderer({
                         height: pixelRect.height,
                         borderColor: focused ? '#2563eb' : editable ? colors.primary : `${colors.primary}55`,
                         borderWidth: focused ? 3 : 1.5,
-                        backgroundColor: FIELD_OVERLAY_BACKGROUND,
+                        backgroundColor: fieldBg,
                       },
                     ]}
                     disabled={!editable}
@@ -555,7 +567,7 @@ export default function PdfFieldRenderer({
                     <Text
                       style={{
                         fontSize: Math.max(Math.min(pixelRect.height * 0.4, 13), 9),
-                        color: choiceText ? colors.text : colors.textSecondary,
+                        color: choiceText ? fieldFg : fieldMuted,
                         textAlign: 'center',
                         paddingHorizontal: 4,
                       }}
@@ -672,7 +684,6 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     paddingHorizontal: 4,
     fontSize: 12,
-    backgroundColor: FIELD_OVERLAY_BACKGROUND,
     ...(Platform.OS === 'web' ? {} : { includeFontPadding: false }),
   },
 });
