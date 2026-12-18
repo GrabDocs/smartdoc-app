@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
@@ -55,6 +54,8 @@ export default function SignatureCaptureModal({
   const [currentPath, setCurrentPath] = useState('');
   const [typedText, setTypedText] = useState('');
   const [inputFocused, setInputFocused] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [backdropArmed, setBackdropArmed] = useState(false);
   const canvasRef = useRef<View>(null);
   /** Off-screen transparent clone used for PNG capture (avoids white pad bake-in). */
   const drawCaptureRef = useRef<View>(null);
@@ -68,27 +69,53 @@ export default function SignatureCaptureModal({
   currentPathRef.current = currentPath;
 
   useEffect(() => {
-    if (visible && !prevVisibleRef.current) {
-      setMode('type');
-      setPaths([]);
-      setCurrentPath('');
-      setTypedText('');
-      setInputFocused(false);
-      // Focus after the modal paints so KeyboardAvoidingView can lift the card.
-      const t = setTimeout(() => {
-        if (allowDraw === false || modeRef.current === 'type') {
-          typeInputRef.current?.focus();
-        }
-      }, 350);
-      prevVisibleRef.current = visible;
-      return () => clearTimeout(t);
-    }
     if (!visible) {
       Keyboard.dismiss();
       setInputFocused(false);
+      setKeyboardHeight(0);
+      setBackdropArmed(false);
+      prevVisibleRef.current = false;
+      return;
     }
-    prevVisibleRef.current = visible;
-  }, [visible, allowDraw]);
+
+    const opening = !prevVisibleRef.current;
+    prevVisibleRef.current = true;
+    if (!opening) return;
+
+    setMode('type');
+    setPaths([]);
+    setCurrentPath('');
+    setTypedText('');
+    setInputFocused(false);
+    setBackdropArmed(false);
+
+    // Opening tap must not hit the backdrop and instantly dismiss.
+    const armTimer = setTimeout(() => setBackdropArmed(true), 400);
+    // Focus after the card is on screen — never use KeyboardAvoidingView height
+    // (it collapses the centered card on Android when the keyboard opens).
+    const focusTimer = setTimeout(() => {
+      if (modeRef.current === 'type') typeInputRef.current?.focus();
+    }, 450);
+
+    return () => {
+      clearTimeout(armTimer);
+      clearTimeout(focusTimer);
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(Math.max(0, Math.round(e.endCoordinates?.height ?? 0)));
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
 
   const panResponder = useMemo(
     () =>
@@ -134,6 +161,11 @@ export default function SignatureCaptureModal({
     onClose();
   }, [handleClear, onClose]);
 
+  const handleBackdropPress = useCallback(() => {
+    if (!backdropArmed) return;
+    handleClose();
+  }, [backdropArmed, handleClose]);
+
   const handleSave = async () => {
     try {
       const captureOpts = {
@@ -152,7 +184,6 @@ export default function SignatureCaptureModal({
         onClose();
         return;
       }
-      // Prefer the off-screen transparent clone so the white draw pad never enters the PNG.
       const target = drawCaptureRef.current ?? canvasRef.current;
       if (!target || paths.length === 0) return;
       const uri = await captureRef(target, captureOpts);
@@ -168,7 +199,12 @@ export default function SignatureCaptureModal({
 
   const cursiveFont = fontsLoaded ? { fontFamily: 'DancingScript_400Regular' as const } : undefined;
   const sheetTitle = fieldLabel?.trim() || (isInitials ? 'Add initials' : 'Sign here');
-  const maxCardHeight = Math.round(windowHeight * (mode === 'draw' ? 0.72 : 0.62));
+  const maxCardHeight = Math.round(
+    Math.max(280, windowHeight - keyboardHeight - insets.top - insets.bottom - 24) *
+      (mode === 'draw' ? 0.92 : 0.88),
+  );
+  // Lift the card into the remaining space above the keyboard (works on Android + iOS).
+  const cardOffset = keyboardHeight > 0 ? Math.min(keyboardHeight * 0.45, windowHeight * 0.28) : 0;
 
   return (
     <Modal
@@ -177,184 +213,181 @@ export default function SignatureCaptureModal({
       animationType="fade"
       onRequestClose={handleClose}
       statusBarTranslucent
+      presentationStyle="overFullScreen"
     >
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
-      >
-        <Pressable style={styles.backdrop} onPress={handleClose}>
-          <Pressable
-            style={[
-              styles.card,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                maxHeight: maxCardHeight,
-                marginBottom: Math.max(insets.bottom, 12),
-              },
-            ]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <View style={styles.header}>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-                  {sheetTitle}
-                </Text>
-                <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {isInitials ? 'Initials for this field' : 'Signature for this field'}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={handleClose} hitSlop={10} accessibilityLabel="Close">
-                <Ionicons name="close" size={22} color={colors.textSecondary} />
-              </TouchableOpacity>
+      <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
+        <Pressable style={StyleSheet.absoluteFillObject} onPress={handleBackdropPress} />
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              maxHeight: maxCardHeight,
+              marginBottom: Math.max(insets.bottom, 12) + (keyboardHeight > 0 ? 8 : 0),
+              transform: [{ translateY: -cardOffset }],
+            },
+          ]}
+          // Stop touches on the card from hitting the backdrop Pressable.
+          onStartShouldSetResponder={() => true}
+        >
+          <View style={styles.header}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+                {sheetTitle}
+              </Text>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+                {isInitials ? 'Initials for this field' : 'Signature for this field'}
+              </Text>
             </View>
+            <TouchableOpacity onPress={handleClose} hitSlop={10} accessibilityLabel="Close">
+              <Ionicons name="close" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
 
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              bounces={false}
-              contentContainerStyle={styles.scrollContent}
-            >
-              {allowDraw ? (
-                <View style={styles.tabs}>
-                  {(['type', 'draw'] as const).map((m) => (
-                    <TouchableOpacity
-                      key={m}
-                      style={[
-                        styles.tab,
-                        mode === m && { borderBottomColor: colors.primary, borderBottomWidth: 2 },
-                      ]}
-                      onPress={() => {
-                        setMode(m);
-                        if (m === 'draw') {
-                          Keyboard.dismiss();
-                          setInputFocused(false);
-                        } else {
-                          setTimeout(() => typeInputRef.current?.focus(), 100);
-                        }
-                      }}
-                    >
-                      <Text style={{ color: mode === m ? colors.primary : colors.textSecondary }}>
-                        {m === 'draw' ? 'Draw' : 'Type'}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              ) : null}
-
-              {allowDraw && mode === 'draw' ? (
-                <>
-                  {/* White is a sibling behind the ink layer — never a parent of the capture target. */}
-                  <View
-                    style={[styles.canvasFrame, { borderColor: colors.border }]}
-                    onLayout={(e) => {
-                      const { width, height } = e.nativeEvent.layout;
-                      if (width > 0 && height > 0) {
-                        setDrawPadSize({ w: Math.round(width), h: Math.round(height) });
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+            contentContainerStyle={styles.scrollContent}
+          >
+            {allowDraw ? (
+              <View style={styles.tabs}>
+                {(['type', 'draw'] as const).map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[
+                      styles.tab,
+                      mode === m && { borderBottomColor: colors.primary, borderBottomWidth: 2 },
+                    ]}
+                    onPress={() => {
+                      setMode(m);
+                      if (m === 'draw') {
+                        Keyboard.dismiss();
+                        setInputFocused(false);
+                      } else {
+                        setTimeout(() => typeInputRef.current?.focus(), 100);
                       }
                     }}
                   >
-                    <View
-                      style={[StyleSheet.absoluteFillObject, styles.drawPadPaper]}
-                      pointerEvents="none"
-                    />
-                    <View
-                      ref={canvasRef}
-                      style={styles.canvasCapture}
-                      collapsable={false}
-                      {...panResponder.panHandlers}
-                    >
-                      <Svg width="100%" height="100%">
-                        {paths.map((d, i) => (
-                          <Path key={i} d={d} stroke="#111" strokeWidth={2} fill="none" />
-                        ))}
-                        {currentPath ? (
-                          <Path d={currentPath} stroke="#111" strokeWidth={2} fill="none" />
-                        ) : null}
-                      </Svg>
-                    </View>
-                  </View>
+                    <Text style={{ color: mode === m ? colors.primary : colors.textSecondary }}>
+                      {m === 'draw' ? 'Draw' : 'Type'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            {allowDraw && mode === 'draw' ? (
+              <>
+                <View
+                  style={[styles.canvasFrame, { borderColor: colors.border }]}
+                  onLayout={(e) => {
+                    const { width, height } = e.nativeEvent.layout;
+                    if (width > 0 && height > 0) {
+                      setDrawPadSize({ w: Math.round(width), h: Math.round(height) });
+                    }
+                  }}
+                >
                   <View
-                    ref={drawCaptureRef}
-                    collapsable={false}
+                    style={[StyleSheet.absoluteFillObject, styles.drawPadPaper]}
                     pointerEvents="none"
-                    style={[
-                      styles.drawCaptureTarget,
-                      { width: drawPadSize.w, height: drawPadSize.h },
-                    ]}
+                  />
+                  <View
+                    ref={canvasRef}
+                    style={styles.canvasCapture}
+                    collapsable={false}
+                    {...panResponder.panHandlers}
                   >
-                    <Svg width={drawPadSize.w} height={drawPadSize.h}>
+                    <Svg width="100%" height="100%">
                       {paths.map((d, i) => (
                         <Path key={i} d={d} stroke="#111" strokeWidth={2} fill="none" />
                       ))}
+                      {currentPath ? (
+                        <Path d={currentPath} stroke="#111" strokeWidth={2} fill="none" />
+                      ) : null}
                     </Svg>
                   </View>
-                </>
-              ) : (
-                <View style={styles.typeArea}>
-                  <TextInput
-                    ref={typeInputRef}
-                    style={[
-                      styles.typeInput,
-                      {
-                        color: colors.text,
-                        borderColor: inputFocused ? colors.primary : colors.border,
-                      },
-                      cursiveFont,
-                    ]}
-                    value={typedText}
-                    onChangeText={setTypedText}
-                    onFocus={() => setInputFocused(true)}
-                    onBlur={() => setInputFocused(false)}
-                    placeholder={isInitials ? 'Type your initials' : 'Type your signature'}
-                    placeholderTextColor={colors.textSecondary}
-                    autoCapitalize="words"
-                    autoCorrect={false}
-                    autoComplete={isInitials ? 'off' : 'name'}
-                    textContentType={isInitials ? 'none' : 'name'}
-                    importantForAutofill={isInitials ? 'no' : 'yes'}
-                    returnKeyType="done"
-                    blurOnSubmit
-                    onSubmitEditing={() => void handleSave()}
-                  />
-                  {typedText.trim() && fontsLoaded ? (
-                    <Text style={[styles.typePreviewHint, { color: colors.textSecondary }, cursiveFont]}>
-                      Preview: {typedText}
-                    </Text>
-                  ) : null}
-                  {!fontsLoaded ? (
-                    <ActivityIndicator color={colors.primary} style={styles.fontSpinner} />
-                  ) : null}
-                  <View
-                    ref={typePreviewRef}
-                    collapsable={false}
-                    pointerEvents="none"
-                    style={styles.typeCaptureTarget}
-                  >
-                    <Text style={[styles.cursiveCapture, cursiveFont]}>{typedText || ' '}</Text>
-                  </View>
                 </View>
-              )}
-            </ScrollView>
+                <View
+                  ref={drawCaptureRef}
+                  collapsable={false}
+                  pointerEvents="none"
+                  style={[
+                    styles.drawCaptureTarget,
+                    { width: drawPadSize.w, height: drawPadSize.h },
+                  ]}
+                >
+                  <Svg width={drawPadSize.w} height={drawPadSize.h}>
+                    {paths.map((d, i) => (
+                      <Path key={i} d={d} stroke="#111" strokeWidth={2} fill="none" />
+                    ))}
+                  </Svg>
+                </View>
+              </>
+            ) : (
+              <View style={styles.typeArea}>
+                <TextInput
+                  ref={typeInputRef}
+                  style={[
+                    styles.typeInput,
+                    {
+                      color: colors.text,
+                      borderColor: inputFocused ? colors.primary : colors.border,
+                    },
+                    cursiveFont,
+                  ]}
+                  value={typedText}
+                  onChangeText={setTypedText}
+                  onFocus={() => setInputFocused(true)}
+                  onBlur={() => setInputFocused(false)}
+                  placeholder={isInitials ? 'Type your initials' : 'Type your signature'}
+                  placeholderTextColor={colors.textSecondary}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  autoComplete={isInitials ? 'off' : 'name'}
+                  textContentType={isInitials ? 'none' : 'name'}
+                  importantForAutofill={isInitials ? 'no' : 'yes'}
+                  returnKeyType="done"
+                  blurOnSubmit
+                  onSubmitEditing={() => void handleSave()}
+                />
+                {typedText.trim() && fontsLoaded ? (
+                  <Text style={[styles.typePreviewHint, { color: colors.textSecondary }, cursiveFont]}>
+                    Preview: {typedText}
+                  </Text>
+                ) : null}
+                {!fontsLoaded ? (
+                  <ActivityIndicator color={colors.primary} style={styles.fontSpinner} />
+                ) : null}
+                <View
+                  ref={typePreviewRef}
+                  collapsable={false}
+                  pointerEvents="none"
+                  style={styles.typeCaptureTarget}
+                >
+                  <Text style={[styles.cursiveCapture, cursiveFont]}>{typedText || ' '}</Text>
+                </View>
+              </View>
+            )}
+          </ScrollView>
 
-            <View style={[styles.actions, { borderTopColor: colors.border }]}>
-              <TouchableOpacity onPress={handleClear} style={styles.btn}>
-                <Text style={{ color: colors.textSecondary }}>Clear</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={handleClose} style={styles.btn}>
-                <Text style={{ color: colors.textSecondary }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, { backgroundColor: colors.primary }]}
-                onPress={() => void handleSave()}
-              >
-                <Ionicons name="checkmark" size={18} color="#fff" />
-                <Text style={styles.saveText}>Save</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </KeyboardAvoidingView>
+          <View style={[styles.actions, { borderTopColor: colors.border }]}>
+            <TouchableOpacity onPress={handleClear} style={styles.btn}>
+              <Text style={{ color: colors.textSecondary }}>Clear</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleClose} style={styles.btn}>
+              <Text style={{ color: colors.textSecondary }}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+              onPress={() => void handleSave()}
+            >
+              <Ionicons name="checkmark" size={18} color="#fff" />
+              <Text style={styles.saveText}>Save</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -363,12 +396,8 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     justifyContent: 'center',
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
     paddingHorizontal: 20,
+    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   card: {
     borderRadius: 16,
@@ -377,6 +406,8 @@ const styles = StyleSheet.create({
     maxWidth: 520,
     width: '100%',
     alignSelf: 'center',
+    zIndex: 2,
+    elevation: 8,
   },
   header: {
     flexDirection: 'row',
