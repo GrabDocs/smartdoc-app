@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   PanResponder,
   Platform,
   ScrollView,
@@ -50,8 +49,13 @@ export default function SignatureCaptureModal({
   const [paths, setPaths] = useState<string[]>([]);
   const [currentPath, setCurrentPath] = useState('');
   const [typedText, setTypedText] = useState('');
+  /** Lift sheet flush above the keyboard (avoid KeyboardAvoidingView double-offset). */
+  const [keyboardInset, setKeyboardInset] = useState(0);
   const canvasRef = useRef<View>(null);
+  /** Off-screen transparent clone used for PNG capture (avoids white pad bake-in). */
+  const drawCaptureRef = useRef<View>(null);
   const typePreviewRef = useRef<View>(null);
+  const [drawPadSize, setDrawPadSize] = useState({ w: 400, h: 180 });
   const modeRef = useRef(mode);
   const currentPathRef = useRef('');
   const prevVisibleRef = useRef(false);
@@ -67,8 +71,23 @@ export default function SignatureCaptureModal({
     }
     if (!visible) {
       Keyboard.dismiss();
+      setKeyboardInset(0);
     }
     prevVisibleRef.current = visible;
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardInset(Math.max(0, Math.round(e.endCoordinates?.height ?? 0)));
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardInset(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, [visible]);
 
   const panResponder = useMemo(
@@ -111,14 +130,15 @@ export default function SignatureCaptureModal({
 
   const handleSave = async () => {
     try {
+      const captureOpts = {
+        format: 'png' as const,
+        quality: 1,
+        result: 'tmpfile' as const,
+      };
       if (mode === 'type') {
         const trimmed = typedText.trim();
         if (!trimmed || !typePreviewRef.current) return;
-        const uri = await captureRef(typePreviewRef, {
-          format: 'png',
-          quality: 0.92,
-          result: 'tmpfile',
-        });
+        const uri = await captureRef(typePreviewRef, captureOpts);
         const { readAsStringAsync, EncodingType } = await import('expo-file-system/legacy');
         const b64 = await readAsStringAsync(uri, { encoding: EncodingType.Base64 });
         onSave(`data:image/png;base64,${b64}`);
@@ -126,8 +146,10 @@ export default function SignatureCaptureModal({
         onClose();
         return;
       }
-      if (!canvasRef.current || paths.length === 0) return;
-      const uri = await captureRef(canvasRef, { format: 'png', quality: 0.92, result: 'tmpfile' });
+      // Prefer the off-screen transparent clone so the white draw pad never enters the PNG.
+      const target = drawCaptureRef.current ?? canvasRef.current;
+      if (!target || paths.length === 0) return;
+      const uri = await captureRef(target, captureOpts);
       const { readAsStringAsync, EncodingType } = await import('expo-file-system/legacy');
       const b64 = await readAsStringAsync(uri, { encoding: EncodingType.Base64 });
       onSave(`data:image/png;base64,${b64}`);
@@ -139,45 +161,57 @@ export default function SignatureCaptureModal({
   };
 
   const cursiveFont = fontsLoaded ? { fontFamily: 'DancingScript_400Regular' as const } : undefined;
+  const sheetTitle = fieldLabel?.trim() || (isInitials ? 'Add initials' : 'Sign here');
 
   return (
     <MinimizableBottomSheet
       visible={visible}
       onClose={onClose}
       expandNonce={expandNonce}
-      title={fieldLabel || (isInitials ? 'Add initials' : 'Sign here')}
-      heightRatio={0.72}
+      title={sheetTitle}
+      subtitle={isInitials ? 'Initials for this field' : 'Signature for this field'}
+      // Compact while typing so more of the document stays visible behind the sheet.
+      heightRatio={mode === 'type' ? 0.38 : 0.52}
+      paddingBottom={keyboardInset > 0 ? keyboardInset : undefined}
     >
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 16 }}
+        bounces={false}
       >
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 16 }} bounces={false}>
-          <View style={{ paddingHorizontal: 16 }}>
-            {allowDraw ? (
-              <View style={styles.tabs}>
-                {(['type', 'draw'] as const).map((m) => (
-                  <TouchableOpacity
-                    key={m}
-                    style={[
-                      styles.tab,
-                      mode === m && { borderBottomColor: colors.primary, borderBottomWidth: 2 },
-                    ]}
-                    onPress={() => setMode(m)}
-                  >
-                    <Text style={{ color: mode === m ? colors.primary : colors.textSecondary }}>
-                      {m === 'draw' ? 'Draw' : 'Type'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            ) : null}
+        <View style={{ paddingHorizontal: 16 }}>
+          {allowDraw ? (
+            <View style={styles.tabs}>
+              {(['type', 'draw'] as const).map((m) => (
+                <TouchableOpacity
+                  key={m}
+                  style={[
+                    styles.tab,
+                    mode === m && { borderBottomColor: colors.primary, borderBottomWidth: 2 },
+                  ]}
+                  onPress={() => setMode(m)}
+                >
+                  <Text style={{ color: mode === m ? colors.primary : colors.textSecondary }}>
+                    {m === 'draw' ? 'Draw' : 'Type'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : null}
 
-            {allowDraw && mode === 'draw' ? (
-              // Always white "paper" so dark ink stays visible in dark mode and
-              // matches how the signature will look when stamped on a document.
-              <View style={[styles.canvasFrame, { borderColor: colors.border }]}>
+          {allowDraw && mode === 'draw' ? (
+            <>
+              {/* White is a sibling behind the ink layer — never a parent of the capture target. */}
+              <View
+                style={[styles.canvasFrame, { borderColor: colors.border }]}
+                onLayout={(e) => {
+                  const { width, height } = e.nativeEvent.layout;
+                  if (width > 0 && height > 0) {
+                    setDrawPadSize({ w: Math.round(width), h: Math.round(height) });
+                  }
+                }}
+              >
+                <View style={[StyleSheet.absoluteFillObject, styles.drawPadPaper]} pointerEvents="none" />
                 <View
                   ref={canvasRef}
                   style={styles.canvasCapture}
@@ -194,57 +228,73 @@ export default function SignatureCaptureModal({
                   </Svg>
                 </View>
               </View>
-            ) : (
-              <View style={styles.typeArea}>
-                <TextInput
-                  style={[
-                    styles.typeInput,
-                    { color: colors.text, borderColor: colors.border },
-                    cursiveFont,
-                  ]}
-                  value={typedText}
-                  onChangeText={setTypedText}
-                  placeholder={isInitials ? 'Type your initials' : 'Type your signature'}
-                  placeholderTextColor={colors.textSecondary}
-                  autoCapitalize="words"
-                  autoCorrect={false}
-                  autoComplete={isInitials ? 'off' : 'name'}
-                  textContentType={isInitials ? 'none' : 'name'}
-                  importantForAutofill={isInitials ? 'no' : 'yes'}
-                  autoFocus
-                  returnKeyType="done"
-                  blurOnSubmit
-                />
-                {typedText.trim() && fontsLoaded ? (
-                  <Text style={[styles.typePreviewHint, { color: colors.textSecondary }, cursiveFont]}>
-                    Preview: {typedText}
-                  </Text>
-                ) : null}
-                {!fontsLoaded ? <ActivityIndicator color={colors.primary} style={styles.fontSpinner} /> : null}
-                <View ref={typePreviewRef} collapsable={false} pointerEvents="none" style={styles.typeCaptureTarget}>
-                  <Text style={[styles.cursiveCapture, cursiveFont]}>{typedText || ' '}</Text>
-                </View>
-              </View>
-            )}
-
-            <View style={styles.actions}>
-              <TouchableOpacity onPress={handleClear} style={styles.btn}>
-                <Text style={{ color: colors.textSecondary }}>Clear</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} style={styles.btn}>
-                <Text style={{ color: colors.textSecondary }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, { backgroundColor: colors.primary }]}
-                onPress={() => void handleSave()}
+              {/* Off-screen transparent clone at the same pixel size as the pad. */}
+              <View
+                ref={drawCaptureRef}
+                collapsable={false}
+                pointerEvents="none"
+                style={[
+                  styles.drawCaptureTarget,
+                  { width: drawPadSize.w, height: drawPadSize.h },
+                ]}
               >
-                <Ionicons name="checkmark" size={18} color="#fff" />
-                <Text style={styles.saveText}>Save</Text>
-              </TouchableOpacity>
+                <Svg width={drawPadSize.w} height={drawPadSize.h}>
+                  {paths.map((d, i) => (
+                    <Path key={i} d={d} stroke="#111" strokeWidth={2} fill="none" />
+                  ))}
+                </Svg>
+              </View>
+            </>
+          ) : (
+            <View style={styles.typeArea}>
+              <TextInput
+                style={[
+                  styles.typeInput,
+                  { color: colors.text, borderColor: colors.border },
+                  cursiveFont,
+                ]}
+                value={typedText}
+                onChangeText={setTypedText}
+                placeholder={isInitials ? 'Type your initials' : 'Type your signature'}
+                placeholderTextColor={colors.textSecondary}
+                autoCapitalize="words"
+                autoCorrect={false}
+                autoComplete={isInitials ? 'off' : 'name'}
+                textContentType={isInitials ? 'none' : 'name'}
+                importantForAutofill={isInitials ? 'no' : 'yes'}
+                autoFocus
+                returnKeyType="done"
+                blurOnSubmit
+              />
+              {typedText.trim() && fontsLoaded ? (
+                <Text style={[styles.typePreviewHint, { color: colors.textSecondary }, cursiveFont]}>
+                  Preview: {typedText}
+                </Text>
+              ) : null}
+              {!fontsLoaded ? <ActivityIndicator color={colors.primary} style={styles.fontSpinner} /> : null}
+              <View ref={typePreviewRef} collapsable={false} pointerEvents="none" style={styles.typeCaptureTarget}>
+                <Text style={[styles.cursiveCapture, cursiveFont]}>{typedText || ' '}</Text>
+              </View>
             </View>
+          )}
+
+          <View style={styles.actions}>
+            <TouchableOpacity onPress={handleClear} style={styles.btn}>
+              <Text style={{ color: colors.textSecondary }}>Clear</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onClose} style={styles.btn}>
+              <Text style={{ color: colors.textSecondary }}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+              onPress={() => void handleSave()}
+            >
+              <Ionicons name="checkmark" size={18} color="#fff" />
+              <Text style={styles.saveText}>Save</Text>
+            </TouchableOpacity>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </View>
+      </ScrollView>
     </MinimizableBottomSheet>
   );
 }
@@ -271,11 +321,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 8,
     overflow: 'hidden',
+    backgroundColor: 'transparent',
+  },
+  drawPadPaper: {
     backgroundColor: '#ffffff',
   },
   canvasCapture: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: 'transparent',
+  },
+  drawCaptureTarget: {
+    position: 'absolute',
+    left: -4000,
+    top: 0,
+    backgroundColor: 'transparent',
   },
   typeArea: { gap: 8 },
   typeInput: {

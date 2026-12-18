@@ -6,6 +6,7 @@ import {
   dateFieldDisplayText,
   fieldImageUri,
   fieldValueForWizardField,
+  isCheckboxChecked,
   isChoiceFieldType,
   isDateFieldType,
   isMultiChoiceFieldType,
@@ -69,7 +70,7 @@ const FillCompositePage = forwardRef<View, Props>(function FillCompositePage(
         }
 
         if (field.type === 'checkbox') {
-          const checked = Boolean(val);
+          const checked = isCheckboxChecked(val);
           return (
             <View
               key={field.id}

@@ -2,6 +2,7 @@ import type { WizardField } from '../types/signature';
 import {
   dateFieldDisplayText,
   fieldImageUri,
+  isCheckboxChecked,
   isChoiceFieldType,
   isDateFieldType,
   isMultiChoiceFieldType,
@@ -32,7 +33,7 @@ export function buildTemplateFieldValues(
       continue;
     }
     if (field.type === 'checkbox') {
-      out[field.id] = { checked: Boolean(val) };
+      out[field.id] = { checked: isCheckboxChecked(val) };
       continue;
     }
     if (

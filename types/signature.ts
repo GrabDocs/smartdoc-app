@@ -287,6 +287,7 @@ export interface WizardSourceDraft {
 export type SessionState =
   | 'initializing'
   | 'hydrating'
+  | 'failed'
   | 'checking_submission'
   | 'active'
   | 'autosaving'

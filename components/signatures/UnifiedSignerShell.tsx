@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -12,7 +13,7 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { PendingSubmission, SessionState } from '../../types/signature';
-import type { NormalizedSignerSession } from '../../types/signature';
+import type { NormalizedSignerSession, RuntimeField } from '../../types/signature';
 import { parseFillDate } from '../../utils/fillDate';
 import {
   buildSignerAutoFillDate,
@@ -21,6 +22,7 @@ import {
   isMultiChoiceFieldType,
   isSignFieldType,
   parseSignerDateValue,
+  runtimeDocNeedsPageImages,
 } from '../../utils/signatureRuntime';
 import {
   buildSignerGuideStops,
@@ -55,6 +57,10 @@ interface Props {
   onDecline: () => void;
   onBack?: () => void;
   onReloadConflict: () => void;
+  /** Lazy-load page images for a document_key (multi-doc envelopes). */
+  onEnsureDocumentPages?: (documentKey: string, opts?: { force?: boolean }) => void;
+  /** Per-document page fetch status for loading/error UI. */
+  docPagesStatus?: Record<string, 'loading' | 'error' | 'loaded'>;
 }
 
 function findField(session: NormalizedSignerSession, fieldKey: string) {
@@ -63,6 +69,15 @@ function findField(session: NormalizedSignerSession, fieldKey: string) {
     if (field) return field;
   }
   return null;
+}
+
+/** Prefer human labels; UUID-like strings are useless in the capture chrome. */
+function humanFieldLabel(field: RuntimeField | null | undefined, fallback: string): string {
+  const label = field?.label?.trim();
+  if (!label) return fallback;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(label)) return fallback;
+  if (label.includes(':') && /^[0-9a-f-]+:\d+$/i.test(label)) return fallback;
+  return label;
 }
 
 export default function UnifiedSignerShell({
@@ -79,11 +94,38 @@ export default function UnifiedSignerShell({
   onSubmit,
   onDecline,
   onBack,
-  onReloadConflict }: Props) {
+  onReloadConflict,
+  onEnsureDocumentPages,
+  docPagesStatus = {},
+}: Props) {
   const colors = useThemeColors();
   const doc = session.documents[ui.activeDocIndex];
   const busy = ['compositing', 'uploading', 'awaiting_server', 'autosaving', 'checking_submission'].includes(state);
   const [guideFocus, setGuideFocus] = useState<SignerGuideStop | null>(null);
+
+  const pagesStatus = doc?.documentKey ? docPagesStatus[doc.documentKey] : undefined;
+
+  // Fetch pages when the active tab needs them. Skip errors unless Retry (force).
+  useEffect(() => {
+    if (!doc?.documentKey || !onEnsureDocumentPages) return;
+    if (!runtimeDocNeedsPageImages(doc)) return;
+    if (doc.pages.length > 0) return;
+    if (pagesStatus === 'error' || pagesStatus === 'loading') return;
+    onEnsureDocumentPages(doc.documentKey);
+  }, [doc?.documentKey, doc?.pages.length, doc, onEnsureDocumentPages, pagesStatus]);
+
+  const pagesLoading =
+    pagesStatus === 'loading' ||
+    Boolean(doc && runtimeDocNeedsPageImages(doc) && doc.pages.length === 0 && pagesStatus !== 'error');
+  const signatureField = ui.signatureModalFieldKey
+    ? findField(session, ui.signatureModalFieldKey)
+    : null;
+  const signatureTitle = humanFieldLabel(
+    signatureField,
+    isSignFieldType(signatureField?.type) && String(signatureField?.type).toLowerCase() === 'initials'
+      ? 'Add initials'
+      : 'Sign here',
+  );
   const [dateModal, setDateModal] = useState<{
     fieldKey: string;
     label: string;
@@ -130,7 +172,7 @@ export default function UnifiedSignerShell({
       }
       setDateModal((prev) => ({
         fieldKey,
-        label: field?.label || 'Date',
+        label: humanFieldLabel(field, 'Date'),
         value: current,
         expandNonce: (prev?.expandNonce ?? 0) + 1,
       }));
@@ -143,7 +185,7 @@ export default function UnifiedSignerShell({
       const field = findField(session, fieldKey);
       setChoiceModal({
         fieldKey,
-        label: field?.label || (multi ? 'Choose options' : 'Choose'),
+        label: humanFieldLabel(field, multi ? 'Choose options' : 'Choose'),
         options: field?.options ?? [],
         multi,
       });
@@ -155,6 +197,11 @@ export default function UnifiedSignerShell({
     setGuideFocus(stop);
     ui.setActiveDocIndex(stop.docIndex);
     ui.setActivePage(stop.page);
+    const targetDoc = session.documents[stop.docIndex];
+    if (targetDoc?.documentKey && onEnsureDocumentPages && runtimeDocNeedsPageImages(targetDoc)) {
+      onEnsureDocumentPages(targetDoc.documentKey);
+    }
+    // Defer capture UI so the doc tab + page scroll can paint first.
     requestAnimationFrame(() => {
       if (isSignFieldType(stop.kind)) {
         ui.setSignatureModalFieldKey(stop.fieldKey);
@@ -173,8 +220,9 @@ export default function UnifiedSignerShell({
       if (isChoiceFieldType(type) || stop.kind === 'dropdown') {
         openChoiceEditor(stop.fieldKey, false);
       }
+      // Plain text: stay on the page with focusFieldKey — no overlay that hides the field.
     });
-  }, [ui, session, openDateEditor, openChoiceEditor]);
+  }, [ui, session, openDateEditor, openChoiceEditor, onEnsureDocumentPages]);
 
   const handleFieldPress = useCallback((key: string, type: string) => {
     if (isSignFieldType(type)) {
@@ -218,8 +266,14 @@ export default function UnifiedSignerShell({
   }
 
   const showDocTabs = session.documents.length > 1;
+  const guideActionName = guideDestination
+    ? humanFieldLabel(
+        findField(session, guideDestination.fieldKey),
+        signerGuideActionLabel(guideDestination.kind),
+      )
+    : '';
   const guideLabel = guideDestination
-    ? `${guideFocus ? 'Next' : 'Start'}: ${guideDestination.label || signerGuideActionLabel(guideDestination.kind)}${
+    ? `${guideFocus ? 'Next' : 'Start'}: ${guideActionName}${
         guideDestination.page !== ui.activePage || guideDestination.docIndex !== ui.activeDocIndex
           ? ` · page ${guideDestination.page + 1}`
           : ''
@@ -227,7 +281,13 @@ export default function UnifiedSignerShell({
     : null;
 
   return (
-    <View style={[styles.wrap, { backgroundColor: colors.background }]}>
+    <KeyboardAvoidingView
+      style={[styles.wrap, { backgroundColor: colors.background }]}
+      // iOS needs padding; Android already uses softwareKeyboardLayoutMode:"resize"
+      // plus Pdf/FormFieldRenderer scroll-above-keyboard — avoid double offset.
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+    >
       {onBack ? (
         <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.headerBackground }]}>
           <AppBackButton onPress={onBack} style={styles.backBtn} />
@@ -306,7 +366,26 @@ export default function UnifiedSignerShell({
         </TouchableOpacity>
       ) : null}
       {doc ? (
-        doc.sourceType === 'attachment' || !doc.interactive ? (
+        pagesLoading ? (
+          <View style={[styles.centered, { flex: 1, padding: 24 }]}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={{ color: colors.textSecondary, marginTop: 12, textAlign: 'center' }}>
+              Loading document…
+            </Text>
+          </View>
+        ) : pagesStatus === 'error' && runtimeDocNeedsPageImages(doc) && doc.pages.length === 0 ? (
+          <View style={[styles.centered, { flex: 1, padding: 24 }]}>
+            <Text style={{ color: colors.textSecondary, textAlign: 'center', marginBottom: 12 }}>
+              Couldn’t load this document’s pages.
+            </Text>
+            <TouchableOpacity
+              onPress={() => onEnsureDocumentPages?.(doc.documentKey, { force: true })}
+              style={[styles.retryBtn, { backgroundColor: colors.primary }]}
+            >
+              <Text style={{ color: '#fff', fontWeight: '600' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : doc.sourceType === 'attachment' || !doc.interactive ? (
           <AttachmentDocTab
             document={doc}
             envelopeId={envelopeId}
@@ -321,7 +400,7 @@ export default function UnifiedSignerShell({
             focusFieldKey={guideFocus?.docIndex === ui.activeDocIndex ? guideFocus?.fieldKey : null}
             onFieldPress={handleFieldPress}
             onTextChange={(k, t) => onFieldValue(k, t)}
-            onCheckboxToggle={(k, v) => onFieldValue(k, v)}
+            onCheckboxToggle={(k, v) => onFieldValue(k, { checked: v })}
           />
         ) : (
           <PdfFieldRenderer
@@ -333,7 +412,7 @@ export default function UnifiedSignerShell({
             focusFieldKey={guideFocus?.docIndex === ui.activeDocIndex ? guideFocus?.fieldKey : null}
             onFieldPress={handleFieldPress}
             onTextChange={(k, t) => onFieldValue(k, t)}
-            onCheckboxToggle={(k, v) => onFieldValue(k, v)}
+            onCheckboxToggle={(k, v) => onFieldValue(k, { checked: v })}
             pageCaptureRef={pageCaptureRef}
           />
         )
@@ -386,7 +465,10 @@ export default function UnifiedSignerShell({
       <SignatureCaptureModal
         visible={!!ui.signatureModalFieldKey}
         expandNonce={ui.signatureModalExpandNonce}
-        fieldLabel={ui.signatureModalFieldKey ?? undefined}
+        variant={
+          String(signatureField?.type || '').toLowerCase() === 'initials' ? 'initials' : 'signature'
+        }
+        fieldLabel={signatureTitle}
         onClose={() => ui.setSignatureModalFieldKey(null)}
         onSave={(image) => {
           if (ui.signatureModalFieldKey) {
@@ -400,7 +482,7 @@ export default function UnifiedSignerShell({
           key={dateModal.fieldKey}
           visible
           expandNonce={dateModal.expandNonce}
-          fieldLabel={dateModal.label}
+          fieldLabel={humanFieldLabel(findField(session, dateModal.fieldKey), dateModal.label)}
           value={dateModal.value}
           onClose={() => setDateModal(null)}
           onSave={(dateStr) => {
@@ -426,7 +508,7 @@ export default function UnifiedSignerShell({
           }}
         />
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -466,4 +548,5 @@ const styles = StyleSheet.create({
   submitBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
   submitText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   stateHint: { fontSize: 12, textAlign: 'center', marginBottom: 4 },
+  retryBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8 },
 });

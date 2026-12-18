@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import UnifiedSignerShell from '../../../components/signatures/UnifiedSignerShell';
 import SignerPhoneVerificationGate from '../../../components/signatures/SignerPhoneVerificationGate';
@@ -54,6 +54,13 @@ export default function SessionSignScreen() {
     void hydrateRef.current();
   }, []);
 
+  const handleEnsureDocumentPages = useCallback(
+    (key: string, opts?: { force?: boolean }) => {
+      void engine.ensureDocumentPages(key, opts);
+    },
+    [engine.ensureDocumentPages],
+  );
+
   useSignerLifecycle({
     onForeground: () => {
       void engine.retryAutosave();
@@ -64,12 +71,27 @@ export default function SessionSignScreen() {
   });
 
   if (!engine.session) {
+    const failed = engine.state === 'failed' || Boolean(engine.error);
     return (
       <SafeAreaView style={[styles.centered, { backgroundColor: colors.background }]}>
-        <ActivityIndicator color={colors.primary} />
-        <Text style={{ color: colors.textSecondary, marginTop: 12 }}>
-          {engine.error || 'Loading…'}
-        </Text>
+        {failed ? (
+          <>
+            <Text style={{ color: colors.error ?? '#EF4444', textAlign: 'center', paddingHorizontal: 24 }}>
+              {engine.error || 'Could not load signing session'}
+            </Text>
+            <TouchableOpacity onPress={() => void engine.hydrate()} style={{ marginTop: 16 }}>
+              <Text style={{ color: colors.primary, fontWeight: '600' }}>Retry</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 12 }}>
+              <Text style={{ color: colors.textSecondary }}>Go back</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={{ color: colors.textSecondary, marginTop: 12 }}>Loading…</Text>
+          </>
+        )}
       </SafeAreaView>
     );
   }
@@ -102,7 +124,7 @@ export default function SessionSignScreen() {
             onDecline={() => void engine.decline()}
             onBack={handleBack}
             onReloadConflict={() => void engine.reloadAfterConflict()}
-            onEnsureDocumentPages={(key) => void engine.ensureDocumentPages(key)}
+            onEnsureDocumentPages={handleEnsureDocumentPages}
             docPagesStatus={engine.docPagesStatus}
           />
           {captureHost}

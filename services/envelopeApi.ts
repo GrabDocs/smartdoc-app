@@ -16,7 +16,10 @@ const BASE = '/api/v1/web/signature-envelopes';
 export class EnvelopeApiError extends Error {
   status?: number;
   data?: unknown;
+  /** True only for revision / "please reload" conflicts — not "already signed". */
   staleRevision?: boolean;
+  /** Recipient already signed or declined this envelope. */
+  alreadyFinished?: boolean;
   errorCode?: string;
 
   constructor(message: string, status?: number, data?: unknown) {
@@ -24,14 +27,25 @@ export class EnvelopeApiError extends Error {
     this.name = 'EnvelopeApiError';
     this.status = status;
     this.data = data;
-    this.staleRevision = status === 409;
-    const payload = data as { error_code?: string } | undefined;
+    const payload = data as { error_code?: string; message?: string } | undefined;
     this.errorCode = payload?.error_code;
+    const msg = `${message || ''} ${payload?.message || ''}`.toLowerCase();
+    this.alreadyFinished =
+      status === 409 && /already\s+(signed|declined)|you have already/.test(msg);
+    this.staleRevision =
+      status === 409 &&
+      !this.alreadyFinished &&
+      (this.errorCode === 'STALE_REVISION' ||
+        /updated\.?\s*please reload|session outdated|revision/.test(msg));
   }
 }
 
 export function isPhoneVerificationRequiredError(err: unknown): boolean {
   return err instanceof EnvelopeApiError && err.errorCode === 'PHONE_VERIFICATION_REQUIRED';
+}
+
+export function isAlreadyFinishedError(err: unknown): boolean {
+  return err instanceof EnvelopeApiError && Boolean(err.alreadyFinished);
 }
 
 export function makeIdempotencyKey(): string {

@@ -41,7 +41,7 @@ import {
   snapshotRects,
 } from '../../../utils/fillable';
 import type { FieldType } from '../../../types/signature';
-import { fieldImageUri } from '../../../utils/signatureRuntime';
+import { fieldImageUri, isCheckboxChecked } from '../../../utils/signatureRuntime';
 import { formatFillDate } from '../../../utils/fillDate';
 
 interface Props {
@@ -321,7 +321,7 @@ export default function PrepareFieldOverlay({
         return;
       }
       if (field.type === 'checkbox') {
-        onValueChange?.(field.id, !Boolean(fieldValue));
+        onValueChange?.(field.id, { checked: !isCheckboxChecked(fieldValue) });
         return;
       }
       if (field.type === 'date') {
@@ -561,7 +561,7 @@ export default function PrepareFieldOverlay({
     }
 
     if (field.type === 'checkbox') {
-      const checked = Boolean(fieldValue);
+      const checked = isCheckboxChecked(fieldValue);
       const boxSize = Math.max(fontSize + 2, 16);
       return (
         <View

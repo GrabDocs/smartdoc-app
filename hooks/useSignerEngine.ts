@@ -6,6 +6,7 @@ import {
   getSignSession,
   getSignView,
   getTokenDocumentPages,
+  isAlreadyFinishedError,
   isPhoneVerificationRequiredError,
   makeIdempotencyKey,
   sessionAutosave,
@@ -44,6 +45,7 @@ import {
   dateFieldDisplayText,
   isDateFieldType,
   isFieldEditable,
+  mergeLoadedPagesIntoSession,
   normalizeSignerPayload,
   runtimeDocNeedsPageImages,
   shapeSignerValuesForApi,
@@ -170,23 +172,24 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
 
   /**
    * Lazy-load page images for one document (fillable/attachment).
-   * Cached after first success — no refetch when pages already present.
+   * Cached after first success. Does not auto-retry errors unless ``force``.
    * Skips until phone OTP is verified when required.
    */
-  const ensureDocumentPages = useCallback(async (documentKey: string) => {
+  const ensureDocumentPages = useCallback(async (documentKey: string, opts?: { force?: boolean }) => {
     const key = String(documentKey || '').trim();
-    if (!key) return;
+    if (!key) return false;
     const sess = sessionRef.current;
-    if (!sess) return;
-    if (sess.phoneVerificationRequired && !sess.phoneVerified) return;
+    if (!sess) return false;
+    if (sess.phoneVerificationRequired && !sess.phoneVerified) return false;
 
     const doc = sess.documents.find((d) => d.documentKey === key);
-    if (!doc || !runtimeDocNeedsPageImages(doc)) return;
+    if (!doc || !runtimeDocNeedsPageImages(doc)) return true;
     if (doc.pages.length > 0) {
       setDocPagesStatus((prev) => (prev[key] === 'loaded' ? prev : { ...prev, [key]: 'loaded' }));
-      return;
+      return true;
     }
-    if (pagesInFlightRef.current.has(key)) return;
+    if (!opts?.force && docPagesStatusRef.current[key] === 'error') return false;
+    if (pagesInFlightRef.current.has(key)) return false;
 
     pagesInFlightRef.current.add(key);
     setDocPagesStatus((prev) => ({ ...prev, [key]: 'loading' }));
@@ -202,18 +205,31 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       if (payload.page_images_error) {
         throw new Error(payload.page_images_error);
       }
-      const next = applyDocumentPagesToSession(sessionRef.current ?? sess, key, payload);
+      const images = Array.isArray(payload.page_images) ? payload.page_images : [];
+      if (images.length === 0) {
+        throw new Error('This document has no pages yet. Try again in a moment.');
+      }
+      const next = applyDocumentPagesToSession(sessionRef.current ?? sess, key, {
+        ...payload,
+        page_images: images,
+      });
       setSession(next);
       sessionRef.current = next;
+      setError((prev) => (prev && /page|document/i.test(prev) ? null : prev));
       setDocPagesStatus((prev) => ({ ...prev, [key]: 'loaded' }));
+      return true;
     } catch (e: unknown) {
       if (isPhoneVerificationRequiredError(e)) {
         setError('Phone verification required before continuing.');
-        setDocPagesStatus((prev) => {
-          const { [key]: _removed, ...rest } = prev;
-          return rest;
-        });
-        return;
+        setDocPagesStatus((prev) => ({ ...prev, [key]: 'error' }));
+        return false;
+      }
+      if (isAlreadyFinishedError(e)) {
+        setDocPagesStatus((prev) => ({ ...prev, [key]: 'error' }));
+        setState('completed');
+        setError(e instanceof Error ? e.message : 'Already finished');
+        optsRef.current.onCompleted?.();
+        return false;
       }
       setDocPagesStatus((prev) => ({ ...prev, [key]: 'error' }));
       setError(e instanceof Error ? e.message : 'Could not load document pages.');
@@ -221,10 +237,26 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
         errorType: 'signature_document_pages_failed',
         metadata: { documentKey: key, envelopeSessionId: envelopeSessionIdRef.current },
       });
+      return false;
     } finally {
       pagesInFlightRef.current.delete(key);
     }
   }, []);
+
+  /** Load every fillable/attachment doc that still needs pages (used before submit). */
+  const ensureAllDocumentPages = useCallback(async () => {
+    const sess = sessionRef.current;
+    if (!sess) return;
+    const keys = sess.documents
+      .filter((d) => runtimeDocNeedsPageImages(d) && d.pages.length === 0)
+      .map((d) => d.documentKey);
+    for (const key of keys) {
+      const ok = await ensureDocumentPages(key, { force: true });
+      if (!ok) {
+        throw new Error('Could not load all documents. Open each tab and try again.');
+      }
+    }
+  }, [ensureDocumentPages]);
 
   const hydrate = useCallback(async () => {
     const o = optsRef.current;
@@ -251,7 +283,9 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       } else {
         throw new Error('Missing envelope id or token');
       }
-      const normalized = normalizeSignerPayload(id, payload);
+      let normalized = normalizeSignerPayload(id, payload);
+      // Keep already-fetched page images across re-hydrate (OTP verify / conflict reload).
+      normalized = mergeLoadedPagesIntoSession(normalized, sessionRef.current);
       setSession(normalized);
       sessionRef.current = normalized;
 
@@ -340,18 +374,26 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
         }
       }
     } catch (e: unknown) {
+      if (isAlreadyFinishedError(e)) {
+        await clearSessionCache(uid, o.sessionKey);
+        setPendingSubmission(null);
+        setState('completed');
+        setError(null);
+        optsRef.current.onCompleted?.();
+        return;
+      }
       const msg = e instanceof Error ? e.message : 'Failed to load signing session';
       setError(msg);
       // Keep existing session (e.g. phone gate) mounted — do not bounce back to initializing.
       if (!sessionRef.current) {
-        setState('initializing');
+        setState('failed');
       } else {
         setState('active');
       }
     } finally {
       hydrateInFlightRef.current = false;
     }
-  }, []);
+  }, [ensureDocumentPages]);
 
   // Load once per envelope/token. Do not depend on hydrate identity.
   useEffect(() => {
@@ -369,12 +411,20 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     inFlightAutosaveRef.current?.abort();
     const controller = new AbortController();
     inFlightAutosaveRef.current = controller;
+    const enteredAutosaving = sessionRef.current != null;
     setState((s) => (s === 'active' || s === 'offline_dirty' ? 'autosaving' : s));
+    const leaveAutosaving = () => {
+      setState((s) => (s === 'autosaving' ? 'active' : s));
+    };
     try {
       const o = optsRef.current;
       const timezone = signerLocalTimezone();
       const shaped = await shapeSignerValuesForApi(session, delta, session.editableFieldKeys, timezone);
-      if (Object.keys(shaped).length === 0) return;
+      if (Object.keys(shaped).length === 0) {
+        pendingDeltaRef.current = {};
+        if (enteredAutosaving) leaveAutosaving();
+        return;
+      }
       if (isTokenMode && o.token) {
         await tokenAutosave(
           o.token,
@@ -392,13 +442,22 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
           timezone,
         );
       }
-      if (controller.signal.aborted || seq < autosaveSeqRef.current) return;
+      if (controller.signal.aborted || seq < autosaveSeqRef.current) {
+        // A newer autosave owns the state machine.
+        return;
+      }
       pendingDeltaRef.current = {};
       await persistCache({ fieldValues: fieldValuesRef.current, autosaveSeq: seq });
-      setState((s) => (s === 'autosaving' ? 'active' : s));
+      leaveAutosaving();
     } catch (e: unknown) {
       if (controller.signal.aborted) return;
       pendingDeltaRef.current = { ...delta, ...pendingDeltaRef.current };
+      if (isAlreadyFinishedError(e)) {
+        leaveAutosaving();
+        setState('completed');
+        optsRef.current.onCompleted?.();
+        return;
+      }
       if (e instanceof EnvelopeApiError && e.staleRevision) {
         setState('conflict_409');
         setError('This envelope was updated. Reload to continue.');
@@ -409,6 +468,7 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
         return;
       }
       if (isPhoneVerificationRequiredError(e)) {
+        leaveAutosaving();
         setError('Phone verification required before continuing.');
         await hydrate();
         return;
@@ -435,6 +495,10 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
   const setFieldValue = useCallback(
     (key: string, value: unknown) => {
       if (session?.phoneVerificationRequired && !session.phoneVerified) return;
+      // Field edits invalidate any in-progress composite — Resume must re-render pages.
+      if (pendingSubmissionRef.current) {
+        void persistPendingSubmission(null);
+      }
       void (async () => {
         const stored = await normalizeFieldValueForCache(optsRef.current.sessionKey, key, value);
         setFieldValues((prev) => {
@@ -446,7 +510,13 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
         scheduleAutosave(key, stored);
       })();
     },
-    [persistCache, scheduleAutosave, session?.phoneVerificationRequired, session?.phoneVerified],
+    [
+      persistCache,
+      persistPendingSubmission,
+      scheduleAutosave,
+      session?.phoneVerificationRequired,
+      session?.phoneVerified,
+    ],
   );
 
   const runCompositing = useCallback(
@@ -523,9 +593,18 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     try {
       await flushAutosave();
 
-      const fillableDocRows = session.documents
-        .filter((d) => d.sourceType === 'fillable' && d.interactive && d.pages.length > 0)
+      // Multi-doc: fetch every fillable/attachment before compositing.
+      await ensureAllDocumentPages();
+      const liveSession = sessionRef.current ?? session;
+
+      const fillableDocRows = liveSession.documents
+        .filter((d) => d.sourceType === 'fillable' && d.interactive)
         .map((d) => ({ documentKey: d.documentKey, totalPages: d.pages.length }));
+
+      const missingPages = fillableDocRows.filter((d) => d.totalPages <= 0);
+      if (missingPages.length > 0) {
+        throw new Error('Could not load all documents. Open each tab and try again.');
+      }
 
       let manifest = createManifest({
         sessionKey: o.sessionKey,
@@ -570,16 +649,16 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       setState('uploading');
       const timezone = signerLocalTimezone();
       const shapedValues = await shapeSignerValuesForApi(
-        session,
+        liveSession,
         fieldValuesRef.current,
-        session.editableFieldKeys,
+        liveSession.editableFieldKeys,
         timezone,
       );
       const payload = {
         values: shapedValues,
         doc_pages,
         timezone,
-        session_generated_at_revision: session.sessionGeneratedAtRevision,
+        session_generated_at_revision: liveSession.sessionGeneratedAtRevision,
       };
       setState('awaiting_server');
       if (isTokenMode && o.token) {
@@ -597,6 +676,14 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       setState('completed');
       optsRef.current.onCompleted?.();
     } catch (e: unknown) {
+      if (isAlreadyFinishedError(e)) {
+        await clearSessionCache(userIdRef.current, o.sessionKey);
+        setPendingSubmission(null);
+        setState('completed');
+        setError(null);
+        optsRef.current.onCompleted?.();
+        return;
+      }
       if (e instanceof EnvelopeApiError && e.staleRevision) {
         setState('conflict_409');
         setError('Session outdated. Please reload and try again.');
@@ -614,6 +701,7 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       });
     }
   }, [
+    ensureAllDocumentPages,
     flushAutosave,
     hydrate,
     isTokenMode,
@@ -675,6 +763,7 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     docPagesStatus,
     setFieldValue,
     ensureDocumentPages,
+    ensureAllDocumentPages,
     submit,
     decline,
     reloadAfterConflict,

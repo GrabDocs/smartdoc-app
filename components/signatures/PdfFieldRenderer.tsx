@@ -16,6 +16,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   Platform,
   StyleSheet,
   Text,
@@ -32,6 +33,7 @@ import type { RuntimeDocument } from '../../types/signature';
 import {
   dateFieldDisplayText,
   fieldImageUri,
+  isCheckboxChecked,
   isChoiceFieldType,
   isDateFieldType,
   isFieldEditable,
@@ -62,6 +64,8 @@ interface Props {
   onCheckboxToggle: (fieldKey: string, checked: boolean) => void;
   pageCaptureRef?: React.RefObject<View | null>;
 }
+
+const KEYBOARD_SCROLL_MARGIN = 32;
 
 /** Fill the page area width edge-to-edge (no side gutters). Height may scroll. */
 function computeSignerFitScale(
@@ -96,6 +100,7 @@ export default function PdfFieldRenderer({
   const localRef = useRef<View>(null);
   const ref = pageCaptureRef ?? localRef;
   const scrollRef = useRef<ScrollView>(null);
+  const textInputRefs = useRef<Record<string, TextInput | null>>({});
 
   const [viewportSize, setViewportSize] = useState({ w: 0, h: 0 });
 
@@ -122,7 +127,7 @@ export default function PdfFieldRenderer({
     [pageDim, viewportSize.w, viewportSize.h],
   );
 
-  const { zoomLevel, pinchGesture, pinchScrollLocked, onScroll, isPinchingRef } =
+  const { zoomLevel, pinchGesture, pinchScrollLocked, onScroll, scrollOffsetRef, isPinchingRef } =
     usePinchZoomGesture({
       fitScale,
       pageDim: pageDim ?? null,
@@ -140,18 +145,99 @@ export default function PdfFieldRenderer({
   const showHorizontalScrollIndicator =
     viewportSize.w > 0 && renderedW > viewportSize.w + 1;
 
+  const keyboardHeightRef = useRef(0);
+  const pendingTextFocusRef = useRef<string | null>(null);
+
+  const scrollFieldAboveKeyboard = useCallback(
+    (fieldKey: string, keyboardHeight: number) => {
+      if (!hasValidDimensions || !scrollRef.current || viewportSize.h <= 0) return;
+      if (isPinchingRef.current) return;
+      const field = document.fields.find((f) => f.key === fieldKey && f.rect?.page === activePage);
+      if (!field?.rect) return;
+      const pixelRect = fieldToPixelRect(
+        { x: field.rect.x, y: field.rect.y, w: field.rect.w, h: field.rect.h },
+        renderedW,
+        renderedH,
+      );
+      const availableHeight = Math.max(
+        120,
+        viewportSize.h - Math.max(0, keyboardHeight) - KEYBOARD_SCROLL_MARGIN,
+      );
+      const currentY = scrollOffsetRef.current.y;
+      const fieldTop = pixelRect.top;
+      const fieldBottom = pixelRect.top + pixelRect.height;
+      const fieldTopInViewport = fieldTop - currentY;
+      const fieldBottomInViewport = fieldBottom - currentY;
+
+      let targetY = currentY;
+      if (fieldBottomInViewport > availableHeight) {
+        targetY = fieldBottom - availableHeight;
+      } else if (fieldTopInViewport < KEYBOARD_SCROLL_MARGIN) {
+        targetY = fieldTop - KEYBOARD_SCROLL_MARGIN;
+      }
+      if (Math.abs(targetY - currentY) > 2) {
+        scrollRef.current.scrollTo({ y: Math.max(0, targetY), animated: true });
+      }
+    },
+    [
+      activePage,
+      document.fields,
+      hasValidDimensions,
+      isPinchingRef,
+      renderedH,
+      renderedW,
+      scrollOffsetRef,
+      viewportSize.h,
+    ],
+  );
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const height = Math.max(0, Math.round(e.endCoordinates?.height ?? 0));
+      keyboardHeightRef.current = height;
+      const pending = pendingTextFocusRef.current ?? focusFieldKey;
+      if (pending) {
+        pendingTextFocusRef.current = null;
+        requestAnimationFrame(() => scrollFieldAboveKeyboard(pending, height));
+      }
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      keyboardHeightRef.current = 0;
+      pendingTextFocusRef.current = null;
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [focusFieldKey, scrollFieldAboveKeyboard]);
+
   useEffect(() => {
     if (!focusFieldKey || !hasValidDimensions || !scrollRef.current) return;
     if (isPinchingRef.current) return;
     const field = document.fields.find((f) => f.key === focusFieldKey && f.rect?.page === activePage);
     if (!field?.rect) return;
-    const pixelRect = fieldToPixelRect(
-      { x: field.rect.x, y: field.rect.y, w: field.rect.w, h: field.rect.h },
-      renderedW,
-      renderedH,
-    );
-    const targetY = Math.max(0, pixelRect.top - Math.max(24, viewportSize.h * 0.2));
-    scrollRef.current.scrollTo({ y: targetY, animated: true });
+    const kb = keyboardHeightRef.current;
+    if (kb > 0) {
+      scrollFieldAboveKeyboard(focusFieldKey, kb);
+    } else {
+      const pixelRect = fieldToPixelRect(
+        { x: field.rect.x, y: field.rect.y, w: field.rect.w, h: field.rect.h },
+        renderedW,
+        renderedH,
+      );
+      const targetY = Math.max(0, pixelRect.top - Math.max(24, viewportSize.h * 0.2));
+      scrollRef.current.scrollTo({ y: targetY, animated: true });
+    }
+    if (isTextFieldType(field.type) && isFieldEditable(editableKeys, field.key)) {
+      pendingTextFocusRef.current = focusFieldKey;
+      // Focus after scroll so the keyboard doesn't fight the pan.
+      const t = setTimeout(() => {
+        textInputRefs.current[focusFieldKey]?.focus();
+      }, 280);
+      return () => clearTimeout(t);
+    }
   }, [
     focusFieldKey,
     activePage,
@@ -161,6 +247,8 @@ export default function PdfFieldRenderer({
     document.fields,
     viewportSize.h,
     isPinchingRef,
+    editableKeys,
+    scrollFieldAboveKeyboard,
   ]);
 
   const showDebug = isDebugAlignmentEnabled();
@@ -309,7 +397,7 @@ export default function PdfFieldRenderer({
               );
 
               if (f.type === 'checkbox') {
-                const checked = Boolean(val);
+                const checked = isCheckboxChecked(val);
                 const boxSize = Math.min(pixelRect.width, pixelRect.height) * 0.72;
                 return (
                   <TouchableOpacity
@@ -369,6 +457,9 @@ export default function PdfFieldRenderer({
                 return (
                   <TextInput
                     key={f.key}
+                    ref={(node) => {
+                      textInputRefs.current[f.key] = node;
+                    }}
                     style={[
                       styles.textField,
                       {
@@ -384,10 +475,15 @@ export default function PdfFieldRenderer({
                     editable={editable}
                     value={textFieldDisplayValue(val)}
                     onChangeText={(t) => onTextChange(f.key, t)}
+                    onFocus={() => {
+                      pendingTextFocusRef.current = f.key;
+                      if (keyboardHeightRef.current > 0) {
+                        scrollFieldAboveKeyboard(f.key, keyboardHeightRef.current);
+                      }
+                    }}
                     placeholder={f.label}
                     placeholderTextColor={colors.textSecondary}
                     multiline={isMultilineTextFieldType(f.type) || pixelRect.height > 40}
-                    autoFocus={focused && editable}
                     keyboardType={keyboardType}
                     underlineColorAndroid="transparent"
                     autoComplete={f.type === 'email' ? 'email' : 'name'}

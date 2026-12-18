@@ -6,6 +6,7 @@
 import type { NormalizedSignerSession, RuntimeField } from '../types/signature';
 import {
   hasFieldSignature,
+  isCheckboxChecked,
   isChoiceFieldType,
   isDateFieldType,
   isFieldEditable,
@@ -44,10 +45,7 @@ export function isSignerGuideValueFilled(kind: SignerGuideKind, value: unknown):
     return textFieldDisplayValue(value).trim().length > 0;
   }
   if (kind === 'checkbox') {
-    if (typeof value === 'object' && value != null && 'checked' in value) {
-      return (value as { checked?: unknown }).checked === true;
-    }
-    return value === true;
+    return isCheckboxChecked(value);
   }
   return false;
 }
@@ -100,11 +98,16 @@ export function buildSignerGuideStops(
       const page = field.rect?.page ?? 0;
       const x = field.rect?.x ?? 0;
       const y = field.rect?.y ?? 0;
+      const rawLabel = (field.label || '').trim();
+      const labelLooksLikeId =
+        !rawLabel ||
+        /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawLabel) ||
+        /^[0-9a-f-]+:\d+$/i.test(rawLabel);
       stops.push({
         id: `${docIndex}:${field.key}`,
         fieldKey: field.key,
         kind,
-        label: field.label || signerGuideActionLabel(kind),
+        label: labelLooksLikeId ? signerGuideActionLabel(kind) : rawLabel,
         page,
         x,
         y,

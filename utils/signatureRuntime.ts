@@ -71,6 +71,34 @@ export function isDateFieldType(type: string | undefined | null): boolean {
   return t === 'date' || t === 'datetime';
 }
 
+/** Checkbox UI/API values may be bare booleans or ``{ checked }`` objects. */
+export function isCheckboxChecked(val: unknown): boolean {
+  if (typeof val === 'boolean') return val;
+  if (val && typeof val === 'object' && !Array.isArray(val) && 'checked' in val) {
+    return Boolean((val as { checked?: unknown }).checked);
+  }
+  return false;
+}
+
+/** Merge previously loaded page images into a freshly normalized session (survive re-hydrate). */
+export function mergeLoadedPagesIntoSession(
+  next: NormalizedSignerSession,
+  prev: NormalizedSignerSession | null | undefined,
+): NormalizedSignerSession {
+  if (!prev) return next;
+  let merged = next;
+  for (const oldDoc of prev.documents) {
+    if (!oldDoc.pages.length) continue;
+    const fresh = merged.documents.find((d) => d.documentKey === oldDoc.documentKey);
+    if (!fresh || fresh.pages.length > 0) continue;
+    merged = applyDocumentPagesToSession(merged, oldDoc.documentKey, {
+      page_images: oldDoc.pages.map((p) => p.imageUrl),
+      template_id: oldDoc.metadata.templateId ?? null,
+    });
+  }
+  return merged;
+}
+
 /** Free-text entry controls (name, notes, email, phone, number). */
 export function isTextFieldType(type: string | undefined | null): boolean {
   const t = normalizeFormFieldType(type);
