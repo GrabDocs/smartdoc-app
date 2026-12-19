@@ -972,6 +972,16 @@ export default function ChatsScreen() {
 
   // WebSocket for user chats (user_direct and workspace only)
   const socketRef = useRef<Socket | null>(null);
+  const socketInitCancelledRef = useRef(false);
+  const socketInitInFlightRef = useRef<Promise<void> | null>(null);
+  const recentlySentTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const scheduleRecentlySentClear = (messageId: number) => {
+    const timer = setTimeout(() => {
+      recentlySentMessageIdsRef.current.delete(messageId);
+      recentlySentTimersRef.current.delete(timer);
+    }, 10000);
+    recentlySentTimersRef.current.add(timer);
+  };
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [typingUsers, setTypingUsers] = useState<{ [userId: number]: string }>({});
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -1607,9 +1617,18 @@ export default function ChatsScreen() {
 
   // Initialize WebSocket for user chats (must be defined before useFocusEffect)
   const initializeSocket = React.useCallback(async () => {
+    if (socketInitInFlightRef.current) return socketInitInFlightRef.current;
+    const run = (async () => {
     try {
+      if (socketInitCancelledRef.current) return;
+      if (socketRef.current?.connected) return;
       const token = await secureStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-      if (!token) return;
+      if (!token || socketInitCancelledRef.current) return;
+      if (socketRef.current) {
+        socketRef.current.removeAllListeners();
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
 
       const isLocalApi = /localhost|127\.0\.0\.1|192\.168\.|10\.\d+\./.test(API_BASE_URL);
       const socket = io(API_BASE_URL, {
@@ -1665,9 +1684,7 @@ export default function ChatsScreen() {
                 if (existingById) {
                   // Add to recently sent set to prevent future duplicates
                   recentlySentMessageIdsRef.current.add(messageId);
-                  setTimeout(() => {
-                    recentlySentMessageIdsRef.current.delete(messageId);
-                  }, 10000);
+                  scheduleRecentlySentClear(messageId);
                   return prev;
                 }
                 
@@ -1695,9 +1712,7 @@ export default function ChatsScreen() {
                 if (duplicateByContent) {
                   // Add to recently sent set to prevent future duplicates
                   recentlySentMessageIdsRef.current.add(messageId);
-                  setTimeout(() => {
-                    recentlySentMessageIdsRef.current.delete(messageId);
-                  }, 10000);
+                  scheduleRecentlySentClear(messageId);
                   return prev;
                 }
                 
@@ -1705,9 +1720,7 @@ export default function ChatsScreen() {
                 if (isOwnMessage) {
                   // Also add to recently sent set to prevent future duplicates
                   recentlySentMessageIdsRef.current.add(messageId);
-                  setTimeout(() => {
-                    recentlySentMessageIdsRef.current.delete(messageId);
-                  }, 10000);
+                  scheduleRecentlySentClear(messageId);
                   return prev;
                 }
                 
@@ -1856,9 +1869,21 @@ export default function ChatsScreen() {
         console.warn('[CHATS] Socket connection error:', error.message);
       });
 
+      if (socketInitCancelledRef.current) {
+        socket.removeAllListeners();
+        socket.disconnect();
+        return;
+      }
       socketRef.current = socket;
     } catch (error) {
       console.warn('[CHATS] Failed to initialize socket:', error);
+    }
+    })();
+    socketInitInFlightRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (socketInitInFlightRef.current === run) socketInitInFlightRef.current = null;
     }
   }, [userProfile]); // Removed selectedChat - handle room joining separately
 
@@ -1984,6 +2009,7 @@ export default function ChatsScreen() {
       };
       
       // Initialize socket and load chats in parallel (user profile can load separately)
+      socketInitCancelledRef.current = false;
       initializeSocket();
 
       // Debounce the heavy chat-list reload: only refresh if 30s have elapsed since last load.
@@ -2037,6 +2063,20 @@ export default function ChatsScreen() {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
+      socketInitCancelledRef.current = true;
+      if (socketRef.current) {
+        socketRef.current.removeAllListeners();
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
+      scrollTimersRef.current.forEach(t => clearTimeout(t));
+      scrollTimersRef.current = [];
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      recentlySentTimersRef.current.forEach(t => clearTimeout(t));
+      recentlySentTimersRef.current.clear();
       stopBounceAnimation();
       // stopProgressTracking(); // Removed - only using bouncing dots now
     };
@@ -3812,6 +3852,8 @@ export default function ChatsScreen() {
         setMessagesLoading(false);
         loadedChatIdRef.current = chatId;
         // Continue below to refresh in background (don't return)
+      } else if (cachedEntry) {
+        messageCacheRef.current.delete(chatId);
       }
     }
 
@@ -4259,7 +4301,12 @@ export default function ChatsScreen() {
           setMessages(deduplicatedMessages);
           // Cache the freshly loaded messages for instant display next time this chat is opened
           if (chatIdForApi > 0) {
-            messageCacheRef.current.set(chatIdForApi, { messages: deduplicatedMessages, timestamp: Date.now() });
+            const cache = messageCacheRef.current;
+            if (cache.size >= 40 && !cache.has(chatIdForApi)) {
+              const oldest = cache.keys().next().value;
+              if (oldest != null) cache.delete(oldest);
+            }
+            cache.set(chatIdForApi, { messages: deduplicatedMessages, timestamp: Date.now() });
           }
         } else {
           // Same chat, merge messages (for updates while viewing the same chat)
@@ -5874,9 +5921,7 @@ export default function ChatsScreen() {
               }
               // Add to recently sent set to prevent future duplicates
               recentlySentMessageIdsRef.current.add(newMsg.id);
-              setTimeout(() => {
-                recentlySentMessageIdsRef.current.delete(newMsg.id);
-              }, 10000);
+              scheduleRecentlySentClear(newMsg.id);
               return prev;
             }
             
@@ -5908,18 +5953,14 @@ export default function ChatsScreen() {
               console.log('📤 [CHATS-WEB] Duplicate message detected by content+time, skipping:', newMsg.id, 'existing:', duplicateByContent.id, 'timeDiff:', timeDiff, 'ms');
               // Add to recently sent set to prevent future duplicates
               recentlySentMessageIdsRef.current.add(newMsg.id);
-              setTimeout(() => {
-                recentlySentMessageIdsRef.current.delete(newMsg.id);
-              }, 10000);
+              scheduleRecentlySentClear(newMsg.id);
               return prev;
             }
             
             console.log('📤 [CHATS-WEB] Adding optimistic message:', newMsg.id, 'is_own_message: true');
             // Message ID already added to ref above, just need to clear it after timeout
             // Clear it after 10 seconds to prevent memory leak
-            setTimeout(() => {
-              recentlySentMessageIdsRef.current.delete(newMsg.id);
-            }, 10000);
+            scheduleRecentlySentClear(newMsg.id);
             
             return [...prev, {
               id: newMsg.id,
@@ -6014,9 +6055,7 @@ export default function ChatsScreen() {
               }
               // Add to recently sent set to prevent future duplicates
               recentlySentMessageIdsRef.current.add(newMsg.id);
-              setTimeout(() => {
-                recentlySentMessageIdsRef.current.delete(newMsg.id);
-              }, 10000);
+              scheduleRecentlySentClear(newMsg.id);
               return prev;
             }
             
@@ -6048,18 +6087,14 @@ export default function ChatsScreen() {
               console.log('📤 [CHATS-WEB] Duplicate message detected by content+time, skipping:', newMsg.id, 'existing:', duplicateByContent.id, 'timeDiff:', timeDiff, 'ms');
               // Add to recently sent set to prevent future duplicates
               recentlySentMessageIdsRef.current.add(newMsg.id);
-              setTimeout(() => {
-                recentlySentMessageIdsRef.current.delete(newMsg.id);
-              }, 10000);
+              scheduleRecentlySentClear(newMsg.id);
               return prev;
             }
             
             console.log('📤 [CHATS-WEB] Adding optimistic message:', newMsg.id, 'is_own_message: true');
             // Message ID already added to ref above, just need to clear it after timeout
             // Clear it after 10 seconds to prevent memory leak
-            setTimeout(() => {
-              recentlySentMessageIdsRef.current.delete(newMsg.id);
-            }, 10000);
+            scheduleRecentlySentClear(newMsg.id);
             
             return [...prev, {
               id: newMsg.id,

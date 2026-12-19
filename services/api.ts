@@ -1915,10 +1915,21 @@ class ApiService {
   }
 
   /**
-   * Create a draft. POST /api/v1/web/drafts/create. Body: {} or { source_file_id }.
+   * Create a draft. POST /api/v1/web/drafts/create.
+   * Pass a source file id to edit that file as a Note, or folder/workspace ids for an empty Note.
    */
-  async createDraft(sourceFileId?: number): Promise<ApiResponse> {
-    const response = await this.client.post('/api/v1/web/drafts/create', sourceFileId != null ? { source_file_id: sourceFileId } : {});
+  async createDraft(
+    sourceFileIdOrOptions?: number | { sourceFileId?: number; folderId?: number | null; workspaceId?: number | null },
+  ): Promise<ApiResponse> {
+    const options =
+      typeof sourceFileIdOrOptions === 'number'
+        ? { sourceFileId: sourceFileIdOrOptions }
+        : sourceFileIdOrOptions ?? {};
+    const body: { source_file_id?: number; folder_id?: number; workspace_id?: number } = {};
+    if (options.sourceFileId != null) body.source_file_id = options.sourceFileId;
+    if (options.folderId != null) body.folder_id = options.folderId;
+    if (options.workspaceId != null) body.workspace_id = options.workspaceId;
+    const response = await this.client.post('/api/v1/web/drafts/create', body);
     return response.data;
   }
 

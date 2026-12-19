@@ -271,7 +271,7 @@ export function topupPackPriceUsd(packId: string): number | null {
 
 export const CUSTOM_TOPUP_MIN_USD = 100;
 export const CUSTOM_TOPUP_MAX_USD = 1000;
-export const CUSTOM_TOPUP_RATE_LABEL = '2,000,000 credits per $30';
+export const CUSTOM_TOPUP_RATE_LABEL = '66,667 credits per $1';
 
 export function customTopupCredits(amountUsd: number): number | null {
   if (!Number.isInteger(amountUsd)) return null;

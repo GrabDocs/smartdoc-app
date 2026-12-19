@@ -474,11 +474,19 @@ export default function QuickFilesScreen() {
   /** User-triggered reprocess/retry — keep spinner until processing_status clears (matches web). */
   const reprocessingFileIdsRef = React.useRef<Set<number>>(new Set());
   const reprocessingPollRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const documentsStatusTimersRef = React.useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
     apiCacheRef.current = null;
     lockedBookmarkCacheRef.current = null;
   }, [user?.id]);
+
+  useEffect(() => {
+    return () => {
+      documentsStatusTimersRef.current.forEach(timer => clearTimeout(timer));
+      documentsStatusTimersRef.current.clear();
+    };
+  }, []);
 
   const handleGalleryUpload = async () => {
     if (folderSystem.currentFolderCanEdit === false) {
@@ -504,16 +512,20 @@ export default function QuickFilesScreen() {
         loadDocuments(true);
         
         // Retry after 500ms in case backend hasn't created file record yet
-        setTimeout(() => {
+        const retrySoon = setTimeout(() => {
+          documentsStatusTimersRef.current.delete(retrySoon);
           console.log('📁 Retrying file load after gallery upload...');
           loadDocuments(true);
         }, 500);
+        documentsStatusTimersRef.current.add(retrySoon);
         
         // Final retry after 2 seconds to catch any delayed file creation
-        setTimeout(() => {
+        const retryLater = setTimeout(() => {
+          documentsStatusTimersRef.current.delete(retryLater);
           console.log('📁 Final retry file load after gallery upload...');
           loadDocuments(true);
         }, 2000);
+        documentsStatusTimersRef.current.add(retryLater);
       } else if (success === false) {
         // Get the error from the file store
         const fileStore = useFileStore.getState();
@@ -1725,16 +1737,26 @@ export default function QuickFilesScreen() {
   useEffect(() => {
     if (!user) return;
 
+    let cancelled = false;
+    let refreshHideTimer: ReturnType<typeof setTimeout> | null = null;
     const interval = setInterval(async () => {
       // Skip the 60s refresh when the faster 3s classification poll is already running
       if (classificationPollingIntervalRef.current) return;
       console.log('🔄 Auto-refreshing documents...');
       setIsAutoRefreshing(true);
       await loadDocuments(true, 1, false, true); // Force refresh without loading UI
-      setTimeout(() => setIsAutoRefreshing(false), 1000); // Show indicator for 1 second
+      if (cancelled) return;
+      if (refreshHideTimer) clearTimeout(refreshHideTimer);
+      refreshHideTimer = setTimeout(() => {
+        if (!cancelled) setIsAutoRefreshing(false);
+      }, 1000); // Show indicator for 1 second
     }, AUTO_REFRESH_INTERVAL);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      if (refreshHideTimer) clearTimeout(refreshHideTimer);
+    };
   }, [user, loadDocuments]);
 
   // Polling for pending files (classification polling)
@@ -2443,6 +2465,34 @@ export default function QuickFilesScreen() {
     setShowKebabMenu(false);
   };
 
+  const handleCreateNoteInCurrentFolder = async () => {
+    if (creatingNote) return;
+    if (folderSystem.currentFolderCanEdit === false) {
+      Alert.alert('View only', 'This shared folder is view only. Ask the owner for edit access to add a Note.');
+      return;
+    }
+    setCreatingNote(true);
+    try {
+      const folderId = folderSystem.currentFolderId;
+      const noteWorkspaceId = folderSystem.currentFolderWorkspaceId ?? workspaceId ?? null;
+      const res = await apiClient.createDraft({
+        folderId: folderId ?? undefined,
+        workspaceId: noteWorkspaceId ?? undefined,
+      });
+      if ((res as any)?.success && (res as any)?.draft?.id) {
+        const draftId = (res as any).draft.id;
+        void folderSystem.syncFromServer({ silent: true });
+        router.push(`/drafts/edit/${draftId}`);
+      } else {
+        Alert.alert('Error', toAlertMessage((res as any)?.message, 'Failed to create Note'));
+      }
+    } catch (e: any) {
+      Alert.alert('Error', toAlertMessage(e?.response?.data?.message ?? e?.message, 'Failed to create Note'));
+    } finally {
+      setCreatingNote(false);
+    }
+  };
+
   const handleEditAsDraft = async () => {
     const doc = selectedDocumentForMenu;
     if (!doc || creatingNote) return;
@@ -2551,13 +2601,15 @@ export default function QuickFilesScreen() {
     setRecentlyCompletedFiles(prev => new Set([...prev, fileId]));
     
     // Remove the green dot after 3 hours
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      documentsStatusTimersRef.current.delete(timer);
       setRecentlyCompletedFiles(prev => {
         const newSet = new Set(prev);
         newSet.delete(fileId);
         return newSet;
       });
     }, 3 * 60 * 60 * 1000); // 3 hours in milliseconds
+    documentsStatusTimersRef.current.add(timer);
   };
 
   const shouldShowStatusIndicator = (document: Document) => {
@@ -2579,8 +2631,16 @@ export default function QuickFilesScreen() {
     lastLoadTimeRef.current = 0;
     apiCacheRef.current = null;
     loadDocuments(true);
-    setTimeout(() => loadDocuments(true), 500);
-    setTimeout(() => loadDocuments(true), 2000);
+    const refreshSoon = setTimeout(() => {
+      documentsStatusTimersRef.current.delete(refreshSoon);
+      loadDocuments(true);
+    }, 500);
+    const refreshLater = setTimeout(() => {
+      documentsStatusTimersRef.current.delete(refreshLater);
+      loadDocuments(true);
+    }, 2000);
+    documentsStatusTimersRef.current.add(refreshSoon);
+    documentsStatusTimersRef.current.add(refreshLater);
     void folderSystem.syncFromServer({ silent: true });
   };
 
@@ -4064,6 +4124,9 @@ export default function QuickFilesScreen() {
                   return;
                 }
                 setShowCreateFolder(true);
+              }}
+              onNewNote={() => {
+                void handleCreateNoteInCurrentFolder();
               }}
               onFileUpload={() => {
                 void handleUploadFromFiles();

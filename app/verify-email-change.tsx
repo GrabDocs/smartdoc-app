@@ -34,6 +34,15 @@ const succeededTokens = new Map<string, SuccessCache>();
 /** Only permanent failures (invalid/expired/used) — transient errors must not block retry. */
 const failedTokens = new Map<string, FailCache>();
 const inFlightTokens = new Set<string>();
+const MAX_EMAIL_CHANGE_TOKENS = 40;
+
+function capTokenMap<T>(cache: Map<string, T>): void {
+  while (cache.size > MAX_EMAIL_CHANGE_TOKENS) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 async function syncLocalEmailAfterChange(
   email: string,
@@ -167,6 +176,7 @@ export default function VerifyEmailChangeScreen() {
             matchedSession: keepSignedIn,
           };
           succeededTokens.set(token, entry);
+          capTokenMap(succeededTokens);
           failedTokens.delete(token);
 
           if (keepSignedIn && email) {
@@ -215,6 +225,7 @@ export default function VerifyEmailChangeScreen() {
           const errMsg = res.message || 'Verification failed';
           if (isPermanentEmailChangeFailure(errMsg)) {
             failedTokens.set(token, { message: errMsg });
+            capTokenMap(failedTokens);
           } else {
             failedTokens.delete(token);
           }
@@ -229,6 +240,7 @@ export default function VerifyEmailChangeScreen() {
         const errMsg = e?.message || 'Verification failed. Please try again.';
         if (isPermanentEmailChangeFailure(errMsg)) {
           failedTokens.set(token, { message: errMsg });
+          capTokenMap(failedTokens);
         } else {
           failedTokens.delete(token);
         }

@@ -214,6 +214,7 @@ export default function UserChatScreen() {
 
   // Socket connection
   const socketRef = useRef<Socket | null>(null);
+  const socketInitCancelledRef = useRef(false);
   const messagesListRef = useRef<SectionList>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [otherUserOnline, setOtherUserOnline] = useState(false);
@@ -237,16 +238,22 @@ export default function UserChatScreen() {
 
   // Initialize socket connection
   useEffect(() => {
+    socketInitCancelledRef.current = false;
     initializeSocket();
     return () => {
+      socketInitCancelledRef.current = true;
       // Clean up typing timeout
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
       }
       // Disconnect socket
       if (socketRef.current) {
+        socketRef.current.removeAllListeners();
         socketRef.current.disconnect();
+        socketRef.current = null;
       }
+      scrollToBottomTimersRef.current.forEach(t => clearTimeout(t));
+      scrollToBottomTimersRef.current = [];
     };
   }, []);
 
@@ -306,7 +313,7 @@ export default function UserChatScreen() {
   const initializeSocket = async () => {
     try {
       const token = await secureStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-      if (!token) return;
+      if (!token || socketInitCancelledRef.current) return;
 
       const isLocalApi = /localhost|127\.0\.0\.1|192\.168\.|10\.\d+\./.test(API_BASE_URL);
       const socket = io(API_BASE_URL, {
@@ -550,6 +557,11 @@ export default function UserChatScreen() {
         // Gracefully handle connection errors - chat still works via polling
       });
 
+      if (socketInitCancelledRef.current) {
+        socket.removeAllListeners();
+        socket.disconnect();
+        return;
+      }
       socketRef.current = socket;
       
     } catch (error) {

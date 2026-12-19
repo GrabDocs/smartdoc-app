@@ -28,6 +28,7 @@ interface Props {
   onOpenFolder: (folderId: number) => void;
   onFolderMenuPress?: (folder: FolderRowModel) => void;
   onNewFolder: () => void;
+  onNewNote?: () => void;
   onFileUpload?: () => void;
   /** New folder and uploads. Hidden when the open folder is view only. */
   canAdd?: boolean;
@@ -49,6 +50,7 @@ export default function DocumentsFolderBar({
   onOpenFolder,
   onFolderMenuPress,
   onNewFolder,
+  onNewNote,
   onFileUpload,
   canAdd = true,
   onDownloadFolder,
@@ -116,6 +118,15 @@ export default function DocumentsFolderBar({
                   iconColor,
                   onPress: onNewFolder,
                 },
+                ...(onNewNote
+                  ? [{
+                      id: 'new-note',
+                      label: 'New Note',
+                      icon: 'document-text-outline' as const,
+                      iconColor,
+                      onPress: onNewNote,
+                    }]
+                  : []),
                 ...(onFileUpload
                   ? [{
                       id: 'file-upload',

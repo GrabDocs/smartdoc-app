@@ -26,10 +26,24 @@ export function getResendRemainingSec(key: string, cooldownMs = RESEND_COOLDOWN_
   return Math.min(rem, Math.ceil(cooldownMs / 1000));
 }
 
+const MAX_RESEND_KEYS = 80;
+
+function pruneResendCooldown(now = Date.now()): void {
+  for (const [k, at] of lastSentAt) {
+    if (now - at >= RESEND_COOLDOWN_MS * 2) lastSentAt.delete(k);
+  }
+  while (lastSentAt.size > MAX_RESEND_KEYS) {
+    const oldest = lastSentAt.keys().next().value;
+    if (oldest === undefined) break;
+    lastSentAt.delete(oldest);
+  }
+}
+
 export function markResendSent(key: string, atMs = Date.now()): void {
   const prev = lastSentAt.get(key) ?? 0;
   if (atMs >= prev) {
     lastSentAt.set(key, atMs);
+    pruneResendCooldown(atMs);
     emit();
   }
 }

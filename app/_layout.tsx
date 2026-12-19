@@ -228,6 +228,10 @@ function RootLayoutNav() {
         void maybeShowMeetingStartedBanner({ meetingId, message });
       })
       .then((subscription) => {
+        if (!mounted) {
+          subscription.remove();
+          return;
+        }
         receivedNotifListenerRef.current = subscription;
       });
     return () => {
@@ -591,13 +595,20 @@ function RootLayoutNav() {
 
   // When user taps a push notification (app already running), open the right screen or run action buttons.
   useEffect(() => {
+    let cancelled = false;
     pushNotificationService.addNotificationResponseReceivedListener((response) => {
       void handleNotificationResponse(response);
     }).then((subscription) => {
+      if (cancelled) {
+        subscription.remove();
+        return;
+      }
       pushListenerRef.current = subscription;
     });
     return () => {
+      cancelled = true;
       pushListenerRef.current?.remove();
+      pushListenerRef.current = null;
     };
   }, [handleNotificationResponse]);
 

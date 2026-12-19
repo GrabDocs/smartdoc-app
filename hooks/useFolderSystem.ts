@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { apiService } from '../services/api';
 import {
@@ -59,6 +59,13 @@ export function useFolderSystem(options: UseFolderSystemOptions = {}) {
   const currentFolderWorkspaceIdRef = useRef<number | null>(workspaceId ?? null);
   const searchQueryRef = useRef('');
   const searchScopeRef = useRef<FileListScope>(fileListScope);
+
+  useEffect(() => {
+    return () => {
+      navAbortRef.current?.abort();
+      navAbortRef.current = null;
+    };
+  }, []);
 
   const touchCacheKey = useCallback((key: string) => {
     const order = cacheOrderRef.current.filter((k) => k !== key);

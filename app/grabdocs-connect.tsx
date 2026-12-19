@@ -140,6 +140,7 @@ const PROVIDER_ORDER: { platform: string; slug: ProviderSlug; name: string; root
 const STATUS_LABEL: Record<string, string> = {
   synced: 'Synced',
   indexing: 'Importing',
+  import_failed: 'Import failed',
   provider_missing: 'Missing on drive',
   out_of_sync_scope: 'Outside synced folders',
   saved_to_grabdocs: 'Saved to GrabDocs',
@@ -182,6 +183,23 @@ function formatSize(bytes?: number | null): string {
 function firstPassProgressCopy(foldersLeft?: number): string {
   if (!foldersLeft || foldersLeft < 1) return 'First sync in progress.';
   return `First sync in progress · ${plural(foldersLeft, 'place', 'places')} left to scan.`;
+}
+
+/** Crawl bookkeeping, not files that failed to import. */
+const NON_IMPORT_SKIP_REASONS = new Set([
+  'outside_selection',
+  'detached',
+  'one_shot',
+  'write_root',
+  'excluded',
+  'rev_changed',
+]);
+
+function importFailureSkipCount(skipCounts?: Record<string, number> | null): number {
+  return Object.entries(skipCounts || {}).reduce((total, [reason, count]) => {
+    if (NON_IMPORT_SKIP_REASONS.has(reason)) return total;
+    return total + (Number(count) || 0);
+  }, 0);
 }
 
 /** Skip counts are crawl skips, not "items you did not select". */
@@ -1060,7 +1078,7 @@ export default function GrabdocsConnectScreen() {
     const rateLimited = Boolean(
       liveConn?.rate_limited_until && new Date(liveConn.rate_limited_until) > new Date(),
     );
-    const skipped = Object.values(liveConn?.skip_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+    const skipped = importFailureSkipCount(liveConn?.skip_counts);
     const selectedCount = liveConn?.sync_selection_count || liveConn?.selected_roots?.length || 0;
 
     return (
@@ -1597,7 +1615,9 @@ export default function GrabdocsConnectScreen() {
                             styles.noteSmall,
                             {
                               color:
-                                f.status === 'provider_missing' || f.status === 'out_of_sync_scope'
+                                f.status === 'provider_missing' ||
+                                f.status === 'out_of_sync_scope' ||
+                                f.status === 'import_failed'
                                   ? amber
                                   : muted,
                             },

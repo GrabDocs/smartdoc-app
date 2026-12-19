@@ -19,6 +19,20 @@ interface CacheEntry<T> {
 
 class ScreenCache {
   private entries = new Map<string, CacheEntry<unknown>>();
+  private readonly maxEntries = 200;
+  private readonly maxAgeMs = 24 * 60 * 60 * 1000;
+
+  private sweep(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.entries) {
+      if (now - entry.timestamp > this.maxAgeMs) this.entries.delete(key);
+    }
+    while (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest == null) break;
+      this.entries.delete(oldest);
+    }
+  }
 
   /** Return cached data if it exists and is within `ttlMs`. Returns null on miss/expiry. */
   get<T>(key: string, ttlMs: number): T | null {
@@ -33,6 +47,7 @@ class ScreenCache {
 
   /** Store data under `key` with the current timestamp. */
   set<T>(key: string, data: T): void {
+    if (!this.entries.has(key)) this.sweep();
     this.entries.set(key, { data, timestamp: Date.now() });
   }
 

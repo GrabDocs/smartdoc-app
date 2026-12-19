@@ -589,6 +589,7 @@ export default function CalendarHomeScreen() {
 
     return () => {
       cancelled = true;
+      calendarListAbortRef.current?.abort();
     };
   }, [load, listStorageKey, calendarOwnerId, deviceOffline, debouncedSearch]);
 

@@ -927,9 +927,12 @@ const TextDocumentViewer = ({
   const [findQuery, setFindQuery] = useState('');
   const [findActive, setFindActive] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB limit for text files
 
   useEffect(() => {
+    let cancelled = false;
     const loadTextContent = async () => {
       if (!fileUrl) {
         console.warn('TextDocumentViewer: No fileUrl provided');
@@ -951,7 +954,9 @@ const TextDocumentViewer = ({
         console.log('TextDocumentViewer: Fetching text file from:', fileUrl);
         
         const controller = new AbortController();
+        abortRef.current = controller;
         const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+        timeoutRef.current = timeoutId;
         
         const response = await fetch(fileUrl, {
           headers: signed
@@ -964,22 +969,27 @@ const TextDocumentViewer = ({
         });
         
         clearTimeout(timeoutId);
+        timeoutRef.current = null;
 
         console.log('TextDocumentViewer: Response status:', response.status, response.statusText);
 
         if (!response.ok) {
           const errorText = await response.text().catch(() => 'Unknown error');
           console.error('TextDocumentViewer: Failed to load:', response.status, errorText);
-          setError(`Failed to load text content: ${response.status} ${response.statusText}`);
-          setLoading(false);
+          if (!cancelled) {
+            setError(`Failed to load text content: ${response.status} ${response.statusText}`);
+            setLoading(false);
+          }
           return;
         }
 
         // Check content length before loading
         const contentLength = response.headers.get('content-length');
         if (contentLength && parseInt(contentLength) > MAX_FILE_SIZE) {
-          setError(`File is too large (${(parseInt(contentLength) / 1024 / 1024).toFixed(2)} MB). Maximum size is ${MAX_FILE_SIZE / 1024 / 1024} MB.`);
-          setLoading(false);
+          if (!cancelled) {
+            setError(`File is too large (${(parseInt(contentLength) / 1024 / 1024).toFixed(2)} MB). Maximum size is ${MAX_FILE_SIZE / 1024 / 1024} MB.`);
+            setLoading(false);
+          }
           return;
         }
 
@@ -988,14 +998,19 @@ const TextDocumentViewer = ({
         
         // Check actual size after loading
         if (text.length > MAX_FILE_SIZE) {
-          setError(`File is too large (${(text.length / 1024 / 1024).toFixed(2)} MB). Maximum size is ${MAX_FILE_SIZE / 1024 / 1024} MB.`);
-          setLoading(false);
+          if (!cancelled) {
+            setError(`File is too large (${(text.length / 1024 / 1024).toFixed(2)} MB). Maximum size is ${MAX_FILE_SIZE / 1024 / 1024} MB.`);
+            setLoading(false);
+          }
           return;
         }
         
-        setContent(text);
-        setLoading(false);
+        if (!cancelled) {
+          setContent(text);
+          setLoading(false);
+        }
       } catch (err: any) {
+        if (cancelled) return;
         console.error('TextDocumentViewer: Load error:', err);
         if (err.name === 'AbortError') {
           setError('Request timed out. Please try again.');
@@ -1007,6 +1022,15 @@ const TextDocumentViewer = ({
     };
 
     loadTextContent();
+    return () => {
+      cancelled = true;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+    };
   }, [fileUrl, authToken]);
 
   const body = content || '(Empty file)';

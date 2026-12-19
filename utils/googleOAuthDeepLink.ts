@@ -92,6 +92,11 @@ export async function exchangeGoogleLoginToken(
         refreshToken,
       };
       exchangeCache.set(code, exchanged);
+      while (exchangeCache.size > 20) {
+        const oldest = exchangeCache.keys().next().value;
+        if (oldest === undefined) break;
+        exchangeCache.delete(oldest);
+      }
       return exchanged;
     } catch {
       return null;

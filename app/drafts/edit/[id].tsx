@@ -1025,6 +1025,10 @@ export default function DraftEditScreen() {
       if (webViewScrollHeaderRestoreTimerRef.current) {
         clearTimeout(webViewScrollHeaderRestoreTimerRef.current);
       }
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
     };
   }, []);
 

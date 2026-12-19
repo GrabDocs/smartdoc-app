@@ -42,6 +42,11 @@ function claimAutoOtpSend(key: string): number {
   }
   // Claim immediately so concurrent remounts cannot double-send.
   autoOtpSentAt.set(key, now);
+  while (autoOtpSentAt.size > 40) {
+    const oldest = autoOtpSentAt.keys().next().value;
+    if (oldest === undefined) break;
+    autoOtpSentAt.delete(oldest);
+  }
   return 0;
 }
 

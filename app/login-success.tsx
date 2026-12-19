@@ -32,6 +32,9 @@ export default function LoginSuccessScreen() {
   useEffect(() => {
     if (user?.id || exchangeStartedRef.current) return;
     exchangeStartedRef.current = true;
+    let cancelled = false;
+    let waitTimeout: ReturnType<typeof setTimeout> | null = null;
+    let urlSub: { remove: () => void } | null = null;
 
     void (async () => {
       let loginToken =
@@ -46,14 +49,16 @@ export default function LoginSuccessScreen() {
       if (!loginToken) {
         // Deep link may arrive slightly after this screen mounts on Android.
         const waitedToken = await new Promise<string>((resolve) => {
-          const timeout = setTimeout(() => {
-            sub.remove();
+          waitTimeout = setTimeout(() => {
+            urlSub?.remove();
+            urlSub = null;
             resolve('');
           }, 1500);
-          const sub = Linking.addEventListener('url', ({ url }) => {
+          urlSub = Linking.addEventListener('url', ({ url }) => {
             if (isLoginSuccessDeepLink(url)) {
-              clearTimeout(timeout);
-              sub.remove();
+              if (waitTimeout) clearTimeout(waitTimeout);
+              urlSub?.remove();
+              urlSub = null;
               resolve(parseLoginSuccessToken(url) ?? '');
             }
           });
@@ -61,12 +66,14 @@ export default function LoginSuccessScreen() {
         loginToken = waitedToken;
       }
 
+      if (cancelled) return;
       if (!loginToken) {
         setError(true);
         return;
       }
 
       const exchanged = await exchangeGoogleLoginToken(loginToken);
+      if (cancelled) return;
       if (!exchanged) {
         setError(true);
         return;
@@ -74,6 +81,11 @@ export default function LoginSuccessScreen() {
 
       await setUserFromExternal(exchanged.user, exchanged.jwt, exchanged.refreshToken);
     })();
+    return () => {
+      cancelled = true;
+      if (waitTimeout) clearTimeout(waitTimeout);
+      urlSub?.remove();
+    };
   }, [user?.id, params.token, params.code, setUserFromExternal]);
 
   useEffect(() => {

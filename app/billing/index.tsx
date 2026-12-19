@@ -14,6 +14,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -231,6 +232,8 @@ export default function BillingScreen() {
   const { user } = useAuth();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const addCreditsTwoCol = windowWidth >= 560;
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
 
   const [segment, setSegment] = useState<Segment>(
@@ -889,13 +892,28 @@ export default function BillingScreen() {
             {packsLoading ? (
               <ActivityIndicator color="#2563EB" />
             ) : (
-              <>
+              <View style={{ flexDirection: addCreditsTwoCol ? 'row' : 'column', gap: 8, alignItems: 'stretch' }}>
+              <View style={{ flex: 1, gap: 8, minWidth: 0 }}>
               {packs.map((pack) => {
                 const label = pack.pack_id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
                 const price = topupPackPriceUsd(pack.pack_id);
                 return (
-                  <View key={pack.pack_id} style={styles.packRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
+                  <View
+                    key={pack.pack_id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surface,
+                      borderRadius: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
                       <Text style={{ color: colors.text, fontWeight: '600' }}>{label}</Text>
                       <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
                         {formatCreditsLabel(pack.tokens || 0)} credits
@@ -916,59 +934,76 @@ export default function BillingScreen() {
                   </View>
                 );
               })}
+              </View>
               {customTopupEnabled ? (() => {
                 const trimmed = customTopupAmount.trim();
                 const dollars = /^\d+$/.test(trimmed) ? Number(trimmed) : null;
                 const credits = dollars == null ? null : customTopupCredits(dollars);
                 return (
-                  <View style={{ marginTop: 12 }}>
-                    <Text style={{ color: colors.text, fontWeight: '600' }}>Custom amount</Text>
-                    <TextInput
-                      value={customTopupAmount}
-                      onChangeText={setCustomTopupAmount}
-                      keyboardType="number-pad"
-                      placeholder="100 to 1000"
-                      placeholderTextColor={colors.textSecondary}
-                      accessibilityLabel="Custom top-up amount in dollars"
-                      style={{
-                        marginTop: 8,
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: colors.border,
-                        borderRadius: 8,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        color: colors.text,
-                      }}
-                    />
-                    <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 8 }}>
-                      Amount: {credits == null ? (trimmed ? `$${trimmed}` : '—') : `$${dollars}`}
-                    </Text>
-                    <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
-                      Credits you'll receive: {credits == null ? '—' : credits.toLocaleString()}
-                    </Text>
-                    <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
-                      Rate: {CUSTOM_TOPUP_RATE_LABEL}
-                    </Text>
-                    {trimmed !== '' && credits == null ? (
-                      <Text style={{ color: '#DC2626', fontSize: 13, marginTop: 4 }}>
-                        Enter a whole dollar amount from $100 to $1,000.
+                  <View
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surface,
+                      borderRadius: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 }}>
+                      <Text style={{ color: colors.text, fontWeight: '600', fontSize: 14 }}>Custom amount</Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                        Rate: {CUSTOM_TOPUP_RATE_LABEL}
                       </Text>
-                    ) : null}
-                    <TouchableOpacity
-                      style={[styles.buyBtn, { marginTop: 8, alignSelf: 'flex-start' }, (!!topupBusy || credits == null) && { opacity: 0.5 }]}
-                      disabled={!!topupBusy || credits == null || dollars == null}
-                      onPress={() => dollars != null && handleBuyTopup('custom', dollars)}
-                    >
-                      {topupBusy === 'custom' ? (
-                        <ActivityIndicator size="small" color="#fff" />
-                      ) : (
-                        <Text style={styles.buyBtnText}>Buy</Text>
-                      )}
-                    </TouchableOpacity>
+                    </View>
+                    <View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <TextInput
+                          value={customTopupAmount}
+                          onChangeText={setCustomTopupAmount}
+                          keyboardType="number-pad"
+                          placeholder="100 to 1000"
+                          placeholderTextColor={colors.textSecondary}
+                          accessibilityLabel="Custom top-up amount in dollars"
+                          style={{
+                            flex: 1,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: colors.border,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            color: colors.text,
+                          }}
+                        />
+                        <TouchableOpacity
+                          style={[styles.buyBtn, (!!topupBusy || credits == null) && { opacity: 0.5 }]}
+                          disabled={!!topupBusy || credits == null || dollars == null}
+                          onPress={() => dollars != null && handleBuyTopup('custom', dollars)}
+                        >
+                          {topupBusy === 'custom' ? (
+                            <ActivityIndicator size="small" color="#fff" />
+                          ) : (
+                            <Text style={styles.buyBtnText}>Buy</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
+                        Credits: {credits == null ? '—' : credits.toLocaleString()}
+                      </Text>
+                      {trimmed !== '' && credits == null ? (
+                        <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>
+                          Enter a whole dollar amount from $100 to $1,000.
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
                 );
               })() : null}
-              </>
+              </View>
             )}
           </View>
         ) : null}

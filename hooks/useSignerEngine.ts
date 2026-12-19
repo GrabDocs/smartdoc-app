@@ -402,6 +402,17 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: stable loadKey only
   }, [loadKey]);
 
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      inFlightAutosaveRef.current?.abort();
+      inFlightAutosaveRef.current = null;
+    };
+  }, []);
+
   const flushAutosave = useCallback(async () => {
     if (!session) return;
     if (session.phoneVerificationRequired && !session.phoneVerified) return;
