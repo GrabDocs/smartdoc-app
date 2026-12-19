@@ -431,12 +431,19 @@ export function useAiFileManager(options: UseAiFileManagerOptions) {
       const ws = workspaceId;
       if (ws == null || !lastPlanResponse) return;
       try {
+        const rawRq = lastPlanResponse.plan?.resolver_query;
+        const resolverQuery =
+          Array.isArray(rawRq)
+            ? { all: rawRq }
+            : rawRq && typeof rawRq === 'object'
+              ? (rawRq as Record<string, unknown>)
+              : {};
         await apiService.postAiFileManagerSchedule({
           workspace_id: ws,
           query: lastUserMessage,
           next_run_at: nextRunAt,
           approved_file_count: lastPlanResponse.plan?.resolved_count,
-          resolver_query: lastUserMessage,
+          resolver_query: resolverQuery,
         });
         Toast.show({ type: 'success', text1: 'Scheduled', text2: 'Large batch queued.' });
         await refreshScheduled();

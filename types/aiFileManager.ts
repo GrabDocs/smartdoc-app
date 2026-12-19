@@ -151,7 +151,7 @@ export interface ScheduleRequestBody {
   query: string;
   schedule_mode?: string;
   approved_file_count?: number;
-  resolver_query?: string;
+  resolver_query?: Record<string, unknown> | unknown[];
   next_run_at: string;
 }
 
