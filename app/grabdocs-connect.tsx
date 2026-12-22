@@ -12,6 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -68,7 +69,7 @@ interface Connection {
   sync_file_ids?: string[];
   sync_selection_count?: number;
   credit_shortfall_message?: string | null;
-  merge_pending?: { kind?: string; name?: string; provider_item_id?: string }[];
+  merge_pending?: MergePendingItem[];
   first_pass_complete: boolean;
   first_pass_folders_left?: number;
   syncing?: boolean;
@@ -169,6 +170,121 @@ function formatDate(iso?: string | null): string {
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+type MergeAction = 'keep_both' | 'replace_drive' | 'replace_grabdocs';
+type MergeConflictFile = {
+  name?: string;
+  path?: string;
+  folder?: string;
+  file_id?: number | null;
+  provider_item_id?: string | null;
+  grabdocs_modified?: string | null;
+  drive_modified?: string | null;
+  grabdocs_size?: number | null;
+  drive_size?: number | null;
+  newer?: 'grabdocs' | 'drive' | null;
+};
+type MergePendingItem = {
+  kind?: string;
+  name?: string;
+  provider_item_id?: string;
+  counts?: { conflict?: number };
+  files?: MergeConflictFile[];
+  files_truncated?: boolean;
+};
+
+function mergeConflictCount(pending: MergePendingItem[]): number {
+  return pending.reduce((sum, item) => {
+    const counted = Number(item.counts?.conflict);
+    if (Number.isFinite(counted) && counted > 0) return sum + counted;
+    if (item.files?.length) return sum + item.files.length;
+    return sum + 1;
+  }, 0);
+}
+
+function mergeConflictFiles(pending: MergePendingItem[]): MergeConflictFile[] {
+  const files: MergeConflictFile[] = [];
+  for (const item of pending) {
+    if (item.files?.length) {
+      files.push(...item.files);
+      continue;
+    }
+    files.push({
+      name: item.name || item.provider_item_id || 'file',
+      path: '',
+      folder: item.kind === 'folder' ? item.name || '' : '',
+    });
+  }
+  return files;
+}
+
+function mergeConflictBanner(drive: string, pending: MergePendingItem[]): string {
+  const count = mergeConflictCount(pending);
+  if (count <= 1) {
+    const name =
+      mergeConflictFiles(pending)[0]?.name || pending[0]?.name || pending[0]?.provider_item_id || 'a file';
+    return `GrabDocs and ${drive} have different copies for ${name}. Confirm to keep the drive copy and save the GrabDocs version as a conflicted copy.`;
+  }
+  return `${count} files have different copies in GrabDocs and ${drive}. Confirm to keep each ${drive} copy and save the GrabDocs version as a conflicted copy.`;
+}
+
+function filterMergeConflictFiles(files: MergeConflictFile[], query: string): MergeConflictFile[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return files;
+  return files.filter((file) =>
+    `${file.name || ''} ${file.path || ''} ${file.folder || ''}`.toLowerCase().includes(q),
+  );
+}
+
+function formatConflictSize(bytes?: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatConflictTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+}
+
+function conflictFileKey(file: MergeConflictFile, idx: number): string {
+  if (file.file_id) return String(file.file_id);
+  if (file.provider_item_id) return String(file.provider_item_id);
+  return `${file.path || file.name || 'file'}-${idx}`;
+}
+
+function conflictCopyLine(file: MergeConflictFile, drive: string): string {
+  const grabdocs = [formatConflictTime(file.grabdocs_modified), formatConflictSize(file.grabdocs_size)]
+    .filter(Boolean)
+    .join(' · ');
+  const remote = [formatConflictTime(file.drive_modified), formatConflictSize(file.drive_size)]
+    .filter(Boolean)
+    .join(' · ');
+  const parts = [];
+  if (grabdocs) parts.push(`GrabDocs ${grabdocs}`);
+  if (remote) parts.push(`${drive} ${remote}`);
+  if (file.newer === 'grabdocs') parts.push('GrabDocs newer');
+  if (file.newer === 'drive') parts.push(`${drive} newer`);
+  return parts.join(' · ');
+}
+
+function mergeConflictGroups(files: MergeConflictFile[]): { folder: string; files: MergeConflictFile[] }[] {
+  const groups: { folder: string; files: MergeConflictFile[] }[] = [];
+  const index = new Map<string, number>();
+  for (const file of files) {
+    const folder = (file.folder || '').trim() || 'Files';
+    const existing = index.get(folder);
+    if (existing == null) {
+      index.set(folder, groups.length);
+      groups.push({ folder, files: [file] });
+    } else {
+      groups[existing].files.push(file);
+    }
+  }
+  return groups;
 }
 
 function formatSize(bytes?: number | null): string {
@@ -328,6 +444,10 @@ export default function GrabdocsConnectScreen() {
   const [deleteImported, setDeleteImported] = useState(false);
 
   const [viewFilesFor, setViewFilesFor] = useState<Connection | null>(null);
+  const [mergeReviewFor, setMergeReviewFor] = useState<Connection | null>(null);
+  const [mergeReviewQuery, setMergeReviewQuery] = useState('');
+  const [mergeReviewLoading, setMergeReviewLoading] = useState(false);
+  const [mergeReviewActions, setMergeReviewActions] = useState<Record<string, MergeAction>>({});
   const [imported, setImported] = useState<ImportedFile[]>([]);
   const [removed, setRemoved] = useState<RemovedItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -834,18 +954,79 @@ export default function GrabdocsConnectScreen() {
     }
   };
 
-  const confirmMerge = async (conn: Connection) => {
+  const openMergeReview = async (conn: Connection) => {
+    setMergeReviewFor(conn);
+    setMergeReviewQuery('');
+    setMergeReviewActions({});
+    setMergeReviewLoading(true);
+    try {
+      const res = await apiService.client.get(`${CONNECT_BASE}/connections/${conn.id}/merge-conflicts`);
+      const pending = res.data?.merge_pending || [];
+      setConnections((prev) =>
+        prev.map((row) => (row.id === conn.id ? { ...row, merge_pending: pending } : row)),
+      );
+      setMergeReviewFor((prev) => (prev && prev.id === conn.id ? { ...prev, merge_pending: pending } : prev));
+    } catch (err: any) {
+      showToast(errMessage(err, 'Could not load the files with different copies'), 'error');
+    } finally {
+      setMergeReviewLoading(false);
+    }
+  };
+
+  const confirmMerge = async (
+    conn: Connection,
+    action: MergeAction = 'keep_both',
+    fileActions: Record<string, MergeAction> = {},
+  ) => {
     setBusy(true);
     try {
-      await apiService.client.post(`${CONNECT_BASE}/connections/${conn.id}/confirm-merge`, {});
-      showToast('Two-way sync started. Drive copies stay; GrabDocs versions that differ are saved as conflicted copies.');
+      await apiService.client.post(`${CONNECT_BASE}/connections/${conn.id}/confirm-merge`, {
+        action,
+        file_actions: fileActions,
+      });
+      const keptBoth = action === 'keep_both' && Object.values(fileActions).every((value) => value === 'keep_both');
+      showToast(
+        keptBoth
+          ? 'Two-way sync started. Drive copies stay; GrabDocs versions that differ are saved as conflicted copies.'
+          : 'Two-way sync started with the reconcile choices you selected.',
+      );
       markSyncStarted(conn.id);
+      setMergeReviewFor(null);
+      setMergeReviewQuery('');
+      setMergeReviewActions({});
       await load();
     } catch (err: any) {
       showToast(errMessage(err, 'Could not confirm the first join'), 'error');
     } finally {
       setBusy(false);
     }
+  };
+
+  const requestMerge = (
+    conn: Connection,
+    action: MergeAction,
+    fileActions: Record<string, MergeAction> = {},
+  ) => {
+    const overrides = Object.values(fileActions);
+    const replaces = action !== 'keep_both' || overrides.some((value) => value !== 'keep_both');
+    if (!replaces) {
+      void confirmMerge(conn, action, fileActions);
+      return;
+    }
+    const count = mergeConflictCount(conn.merge_pending || []);
+    const drive = conn.display_name;
+    const mixed = overrides.length > 0;
+    confirm(
+      mixed ? 'Apply reconcile choices?' : action === 'replace_drive' ? `Replace ${drive} files?` : 'Replace GrabDocs files?',
+      mixed
+        ? 'Files set to replace will overwrite the other copy. GrabDocs will not keep the overwritten version as a conflicted copy.'
+        : action === 'replace_drive'
+          ? `Replace ${plural(count, `${drive} file`, `${drive} files`)} with the GrabDocs versions? The ${drive} copies will be overwritten.`
+          : `Replace ${plural(count, 'GrabDocs file', 'GrabDocs files')} with the ${drive} versions? The GrabDocs copies will be overwritten.`,
+      mixed ? 'Apply choices' : action === 'replace_drive' ? `Replace ${drive}` : 'Replace GrabDocs',
+      () => void confirmMerge(conn, action, fileActions),
+      true,
+    );
   };
 
   const linkFolderToGrabdocs = (conn: Connection, it: BrowseItem) => {
@@ -1174,13 +1355,16 @@ export default function GrabdocsConnectScreen() {
             {(liveConn.merge_pending || []).length > 0 ? (
               <View style={{ marginTop: 8 }}>
                 <Text style={[styles.note, { color: amber }]}>
-                  GrabDocs and {liveConn.display_name} have different copies for{' '}
-                  {(liveConn.merge_pending || []).map((m) => m.name || m.provider_item_id).join(', ')}.
-                  Confirm to keep the drive copy and save the GrabDocs version as a conflicted copy.
+                  {mergeConflictBanner(liveConn.display_name, liveConn.merge_pending || [])}
                 </Text>
-                <TouchableOpacity disabled={busy} onPress={() => void confirmMerge(liveConn)}>
-                  <Text style={styles.linkText}>Confirm first join</Text>
-                </TouchableOpacity>
+                <View style={styles.row}>
+                  <TouchableOpacity disabled={busy} onPress={() => void confirmMerge(liveConn)}>
+                    <Text style={styles.linkText}>Confirm first join</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void openMergeReview(liveConn)}>
+                    <Text style={styles.linkText}>Review files</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ) : null}
             {liveConn.credits_spent_last_sync ? (
@@ -1563,6 +1747,153 @@ export default function GrabdocsConnectScreen() {
             </View>
           </View>
           <ToastBanner toast={toast} bottom={insets.bottom + 16} />
+        </View>
+      </Modal>
+
+      {/* Review first-join conflicts */}
+      <Modal
+        visible={!!mergeReviewFor}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setMergeReviewFor(null);
+          setMergeReviewQuery('');
+          setMergeReviewActions({});
+        }}
+      >
+        <View style={styles.backdrop}>
+          <View style={[styles.dialog, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '80%' }]}>
+            {(() => {
+              const reviewConn =
+                connections.find((c) => c.id === mergeReviewFor?.id) || mergeReviewFor;
+              const pending = reviewConn?.merge_pending || [];
+              const allFiles = mergeConflictFiles(pending);
+              const visibleFiles = filterMergeConflictFiles(allFiles, mergeReviewQuery);
+              const conflictCount = mergeConflictCount(pending);
+              const hiddenCount = Math.max(0, conflictCount - allFiles.length);
+              const groups = mergeConflictGroups(visibleFiles);
+              const grouped = !mergeReviewQuery.trim() && visibleFiles.length > 12 && groups.length > 1;
+              const closeReview = () => {
+                setMergeReviewFor(null);
+                setMergeReviewQuery('');
+                setMergeReviewActions({});
+              };
+              const driveName = reviewConn?.display_name || 'Drive';
+              const applyMerge = (action: MergeAction) => {
+                if (reviewConn) requestMerge(reviewConn, action, mergeReviewActions);
+              };
+              const actionOptions: { id: '' | MergeAction; label: string }[] = [
+                { id: '', label: 'Use choice below' },
+                { id: 'keep_both', label: 'Keep both' },
+                { id: 'replace_drive', label: `Replace ${driveName}` },
+                { id: 'replace_grabdocs', label: 'Replace GrabDocs' },
+              ];
+              const renderConflictFile = (file: MergeConflictFile, idx: number) => {
+                const key = conflictFileKey(file, idx);
+                const copyLine = conflictCopyLine(file, driveName);
+                const selected = mergeReviewActions[key] || '';
+                return (
+                  <View key={key} style={[styles.reviewConflict, { borderBottomColor: colors.border }]}>
+                    <View style={styles.reviewRow}>
+                      <Text style={{ color: colors.text, fontSize: 13, flex: 1 }} numberOfLines={1}>
+                        {file.name || 'file'}
+                      </Text>
+                      {file.path ? (
+                        <Text style={[styles.noteSmall, { color: muted, maxWidth: '45%' }]} numberOfLines={1}>
+                          {file.path}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {copyLine ? (
+                      <Text style={[styles.noteSmall, { color: muted, marginTop: 2 }]}>{copyLine}</Text>
+                    ) : null}
+                    <View style={styles.reviewChoices}>
+                      {actionOptions.map((option) => (
+                        <TouchableOpacity
+                          key={option.id || 'default'}
+                          onPress={() => {
+                            setMergeReviewActions((prev) => {
+                              const copy = { ...prev };
+                              if (!option.id) delete copy[key];
+                              else copy[key] = option.id;
+                              return copy;
+                            });
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.noteSmall,
+                              { color: selected === option.id ? colors.text : muted, fontWeight: selected === option.id ? '700' : '500' },
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                );
+              };
+              return (
+                <>
+                  <Text style={[styles.dialogTitle, { color: colors.text, marginBottom: 2 }]}>
+                    Files with different copies
+                  </Text>
+                  <Text style={[styles.noteSmall, { color: muted, marginBottom: 8 }]}>
+                    {plural(conflictCount, 'file', 'files')} · newer is a hint only
+                  </Text>
+                  {allFiles.length >= 12 ? (
+                    <TextInput
+                      value={mergeReviewQuery}
+                      onChangeText={setMergeReviewQuery}
+                      placeholder="Budget, NDA, roadmap"
+                      placeholderTextColor={muted}
+                      style={[styles.reviewSearch, { color: colors.text, borderColor: colors.border }]}
+                    />
+                  ) : null}
+                  <ScrollView style={{ maxHeight: 360 }}>
+                    {mergeReviewLoading ? (
+                      <Text style={[styles.noteSmall, { color: muted }]}>Loading files</Text>
+                    ) : visibleFiles.length === 0 ? (
+                      <Text style={[styles.noteSmall, { color: muted }]}>
+                        No files match that search. Try a different name.
+                      </Text>
+                    ) : grouped ? (
+                      groups.map((group) => (
+                        <View key={group.folder} style={{ marginBottom: 8 }}>
+                          <Text style={[styles.noteSmall, { color: muted, fontWeight: '700' }]}>
+                            {group.folder} · {plural(group.files.length, 'file', 'files')}
+                          </Text>
+                          {group.files.map((file, idx) => renderConflictFile(file, idx))}
+                        </View>
+                      ))
+                    ) : (
+                      visibleFiles.map((file, idx) => renderConflictFile(file, idx))
+                    )}
+                    {hiddenCount > 0 && !mergeReviewQuery.trim() ? (
+                      <Text style={[styles.noteSmall, { color: muted, marginTop: 6 }]}>
+                        {plural(hiddenCount, 'more file', 'more files')} use the choice below
+                      </Text>
+                    ) : null}
+                  </ScrollView>
+                  <View style={[styles.dialogActions, { flexWrap: 'wrap' }]}>
+                    <TouchableOpacity style={styles.textBtn} onPress={closeReview}>
+                      <Text style={[styles.textBtnLabel, { color: colors.text }]}>Close</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity disabled={busy || !reviewConn} onPress={() => applyMerge('replace_drive')}>
+                      <Text style={styles.linkText}>Replace {driveName}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity disabled={busy || !reviewConn} onPress={() => applyMerge('replace_grabdocs')}>
+                      <Text style={styles.linkText}>Replace GrabDocs</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity disabled={busy || !reviewConn} onPress={() => applyMerge('keep_both')}>
+                      <Text style={styles.linkText}>Keep both</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              );
+            })()}
+          </View>
         </View>
       </Modal>
 
@@ -2061,6 +2392,30 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  reviewSearch: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  reviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  reviewConflict: {
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  reviewChoices: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 4,
   },
   fileActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 6 },
   removedRow: { paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },

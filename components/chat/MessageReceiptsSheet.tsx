@@ -136,10 +136,22 @@ export default function MessageReceiptsSheet({
 
   const sections = useMemo(() => {
     const recipients = payload?.recipients || [];
+    const pending = recipients.filter((r) => r.status === 'sent');
+    const read = recipients.filter((r) => r.status === 'read');
+    const deliveredEmpty =
+      recipients.length === 0
+        ? 'No other recipients'
+        : pending.length > 0
+          ? read.length > 0
+            ? 'Some people have not received this yet'
+            : 'No one has received this yet'
+          : 'Everyone who received it has already read it';
     return {
-      read: recipients.filter((r) => r.status === 'read'),
+      read,
       delivered: recipients.filter((r) => r.status === 'delivered'),
-      pending: recipients.filter((r) => r.status === 'sent'),
+      pending,
+      readEmpty: recipients.length === 0 ? 'No other recipients' : 'No one has read this yet',
+      deliveredEmpty,
     };
   }, [payload]);
 
@@ -183,7 +195,7 @@ export default function MessageReceiptsSheet({
               <Section
                 title="Read"
                 count={sections.read.length}
-                empty="No one has read this yet"
+                empty={sections.readEmpty}
                 colors={colors}
               >
                 {sections.read.map((r) => (
@@ -194,7 +206,7 @@ export default function MessageReceiptsSheet({
               <Section
                 title="Delivered"
                 count={sections.delivered.length}
-                empty="Everyone who received it has already read it"
+                empty={sections.deliveredEmpty}
                 colors={colors}
                 hideWhenEmpty={sections.pending.length === 0 && sections.read.length > 0}
               >
