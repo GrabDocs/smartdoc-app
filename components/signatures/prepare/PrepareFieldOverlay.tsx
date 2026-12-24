@@ -14,7 +14,7 @@
  * Null-guard is done in the return, not before hooks.
  */
 
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -41,8 +41,9 @@ import {
   snapshotRects,
 } from '../../../utils/fillable';
 import type { FieldType } from '../../../types/signature';
-import { fieldImageUri, isCheckboxChecked } from '../../../utils/signatureRuntime';
+import { fieldImageUri, isCheckboxChecked, textFieldDisplayValue } from '../../../utils/signatureRuntime';
 import { formatFillDate } from '../../../utils/fillDate';
+import { isCombDigitField, isNumericCombField, sanitizeCombDigitInput } from '../../../utils/fillFieldDefaults';
 
 interface Props {
   field: WizardField;
@@ -82,6 +83,8 @@ interface Props {
   onSignatureRequest?: (fieldId: string, label: string) => void;
   onTextFieldFocus?: (fieldId: string) => void;
   onDateFieldPress?: (fieldId: string, currentValue?: string) => void;
+  onDigitFilled?: (fieldId: string) => void;
+  onDigitBackspaceEmpty?: (fieldId: string) => void;
 }
 
 function affordanceSize(base: number, zoom: number, min: number, max: number): number {
@@ -114,6 +117,8 @@ export default function PrepareFieldOverlay({
   onSignatureRequest,
   onTextFieldFocus,
   onDateFieldPress,
+  onDigitFilled,
+  onDigitBackspaceEmpty,
 }: Props) {
   // ── All hooks must be called unconditionally ──────────────────────────────
   // Position via left/top (not transform) so RNGH hit-tests the visible field only.
@@ -325,9 +330,10 @@ export default function PrepareFieldOverlay({
         return;
       }
       if (field.type === 'date') {
+        const current = textFieldDisplayValue(fieldValue);
         onDateFieldPress?.(
           field.id,
-          typeof fieldValue === 'string' && fieldValue ? fieldValue : undefined,
+          current.trim() ? current : undefined,
         );
         return;
       }
@@ -524,6 +530,16 @@ export default function PrepareFieldOverlay({
   const fontSize = affordanceSize(11, zoomLevel, FIELD_LABEL_FONT_MIN, FIELD_LABEL_FONT_MAX);
   const fieldLabel = field.label || (FIELD_DEFAULTS[field.type as FieldType]?.label ?? field.type);
   const signatureImageUri = fillMode ? fieldImageUri(fieldValue) : null;
+  const digitBox = isCombDigitField(field);
+  const numericBox = isNumericCombField(field);
+  const textValue = textFieldDisplayValue(fieldValue);
+  const textInputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (!fillMode || !digitBox || !isPrimary) return;
+    const timer = setTimeout(() => textInputRef.current?.focus(), 30);
+    return () => clearTimeout(timer);
+  }, [digitBox, fillMode, isPrimary]);
 
   const renderFillContent = () => {
     if (!fillMode) return null;
@@ -531,12 +547,29 @@ export default function PrepareFieldOverlay({
     if (field.type === 'text') {
       return (
         <TextInput
-          style={[styles.fillTextInput, { color, fontSize }]}
-          value={typeof fieldValue === 'string' ? fieldValue : ''}
-          onChangeText={(t) => onValueChange?.(field.id, t)}
-          placeholder={fieldLabel}
+          ref={textInputRef}
+          style={[
+            styles.fillTextInput,
+            { color, fontSize },
+            digitBox ? styles.fillDigitInput : null,
+          ]}
+          value={textValue}
+          onChangeText={(raw) => {
+            const next = digitBox ? sanitizeCombDigitInput(raw, numericBox) : raw;
+            onValueChange?.(field.id, next);
+            if (digitBox && next) onDigitFilled?.(field.id);
+          }}
+          onKeyPress={(event) => {
+            if (!digitBox) return;
+            if (event.nativeEvent.key === 'Backspace' && !textValue) {
+              onDigitBackspaceEmpty?.(field.id);
+            }
+          }}
+          placeholder={digitBox ? '' : fieldLabel}
           placeholderTextColor={`${color}99`}
-          multiline
+          multiline={!digitBox}
+          maxLength={digitBox ? 1 : undefined}
+          keyboardType={numericBox ? 'number-pad' : 'default'}
           underlineColorAndroid="transparent"
           onFocus={() => {
             setIsEditingText(true);
@@ -549,10 +582,8 @@ export default function PrepareFieldOverlay({
     }
 
     if (field.type === 'date') {
-      const display =
-        typeof fieldValue === 'string' && fieldValue.trim()
-          ? fieldValue
-          : formatFillDate(new Date());
+      const filledDate = textFieldDisplayValue(fieldValue);
+      const display = filledDate.trim() ? filledDate : formatFillDate(new Date());
       return (
         <Text style={[styles.fillDateText, { color, fontSize }]} numberOfLines={1}>
           {display}
@@ -748,6 +779,10 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
     backgroundColor: 'transparent',
     ...(Platform.OS === 'web' ? {} : { includeFontPadding: false }),
+  },
+  fillDigitInput: {
+    paddingHorizontal: 0,
+    textAlign: 'center',
   },
   fillSignatureImage: {
     width: '100%',

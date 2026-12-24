@@ -38,10 +38,12 @@ function SectionCard({
   section,
   textColor,
   isDark,
+  renderActionItemExtra,
 }: {
   section: MeetingSummarySection;
   textColor: string;
   isDark: boolean;
+  renderActionItemExtra?: (text: string) => React.ReactNode;
 }) {
   return (
     <View
@@ -57,6 +59,7 @@ function SectionCard({
             <View key={`${section.title}-${index}`} style={styles.actionRow}>
               <View style={styles.checkbox} />
               <Text style={[styles.body, { color: textColor, flex: 1 }]}>{item}</Text>
+              {renderActionItemExtra?.(item)}
             </View>
           ))}
         </View>
@@ -86,6 +89,7 @@ export default function MeetingRecapView({
   transcriptContent,
   meetingDurationSeconds,
   onSeekTo,
+  renderActionItemExtra,
 }: {
   summaryContent?: string | null;
   loading?: boolean;
@@ -95,6 +99,7 @@ export default function MeetingRecapView({
   transcriptContent?: string | null;
   meetingDurationSeconds?: number | null;
   onSeekTo?: (startSeconds: number) => void;
+  renderActionItemExtra?: (text: string) => React.ReactNode;
 }) {
   const colors = useThemeColors();
   const [showAllParticipants, setShowAllParticipants] = useState(false);
@@ -223,6 +228,7 @@ export default function MeetingRecapView({
                   ) : null}
                   {item.text}
                 </Text>
+                {renderActionItemExtra?.(item.text)}
               </View>
             ))}
           </View>
@@ -241,6 +247,7 @@ export default function MeetingRecapView({
           section={section}
           textColor={colors.text}
           isDark={!!colors.isDark}
+          renderActionItemExtra={renderActionItemExtra}
         />
       ))}
 

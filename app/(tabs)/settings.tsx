@@ -36,6 +36,7 @@ import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 import type { UserPreferences } from '../../utils/userPreferences';
 import {
   DEFAULT_HOME_SCREEN_OPTIONS,
+  defaultHomeScreenOptionsForVisibility,
   extractDefaultHomeFromAuthPayload,
   loadPersistedDefaultHomeWebPath,
   MOBILE_MAIN_HOME_WEB_ALIAS,
@@ -126,7 +127,9 @@ export default function SettingsScreen() {
     toggleApp: toggleVisibleApp,
     showAllApps,
     hideAllApps,
+    isHomeAppVisible,
   } = useVisibleApps();
+  const defaultHomeOptions = defaultHomeScreenOptionsForVisibility(isHomeAppVisible);
   const {
     appLockEnabled,
     setAppLockEnabled,
@@ -552,8 +555,10 @@ export default function SettingsScreen() {
 
   const defaultHomeLabel = useMemo(() => {
     const path = defaultHomeWebPath || MOBILE_MAIN_HOME_WEB_ALIAS;
-    return DEFAULT_HOME_SCREEN_OPTIONS.find((o) => o.webPath === path)?.label ?? 'Home';
-  }, [defaultHomeWebPath]);
+    return defaultHomeOptions.find((o) => o.webPath === path)?.label
+      ?? DEFAULT_HOME_SCREEN_OPTIONS.find((o) => o.webPath === path)?.label
+      ?? 'Home';
+  }, [defaultHomeWebPath, defaultHomeOptions]);
 
   const applyDefaultHomeSelection = async (selection: WebDefaultHomePath) => {
     try {
@@ -1846,10 +1851,17 @@ export default function SettingsScreen() {
           <InfoItem
             icon="cloud-outline"
             title="Drive Connect"
-            value="Google Drive, Dropbox, OneDrive"
+            value="Google Drive, Dropbox, OneDrive, Box, SharePoint"
             onPress={() => router.push('/grabdocs-connect' as any)}
           />
         ) : null}
+
+        <InfoItem
+          icon="apps-outline"
+          title="Integrations"
+          value="Accounting, CRM, and practice apps"
+          onPress={() => router.push('/integrations' as any)}
+        />
 
         {/* Profile — name, email, phone verify */}
         <CollapsibleSection
@@ -3043,7 +3055,7 @@ export default function SettingsScreen() {
               Choose where the app opens after you sign in (same as web).
             </Text>
             <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
-              {DEFAULT_HOME_SCREEN_OPTIONS.map((opt) => (
+              {defaultHomeOptions.map((opt) => (
                 <FeedbackTouchable
                   key={opt.webPath}
                   style={dynamicStyles.defaultHomeOptionRow}

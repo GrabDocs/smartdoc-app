@@ -33,6 +33,7 @@ import { invalidateSignatureActivityCache } from '../../../../hooks/useSignature
 import { usePrepareEditor } from '../../../../hooks/usePrepareEditor';
 import { useThemeColors } from '../../../../hooks/useThemeColors';
 import { formatFillDate, parseFillDate } from '../../../../utils/fillDate';
+import { valuesFromTemplateFieldDefaults } from '../../../../utils/fillFieldDefaults';
 import { hubFillCompleteRoute } from '../../../../utils/signatureRouteResolver';
 
 export default function FillDocumentEditorScreen() {
@@ -60,6 +61,7 @@ export default function FillDocumentEditorScreen() {
   } | null>(null);
   const prevFieldCountRef = useRef(0);
   const editorInitializedRef = useRef(false);
+  const loadStartedRef = useRef(false);
 
   const { finish, isFinishing } = useFillSubmit({
     templateId: templateId ?? '',
@@ -152,11 +154,23 @@ export default function FillDocumentEditorScreen() {
   useEffect(() => {
     if (templateId) {
       editorInitializedRef.current = false;
+      loadStartedRef.current = false;
       prevFieldCountRef.current = 0;
+      setFieldValues({});
       void editor.load(templateId);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateId]);
+
+  useEffect(() => {
+    if (editor.isLoading) {
+      loadStartedRef.current = true;
+      return;
+    }
+    if (!loadStartedRef.current || editor.loadError) return;
+    loadStartedRef.current = false;
+    setFieldValues(valuesFromTemplateFieldDefaults(editor.fields));
+  }, [editor.fields, editor.isLoading, editor.loadError]);
 
   useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {

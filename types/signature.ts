@@ -38,6 +38,16 @@ export interface WizardField {
   options?: string[];
   /** Soft-delete flag. When true, field is excluded from live editor but sent in PATCH payload. */
   deleted?: boolean;
+  /** Prefill from AcroForm / IRS import. */
+  value?: string;
+  /** Prefill for checkbox fields imported from a PDF. */
+  checked?: boolean;
+  /** Comb boxes accept this many characters. */
+  max_length?: number;
+  /** True when this text field is a single comb box. */
+  comb?: boolean;
+  /** True when a comb box should accept digits only. */
+  numeric?: boolean;
   /** Local-only: last interaction timestamp for z-index bump. Not persisted. */
   lastTouchedAt?: number;
 }

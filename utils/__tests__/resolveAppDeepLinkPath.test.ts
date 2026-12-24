@@ -47,5 +47,22 @@ describe('resolveAppDeepLinkPath', () => {
     expect(resolveAppDeepLinkPath('/book/foo')).toBe(APP_HOME_PATH);
     expect(resolveAppDeepLinkPath('/signatures/abc')).toBe('/signatures/abc');
     expect(resolveAppDeepLinkPath('/intake/4')).toBe('/intake/4');
+    expect(resolveAppDeepLinkPath('/tasks')).toBe('/tasks');
+    expect(resolveAppDeepLinkPath('/tasks?task=12')).toBe('/tasks/12');
+    expect(resolveAppDeepLinkPath('/tasks/12')).toBe('/tasks/12');
+    expect(resolveAppDeepLinkPath('/integrations')).toBe('/integrations');
+    expect(resolveAppDeepLinkPath('grabdocs://integrations')).toBe('/integrations');
+    expect(resolveAppDeepLinkPath('/grabdocs-connect')).toBe('/grabdocs-connect');
+  });
+
+  it('maps fill and upload-to links onto native screens', () => {
+    expect(resolveAppDeepLinkPath('/fill?token=abc123')).toBe('/signatures/fill/abc123');
+    expect(resolveAppDeepLinkPath('https://app.grabdocs.com/fill?token=abc123')).toBe(
+      '/signatures/fill/abc123',
+    );
+    expect(resolveAppDeepLinkPath('/fill?envelopeToken=env1')).toBe('/signatures/sign/token/env1');
+    expect(resolveAppDeepLinkPath('/upload-to/linktok?r=recip')).toBe(
+      '/upload-by-link?token=linktok&r=recip',
+    );
   });
 });

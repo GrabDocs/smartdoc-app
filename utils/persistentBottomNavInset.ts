@@ -28,13 +28,14 @@ const EXTRA_SHELL_EXACT = new Set([
   '/calendar/meeting-poll',
   '/drafts/recent',
   '/signatures',
+  '/tasks',
 ]);
 
 function normalizePath(pathname: string): string {
   return pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
 }
 
-/** Bottom bar on main shell routes and other browse lists. Task screens stay off. */
+/** Bottom bar on main shell routes and other browse lists. Nested task screens stay off. */
 export function shouldShowPersistentBottomNav(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
   const p = normalizePath(pathname);

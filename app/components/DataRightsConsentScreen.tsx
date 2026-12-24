@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -13,13 +13,11 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { useAuth } from '../context/auth';
 import { apiService } from '../../services/api';
 import {
-  buildMobileAppChoices,
-  FALLBACK_REGISTRY,
-  normalizeAppRegistry,
   type AppFeatureFromApi,
   type VisibleAppChoice,
 } from '../../utils/visibleApps';
 import { writeVisibleAppsSetupLocal } from '../../utils/visibleAppsSetupLocal';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 
 const CONSENT_TEXT =
   "I confirm I have the necessary rights and permissions to upload others' information to GrabDocs.";
@@ -57,20 +55,14 @@ export default function DataRightsConsentScreen({
   needsConsent = false,
   needsAppsSetup = true,
   needsDriveConnectSetup = false,
-  registry,
   hiddenApps = {},
   onAccepted,
 }: DataRightsConsentScreenProps) {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
-  const apps = useMemo(
-    () =>
-      buildMobileAppChoices(
-        normalizeAppRegistry(registry?.length ? registry : FALLBACK_REGISTRY),
-      ),
-    [registry],
-  );
+  const { appChoices } = useVisibleApps();
+  const apps = appChoices;
   const [consentChecked, setConsentChecked] = useState(!needsConsent);
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() =>
     initialEnabled(apps, hiddenApps),

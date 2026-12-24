@@ -1007,7 +1007,10 @@ export default function CalendarSchedulingScreen() {
         add_reach_link: addReach,
         custom_meeting_url: addReach ? '' : meetingLink.trim(),
       });
-      const typeId = created?.event_type?.id as number | undefined;
+      const createdType = created?.event_type as
+        | { id?: number; slug?: string; public_path?: string }
+        | undefined;
+      const typeId = createdType?.id;
       const failedNames: string[] = [];
       if (typeId) {
         for (const file of draftFiles) {
@@ -1018,15 +1021,22 @@ export default function CalendarSchedulingScreen() {
           }
         }
       }
+      const requestedSlug = slug.toLowerCase();
       setName('');
       setSlug('');
       setSlugEdited(false);
       setAddReach(true);
       setMeetingLink('');
       setDraftFiles([]);
+      const createdNote =
+        createdType?.public_path && createdType.slug && createdType.slug !== requestedSlug
+          ? `Your booking link is ${createdType.public_path}.`
+          : undefined;
       notify(
         'Event type created',
-        failedNames.length ? `Could not attach: ${failedNames.join(', ')}.` : undefined,
+        failedNames.length
+          ? `${createdNote ? `${createdNote} ` : ''}Could not attach: ${failedNames.join(', ')}.`
+          : createdNote,
       );
       await load();
     } catch (err: any) {

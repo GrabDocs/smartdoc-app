@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
+import CreateTaskLink from '../../../components/tasks/CreateTaskLink';
 import MeetingAssetTabs from '../../../components/meeting/MeetingAssetTabs';
 import MeetingCachedRecordingPlayer from '../../../components/meeting/MeetingCachedRecordingPlayer';
 import {
@@ -101,7 +102,11 @@ export default function AssistCallDetailScreen() {
       <View style={styles.header}>
         <AppBackButton />
         <AppHeaderTitle>Call detail</AppHeaderTitle>
-        <View style={{ width: 40 }} />
+        {call && !owner_user_id ? (
+          <CreateTaskLink label="Create follow-up task" source_type="assist_call" source_id={call.id} />
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
       </View>
       {loading ? (
         <ActivityIndicator style={{ marginTop: 30 }} color="#0284C7" />
@@ -149,6 +154,14 @@ export default function AssistCallDetailScreen() {
             recordings={recording ? [recording] : []}
             meetingDurationSeconds={call.duration_seconds}
             initialTab={summaryContent ? 'recap' : 'transcript'}
+            renderActionItemExtra={(text) => (
+              <CreateTaskLink
+                label="Task"
+                title={text.slice(0, 300)}
+                source_type={owner_user_id ? undefined : 'assist_call'}
+                source_id={owner_user_id || !call ? undefined : call.id}
+              />
+            )}
           />
         </View>
       )}

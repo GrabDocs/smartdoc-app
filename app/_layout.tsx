@@ -42,7 +42,7 @@ import { useTabletLayout } from '../hooks/useTabletLayout';
 import { apiClient } from '../services/api';
 import { useProgressStore } from '../services/progressService';
 import { checkMinVersion, checkOtaAndFetch, checkSoftStoreUpdate, fetchAppConfig, reportUpdateTelemetry } from '../services/updateService';
-import { refreshDefaultHomePathFromWebUser } from '../utils/defaultHomePath';
+import { isTasksAppPath, refreshDefaultHomePathFromWebUser } from '../utils/defaultHomePath';
 import { shouldShowPersistentBottomNav } from '../utils/persistentBottomNavInset';
 import { runSignatureGCOnLaunch } from '../services/signatureFileGC';
 import { evictStaleSessions } from '../services/signatureSessionCache';
@@ -104,7 +104,7 @@ function RootLayoutNav() {
   // start with an existing session, never right after sign-in/sign-up in the same app session.
   const coldStartAuthenticatedUserIdRef = useRef<string | null | undefined>(undefined);
   const [appLockReminderVisible, setAppLockReminderVisible] = useState(false);
-  const { refresh: refreshVisibleApps } = useVisibleApps();
+  const { refresh: refreshVisibleApps, isHomeAppVisible } = useVisibleApps();
   const [needsDataRightsConsent, setNeedsDataRightsConsent] = useState(false);
   const [needsVisibleAppsSetup, setNeedsVisibleAppsSetup] = useState(false);
   const [needsDriveConnectSetup, setNeedsDriveConnectSetup] = useState(false);
@@ -493,6 +493,10 @@ function RootLayoutNav() {
       }
 
       const path = getNotificationScreen(data as Record<string, any>);
+      if (isTasksAppPath(path) && !isHomeAppVisible('tasks')) {
+        router.push('/(tabs)');
+        return;
+      }
       try {
         const { pathname, params } = parseNotificationPath(path);
         if (params && Object.keys(params).length > 0) {
@@ -504,7 +508,7 @@ function RootLayoutNav() {
         router.push('/(tabs)');
       }
     },
-    [router]
+    [router, isHomeAppVisible]
   );
 
   const handleNotificationResponse = useCallback(
@@ -816,6 +820,7 @@ function RootLayoutNav() {
           <Stack.Screen name="upload-links" options={{ headerShown: false }} />
           <Stack.Screen name="intake" options={{ headerShown: false }} />
           <Stack.Screen name="clients" options={{ headerShown: false }} />
+          <Stack.Screen name="tasks" options={{ headerShown: false }} />
           <Stack.Screen name="assist" options={{ headerShown: false }} />
           <Stack.Screen name="email-sync" options={{ headerShown: false }} />
           <Stack.Screen name="email-oauth" options={{ headerShown: false }} />
@@ -823,6 +828,7 @@ function RootLayoutNav() {
           <Stack.Screen name="workspaces" options={{ headerShown: false }} />
           <Stack.Screen name="billing" options={{ headerShown: false }} />
           <Stack.Screen name="grabdocs-connect" options={{ headerShown: false }} />
+          <Stack.Screen name="integrations" options={{ headerShown: false }} />
           <Stack.Screen name="scanner" options={{ headerShown: false }} />
           <Stack.Screen name="public-upload" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ headerShown: false }} />

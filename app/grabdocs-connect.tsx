@@ -27,7 +27,7 @@ import { apiService } from '../services/api';
 
 const CONNECT_BASE = '/api/v1/web/grabdocs-connect';
 
-type ProviderSlug = 'dropbox' | 'google_drive' | 'onedrive';
+type ProviderSlug = 'dropbox' | 'google_drive' | 'onedrive' | 'box' | 'sharepoint';
 
 interface ProviderInfo {
   enabled: boolean;
@@ -132,10 +132,12 @@ interface Estimate {
   truncated: boolean;
 }
 
-const PROVIDER_ORDER: { platform: string; slug: ProviderSlug; name: string; root: string }[] = [
+const PROVIDER_ORDER: { platform: string; slug: ProviderSlug; name: string; root: string; comingSoon?: boolean }[] = [
   { platform: 'dropbox_files', slug: 'dropbox', name: 'Dropbox', root: 'Dropbox' },
   { platform: 'google_drive_files', slug: 'google_drive', name: 'Google Drive', root: 'My Drive' },
   { platform: 'onedrive_files', slug: 'onedrive', name: 'OneDrive', root: 'OneDrive' },
+  { platform: 'box_files', slug: 'box', name: 'Box', root: 'Box', comingSoon: true },
+  { platform: 'sharepoint_files', slug: 'sharepoint', name: 'SharePoint', root: 'SharePoint', comingSoon: true },
 ];
 
 const STATUS_LABEL: Record<string, string> = {
@@ -1252,10 +1254,10 @@ export default function GrabdocsConnectScreen() {
   const renderCard = (p: (typeof PROVIDER_ORDER)[number]) => {
     const flag = providers[p.platform];
     const conn = connectionFor(p.platform);
-    const available = Boolean(flag?.enabled);
+    const available = Boolean(flag?.enabled) && !p.comingSoon;
     // A leftover connection with the provider flag off is not a live connected drive.
     const liveConn = conn && available ? conn : null;
-    if (!conn && !available && !enabled) return null;
+    if (!p.comingSoon && !conn && !available && !enabled) return null;
     const rateLimited = Boolean(
       liveConn?.rate_limited_until && new Date(liveConn.rate_limited_until) > new Date(),
     );
@@ -1301,7 +1303,7 @@ export default function GrabdocsConnectScreen() {
               </Text>
             ) : (
               <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 4 }]}>
-                Not connected
+                {p.comingSoon ? 'Coming soon' : 'Not connected'}
               </Text>
             )}
           </View>
@@ -1478,7 +1480,11 @@ export default function GrabdocsConnectScreen() {
           </View>
         ) : null}
 
-        {!available ? (
+        {p.comingSoon ? (
+          <Text style={[styles.noteSmall, { color: muted, marginTop: 8 }]}>
+            {p.name} will be available in Drive Connect soon.
+          </Text>
+        ) : !available ? (
           <Text style={[styles.noteSmall, { color: muted, marginTop: 8 }]}>
             {p.name} is not enabled yet.
           </Text>
@@ -1657,8 +1663,7 @@ export default function GrabdocsConnectScreen() {
           </View>
           <Text style={[styles.body, { color: muted, marginTop: 6, marginBottom: 8 }]}>
             Keep files on {listProvidersPlain(introProviderNames)} and use them in GrabDocs. New
-            GrabDocs files can also be saved in a GrabDocs folder on that drive. Indexing synced files
-            uses AI credits.
+            GrabDocs files can also be saved in a GrabDocs folder on that drive.
           </Text>
           {sharedCreditsRemaining != null ? (
             <Text style={[styles.noteSmall, { color: muted, marginBottom: 8 }]}>

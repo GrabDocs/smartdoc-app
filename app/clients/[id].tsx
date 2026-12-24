@@ -46,6 +46,9 @@ import {
   type TimelineEntry,
 } from '../../services/clientsApi';
 import { parseAsUTC } from '../../utils/timeFormatting';
+import CreateTaskLink from '../../components/tasks/CreateTaskLink';
+import { queryTasks, taskIsDone, type Task } from '../../services/tasksApi';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 
 type TabKey = 'overview' | 'activity' | 'work' | 'files' | 'financials' | 'communication';
 
@@ -91,6 +94,8 @@ function displayFinancialKind(fileKind?: string | null): string {
 export default function ClientDetailScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isHomeAppVisible } = useVisibleApps();
+  const tasksVisible = isHomeAppVisible('tasks');
   const params = useLocalSearchParams<{ id: string; tab?: string }>();
   const clientId = Number(params.id);
   const initialTab = (TABS.find((t) => t.key === params.tab)?.key || 'overview') as TabKey;
@@ -104,27 +109,37 @@ export default function ClientDetailScreen() {
   const [financials, setFinancials] = useState<ClientFinancials | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [addressDraft, setAddressDraft] = useState('');
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [idType, setIdType] = useState<IdentifierType>('email');
   const [idValue, setIdValue] = useState('');
+  const [clientTasks, setClientTasks] = useState<Task[]>([]);
 
   const loadOverview = useCallback(async () => {
     if (!Number.isFinite(clientId)) return;
     const ov = await getClientOverview(clientId);
     setOverview(ov);
     setNameDraft(ov.client.display_name);
+    setPhoneDraft(ov.client.phone || '');
+    setAddressDraft(ov.client.address || '');
   }, [clientId]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       await loadOverview();
+      setClientTasks(
+        tasksVisible
+          ? await queryTasks({ scope: 'all', client_id: clientId, status: 'open', limit: 20 }).catch(() => [])
+          : [],
+      );
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to load client');
     } finally {
       setLoading(false);
     }
-  }, [loadOverview]);
+  }, [loadOverview, tasksVisible]);
 
   useEffect(() => {
     void refresh();
@@ -152,6 +167,19 @@ export default function ClientDetailScreen() {
   const woc = overview?.waiting_on_client || [];
   const wou = overview?.waiting_on_us || [];
   const collections = overview?.collections || [];
+
+  const saveContact = async () => {
+    if (!client) return;
+    try {
+      await updateClient(client.id, {
+        phone: phoneDraft.trim() || null,
+        address: addressDraft.trim() || null,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to update contact details');
+    }
+  };
 
   const saveName = async () => {
     if (!client || !nameDraft.trim()) return;
@@ -474,6 +502,24 @@ export default function ClientDetailScreen() {
                 </Text>
               </TouchableOpacity>
             )}
+            <TextInput
+              style={[styles.nameInput, { color: colors.text, borderColor: colors.border, marginTop: 8 }]}
+              placeholder="Phone"
+              placeholderTextColor={colors.textSecondary}
+              value={phoneDraft}
+              onChangeText={setPhoneDraft}
+              keyboardType="phone-pad"
+            />
+            <TextInput
+              style={[styles.nameInput, { color: colors.text, borderColor: colors.border, marginTop: 8 }]}
+              placeholder="Address"
+              placeholderTextColor={colors.textSecondary}
+              value={addressDraft}
+              onChangeText={setAddressDraft}
+            />
+            <TouchableOpacity onPress={() => void saveContact()} style={{ marginTop: 8 }}>
+              <Text style={{ color: '#0D9488', fontWeight: '600' }}>Save phone and address</Text>
+            </TouchableOpacity>
             <View style={styles.pills}>
               <Text style={styles.pill}>{attentionStatusLabel(overview?.attention?.status)}</Text>
               <TouchableOpacity onPress={() => void toggleVisibility()}>
@@ -521,6 +567,30 @@ export default function ClientDetailScreen() {
                 ) : null}
 
                 {renderCollections(collections)}
+
+                {tasksVisible ? (
+                <View style={{ marginBottom: 16 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Tasks</Text>
+                    <CreateTaskLink
+                      label="Add task"
+                      client_id={clientId}
+                      source_type="client"
+                      source_id={clientId}
+                      title={overview?.client.display_name ? `Follow up with ${overview.client.display_name}` : undefined}
+                    />
+                  </View>
+                  {clientTasks.length === 0 ? (
+                    <Text style={{ color: colors.textSecondary }}>No open tasks for this client.</Text>
+                  ) : (
+                    clientTasks.map((task) => (
+                      <TouchableOpacity key={task.id} onPress={() => router.push(`/tasks/${task.id}` as any)} style={{ paddingVertical: 8 }}>
+                        <Text style={{ color: taskIsDone(task) ? colors.textSecondary : colors.text }}>{task.title}</Text>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </View>
+                ) : null}
 
                 {overview?.next_step ? (
                   <View style={{ marginBottom: 16 }}>

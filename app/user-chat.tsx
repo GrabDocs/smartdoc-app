@@ -59,6 +59,7 @@ import {
 } from '../utils/dialogSurfaceStyles';
 import { GrabDocsAttachPicker } from './email-sync/_components/GrabDocsAttachPicker';
 import { useAuth } from './context/auth';
+import { useVisibleApps } from '../contexts/VisibleAppsContext';
 
 import AppBackButton, { APP_BACK_BUTTON_SLOT } from '../components/AppBackButton';
 import AppHeaderIcon from '../components/AppHeaderIcon';
@@ -132,6 +133,7 @@ interface StagedAttachment {
 
 export default function UserChatScreen() {
   const router = useRouter();
+  const { isHomeAppVisible } = useVisibleApps();
   const params = useLocalSearchParams();
   const colors = useThemeColors();
   const { isDark, setTheme } = useTheme();
@@ -2465,6 +2467,13 @@ export default function UserChatScreen() {
                   dynamicStyles.messageText,
                   isOwnMessage ? dynamicStyles.myMessageText : dynamicStyles.otherMessageText,
                 ]}
+                onLongPress={() => {
+                  if (!item.id || item.id < 1) return;
+                  if (!isHomeAppVisible('tasks')) return;
+                  router.push(
+                    `/tasks/create?title=${encodeURIComponent(item.content.replace(/\s+/g, ' ').trim().slice(0, 200))}&source_type=chat_message&source_id=${item.id}` as any,
+                  );
+                }}
               >
                 {item.content}
               </Text>

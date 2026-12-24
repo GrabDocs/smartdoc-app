@@ -56,6 +56,7 @@ type CachedPrefs = {
   disabledApps: Record<string, boolean>;
   registry?: AppFeatureFromApi[];
   grabdocsAssistEnabled?: boolean;
+  tasksEnabled?: boolean;
 };
 
 function parseCachedPrefs(raw: string | null): CachedPrefs | null {
@@ -69,6 +70,10 @@ function parseCachedPrefs(raw: string | null): CachedPrefs | null {
       grabdocsAssistEnabled:
         typeof parsed.grabdocsAssistEnabled === 'boolean'
           ? parsed.grabdocsAssistEnabled
+          : undefined,
+      tasksEnabled:
+        typeof parsed.tasksEnabled === 'boolean'
+          ? parsed.tasksEnabled
           : undefined,
     };
   } catch {
@@ -88,6 +93,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   const [disabledApps, setDisabledApps] = useState<Record<string, boolean>>({});
   const [registry, setRegistry] = useState<AppFeatureFromApi[]>(FALLBACK_REGISTRY);
   const [grabdocsAssistEnabled, setGrabdocsAssistEnabled] = useState(false);
+  const [tasksEnabled, setTasksEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -95,13 +101,18 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   registryRef.current = registry;
   const assistEnabledRef = React.useRef(grabdocsAssistEnabled);
   assistEnabledRef.current = grabdocsAssistEnabled;
+  const tasksEnabledRef = React.useRef(tasksEnabled);
+  tasksEnabledRef.current = tasksEnabled;
 
   const systemWebKeys = useMemo(() => systemWebKeysFromRegistry(registry), [registry]);
   const appChoices = useMemo(() => {
     const choices = buildMobileAppChoices(registry);
-    if (grabdocsAssistEnabled) return choices;
-    return choices.filter((c) => c.webKey !== 'grabdocs_assist');
-  }, [registry, grabdocsAssistEnabled]);
+    return choices.filter((c) => {
+      if (c.webKey === 'grabdocs_assist' && !grabdocsAssistEnabled) return false;
+      if (c.webKey === 'tasks' && !tasksEnabled) return false;
+      return true;
+    });
+  }, [registry, grabdocsAssistEnabled, tasksEnabled]);
 
   const persistCache = useCallback(
     async (
@@ -109,6 +120,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       nextDisabled: Record<string, boolean>,
       nextRegistry: AppFeatureFromApi[],
       nextAssistEnabled: boolean,
+      nextTasksEnabled: boolean,
     ) => {
       const key = scopedStorageKey(user?.id, STORAGE_KEYS.HIDDEN_APPS);
       if (!key) return;
@@ -120,6 +132,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
             disabledApps: nextDisabled,
             registry: nextRegistry,
             grabdocsAssistEnabled: nextAssistEnabled,
+            tasksEnabled: nextTasksEnabled,
           }),
         );
       } catch {
@@ -130,7 +143,11 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   );
 
   const applyServerPayload = useCallback(
-    async (payload: AppPreferencesPayload, prevAssistEnabled?: boolean): Promise<boolean> => {
+    async (
+      payload: AppPreferencesPayload,
+      prevAssistEnabled?: boolean,
+      prevTasksEnabled?: boolean,
+    ): Promise<boolean> => {
       const nextHidden = normalizePreferenceMap(payload.hiddenApps ?? payload.hidden_apps);
       const nextDisabled = extractDisabledApps(payload.companyPolicy);
       const fromPayload = extractRegistryFromPayload(payload);
@@ -140,9 +157,13 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
           ? registryRef.current
           : FALLBACK_REGISTRY;
       const hasAssistFlag = typeof payload.grabdocsAssistEnabled === 'boolean';
+      const hasTasksFlag = typeof payload.tasksEnabled === 'boolean';
       const nextAssist = hasAssistFlag
         ? Boolean(payload.grabdocsAssistEnabled)
         : prevAssistEnabled ?? assistEnabledRef.current;
+      const nextTasks = hasTasksFlag
+        ? Boolean(payload.tasksEnabled)
+        : prevTasksEnabled ?? tasksEnabledRef.current;
 
       setHiddenApps(nextHidden);
       setDisabledApps(nextDisabled);
@@ -150,9 +171,13 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
         setGrabdocsAssistEnabled(nextAssist);
         assistEnabledRef.current = nextAssist;
       }
+      if (hasTasksFlag) {
+        setTasksEnabled(nextTasks);
+        tasksEnabledRef.current = nextTasks;
+      }
       if (fromPayload.length) setRegistry(fromPayload);
-      await persistCache(nextHidden, nextDisabled, nextRegistry, nextAssist);
-      return hasAssistFlag;
+      await persistCache(nextHidden, nextDisabled, nextRegistry, nextAssist, nextTasks);
+      return hasAssistFlag && hasTasksFlag;
     },
     [persistCache],
   );
@@ -163,7 +188,8 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       const payload = extractAppPreferencesPayload(raw);
       if (!payload) return false;
       await applyServerPayload(payload);
-      return typeof payload.grabdocsAssistEnabled === 'boolean';
+      return typeof payload.grabdocsAssistEnabled === 'boolean'
+        && typeof payload.tasksEnabled === 'boolean';
     } catch {
       return false;
     }
@@ -177,7 +203,8 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
         extractAppPreferencesPayload((raw as { data?: unknown })?.data);
       if (!payload) return false;
       await applyServerPayload(payload);
-      return typeof payload.grabdocsAssistEnabled === 'boolean';
+      return typeof payload.grabdocsAssistEnabled === 'boolean'
+        && typeof payload.tasksEnabled === 'boolean';
     } catch {
       return false;
     }
@@ -189,20 +216,21 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       setDisabledApps({});
       setRegistry(FALLBACK_REGISTRY);
       setGrabdocsAssistEnabled(false);
+      setTasksEnabled(false);
       return;
     }
-    let gotAssistFlag = false;
+    let gotFlags = false;
     try {
       const res = await apiClient.getAppPreferences();
       const payload = extractAppPreferencesPayload(res);
       if (payload) {
-        gotAssistFlag = await applyServerPayload(payload);
+        gotFlags = await applyServerPayload(payload);
       }
     } catch {
       /* fall through */
     }
-    // Preferences can succeed without the Assist rollout flag; auth-check carries it.
-    if (!gotAssistFlag) {
+    // Preferences can succeed without rollout flags; auth-check carries them.
+    if (!gotFlags) {
       if (await loadFromAuthCheck()) return;
       await loadFromUserProfile();
     }
@@ -215,6 +243,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       setDisabledApps({});
       setRegistry(FALLBACK_REGISTRY);
       setGrabdocsAssistEnabled(false);
+      setTasksEnabled(false);
       setLoading(false);
       setLoaded(true);
       return;
@@ -224,6 +253,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
     (async () => {
       setLoading(true);
       let cachedAssist = false;
+      let cachedTasks = false;
       const key = scopedStorageKey(user.id, STORAGE_KEYS.HIDDEN_APPS);
       if (key) {
         try {
@@ -236,23 +266,27 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
               cachedAssist = cached.grabdocsAssistEnabled;
               setGrabdocsAssistEnabled(cachedAssist);
             }
+            if (typeof cached.tasksEnabled === 'boolean') {
+              cachedTasks = cached.tasksEnabled;
+              setTasksEnabled(cachedTasks);
+            }
           }
         } catch {
           /* ignore */
         }
       }
-      let gotAssistFlag = false;
+      let gotFlags = false;
       try {
         const res = await apiClient.getAppPreferences();
         const payload = extractAppPreferencesPayload(res);
         if (!cancelled && payload) {
-          gotAssistFlag = await applyServerPayload(payload, cachedAssist);
+          gotFlags = await applyServerPayload(payload, cachedAssist, cachedTasks);
         }
       } catch {
         /* fall through */
       }
       if (cancelled) return;
-      if (!gotAssistFlag) {
+      if (!gotFlags) {
         if (await loadFromAuthCheck()) return;
         if (!cancelled) await loadFromUserProfile();
       }
@@ -280,9 +314,10 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   const isHomeAppVisible = useCallback(
     (mobileKey: string) => {
       if (mobileKey === 'assist' && !grabdocsAssistEnabled) return false;
+      if (mobileKey === 'tasks' && !tasksEnabled) return false;
       return isMobileHomeAppVisible(mobileKey, hiddenApps, disabledApps, systemWebKeys);
     },
-    [hiddenApps, disabledApps, systemWebKeys, grabdocsAssistEnabled],
+    [hiddenApps, disabledApps, systemWebKeys, grabdocsAssistEnabled, tasksEnabled],
   );
 
   const toggleApp = useCallback(

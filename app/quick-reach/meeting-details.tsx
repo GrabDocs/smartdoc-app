@@ -28,6 +28,7 @@ import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import TextAssetViewer from '../../components/TextAssetViewer';
 import ChatGDBottomSheetHost from '../../components/chatgd/ChatGDBottomSheet';
 import MeetingAssetTabs from '../../components/meeting/MeetingAssetTabs';
+import CreateTaskLink from '../../components/tasks/CreateTaskLink';
 import {
   collapseMeetingRecapAssets,
   collapseRecapRecordings,
@@ -3129,6 +3130,17 @@ export default function MeetingDetailsScreen() {
               shareFiles={recapShareFiles}
               askContext={recapAskContext}
               enrichment={recapEnrichment}
+              renderActionItemExtra={(text) => {
+                const meetingDbId = recapClientLink?.itemType === 'video_call' ? recapClientLink.itemId : parseNumericId(meetingId);
+                return (
+                  <CreateTaskLink
+                    label="Task"
+                    title={text.slice(0, 300)}
+                    source_type={meetingDbId != null ? 'meeting' : undefined}
+                    source_id={meetingDbId ?? undefined}
+                  />
+                );
+              }}
             />
           </View>
         </SafeAreaView>

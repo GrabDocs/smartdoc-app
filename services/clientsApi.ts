@@ -82,6 +82,8 @@ export interface Client {
   company_id: number;
   workspace_id: number | null;
   display_name: string;
+  phone?: string | null;
+  address?: string | null;
   status: ClientStatus;
   visibility: ClientVisibility;
   created_at: string | null;
@@ -535,6 +537,8 @@ export async function createClient(data: {
   tags?: string[];
   visibility?: ClientVisibility;
   workspace_id?: number;
+  phone?: string;
+  address?: string;
 }): Promise<Client> {
   const emails =
     data.emails || (data.email?.trim() ? [data.email.trim()] : undefined);
@@ -544,6 +548,8 @@ export async function createClient(data: {
     tags: data.tags,
     visibility: data.visibility,
     workspace_id: data.workspace_id,
+    phone: data.phone,
+    address: data.address,
   });
   invalidateClientsPickerCache();
   return res.data;
@@ -558,6 +564,8 @@ export async function updateClient(
   clientId: number,
   data: Partial<{
     display_name: string;
+    phone: string | null;
+    address: string | null;
     visibility: ClientVisibility;
     status: ClientStatus;
     workspace_id: number | null;

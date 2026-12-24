@@ -53,6 +53,8 @@ export default function ClientPickerModal({
   const [showCreate, setShowCreate] = useState(false);
   const [createName, setCreateName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
+  const [createPhone, setCreatePhone] = useState('');
+  const [createAddress, setCreateAddress] = useState('');
   const [createVisibility, setCreateVisibility] = useState<ClientVisibility>('company');
   const [isCompanyUser, setIsCompanyUser] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -68,6 +70,8 @@ export default function ClientPickerModal({
     setShowCreate(false);
     setCreateName('');
     setCreateEmail('');
+    setCreatePhone('');
+    setCreateAddress('');
   }, [isOpen, selectedClientIds]);
 
   useEffect(() => {
@@ -150,10 +154,14 @@ export default function ClientPickerModal({
       const created = await createClient({
         display_name: createName.trim(),
         email: createEmail.trim(),
+        phone: createPhone.trim() || undefined,
+        address: createAddress.trim() || undefined,
         visibility: isCompanyUser ? createVisibility : 'private',
       });
       setCreateName('');
       setCreateEmail('');
+      setCreatePhone('');
+      setCreateAddress('');
       setShowCreate(false);
       const next = multi ? [...localIds, created.id] : [created.id];
       setLocalIds(next);
@@ -294,6 +302,21 @@ export default function ClientPickerModal({
               onChangeText={setCreateEmail}
               keyboardType="email-address"
               autoCapitalize="none"
+            />
+            <TextInput
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="Phone (optional)"
+              placeholderTextColor={colors.textSecondary}
+              value={createPhone}
+              onChangeText={setCreatePhone}
+              keyboardType="phone-pad"
+            />
+            <TextInput
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="Address (optional)"
+              placeholderTextColor={colors.textSecondary}
+              value={createAddress}
+              onChangeText={setCreateAddress}
             />
             {isCompanyUser ? (
               <View style={styles.visRow}>

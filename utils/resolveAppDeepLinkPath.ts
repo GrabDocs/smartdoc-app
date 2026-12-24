@@ -63,7 +63,11 @@ const KNOWN_APP_PREFIXES = [
   '/documents',
   '/incoming-import',
   '/calendar-oauth',
-] as const;
+  '/tasks',
+  '/assist',
+  '/integrations',
+  '/grabdocs-connect',
+] as const
 
 function isKnownAppPath(pathname: string): boolean {
   if (pathname === '/' || pathname === '') return false;
@@ -151,6 +155,30 @@ export function resolveAppDeepLinkPath(raw: string | null | undefined): string {
     return APP_HOME_PATH;
   }
 
+  const uploadTo = pathname.match(/^\/upload-to\/([^/]+)$/);
+  if (uploadTo) {
+    const next = new URLSearchParams();
+    next.set('token', decodeURIComponent(uploadTo[1]));
+    const recipient = params.get('r');
+    if (recipient) next.set('r', recipient);
+    return `/upload-by-link?${next.toString()}`;
+  }
+
+  if (pathname === '/fill' || pathname === '/fill/') {
+    const envelopeToken = params.get('envelopeToken');
+    if (envelopeToken) {
+      return `/signatures/sign/token/${encodeURIComponent(envelopeToken)}`;
+    }
+    const envelopeId = params.get('envelopeId');
+    if (envelopeId) {
+      return `/signatures/sign/${encodeURIComponent(envelopeId)}`;
+    }
+    const fillToken = params.get('token');
+    if (fillToken) {
+      return `/signatures/fill/${encodeURIComponent(fillToken)}`;
+    }
+  }
+
   // Web /meeting without a parseable id (defensive).
   if (pathname === '/meeting' || pathname === '/meet' || pathname.startsWith('/meeting/') || pathname.startsWith('/meet/')) {
     return '/quick-reach/meeting-call';
@@ -195,6 +223,10 @@ export function resolveAppDeepLinkPath(raw: string | null | undefined): string {
   }
   if (pathname === '/workspaces' || pathname === 'workspaces') {
     pathname = '/workspaces';
+  }
+  if (pathname === '/tasks' || pathname.startsWith('/tasks')) {
+    const taskId = params.get('task');
+    if (taskId && /^\d+$/.test(taskId)) return `/tasks/${taskId}`;
   }
 
   const qs = params.toString();

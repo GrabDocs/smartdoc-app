@@ -47,6 +47,7 @@ import {
 } from '../../../utils/dialogSurfaceStyles';
 import { sanitizeDisplayFilename } from '../../../utils/displayFilename';
 import ClientsButton from '../../../components/clients/ClientsButton';
+import CreateTaskLink from '../../../components/tasks/CreateTaskLink';
 import { draftsCache, isNetworkError } from '../../../utils/draftsCache';
 import { syncSingleLocalDraft } from '../../../utils/draftsOfflineSync';
 import { saveLastOpenedDraft } from '../../../utils/lastOpenedDraft';
@@ -2499,8 +2500,14 @@ export default function DraftEditScreen() {
                 <AppHeaderIcon name="checkmark-circle" color="#34C759" style={{ marginRight: 2, padding: 8 }} />
               ) : null}
               {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
-                <View style={{ marginRight: 8, justifyContent: 'center' }}>
+                <View style={{ marginRight: 8, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <ClientsButton itemType="file" itemId={draftId} compact />
+                  <CreateTaskLink
+                    label="Task"
+                    title={filename ? `Follow up: ${filename}` : undefined}
+                    source_type="file"
+                    source_id={draftId}
+                  />
                 </View>
               ) : null}
               {isSplitMode && (

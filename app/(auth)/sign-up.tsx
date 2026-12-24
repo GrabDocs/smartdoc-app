@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import { GoogleLogo } from '../../components/GoogleLogo';
 import { Colors } from '../../constants/Colors';
-import { STORAGE_KEYS } from '../../constants/Config';
+import { FRONTEND_URL, STORAGE_KEYS } from '../../constants/Config';
 import { useEnhanced2FAAuth } from '../../contexts/Enhanced2FAAuthContext';
 import { appleAuthService } from '../../services/appleAuth';
 import { apiService } from '../../services/api';
@@ -339,6 +339,10 @@ export default function SignUpScreen() {
     WebBrowser.openBrowserAsync('https://grabdocs.com/privacy-policy');
   };
 
+  const openCompanySignup = () => {
+    WebBrowser.openBrowserAsync(`${FRONTEND_URL.replace(/\/$/, '')}/signup/company`);
+  };
+
   // Ensure content clears status bar (time, battery). Use insets; on Android fallback if insets are 0.
   const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
   const topPadding = Math.max(insets.top, statusBarHeight) + (isAndroid ? 8 : 12);
@@ -357,6 +361,12 @@ export default function SignUpScreen() {
       >
         <View style={styles.content}>
         <Text style={styles.title}>Create Account</Text>
+        <Text style={styles.companySignupText}>
+          Setting up GrabDocs for a team?{' '}
+          <Text style={styles.companySignupLink} onPress={openCompanySignup}>
+            Sign up as a company
+          </Text>
+        </Text>
         
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
@@ -630,8 +640,18 @@ const styles = StyleSheet.create({
   title: {
     fontSize: isAndroid ? 20 : 24,
     fontWeight: 'bold',
-    marginBottom: isAndroid ? 12 : 18,
+    marginBottom: isAndroid ? 8 : 10,
     color: Colors.text,
+  },
+  companySignupText: {
+    fontSize: 14,
+    color: '#444',
+    textAlign: 'center',
+    marginBottom: isAndroid ? 12 : 16,
+  },
+  companySignupLink: {
+    color: Colors.primary,
+    fontWeight: '700',
   },
   inputContainer: {
     width: '100%',

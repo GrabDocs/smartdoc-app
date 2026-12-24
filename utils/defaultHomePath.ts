@@ -32,6 +32,7 @@ const ALLOWED_WEB_PATHS = [
   '/intake',
   '/assist',
   '/clients',
+  '/tasks',
 ] as const;
 
 export type WebDefaultHomePath = (typeof ALLOWED_WEB_PATHS)[number];
@@ -73,7 +74,24 @@ export const DEFAULT_HOME_SCREEN_OPTIONS: ReadonlyArray<{ webPath: WebDefaultHom
   { webPath: '/intake', label: 'Intake' },
   { webPath: '/assist', label: 'Assist' },
   { webPath: '/clients', label: 'My Clients' },
+  { webPath: '/tasks', label: 'Tasks' },
 ];
+
+/** Default-home picker rows this account can open. Tasks stays off until the rollout flag is on. */
+export function defaultHomeScreenOptionsForVisibility(
+  isHomeAppVisible: (mobileKey: string) => boolean,
+) {
+  return DEFAULT_HOME_SCREEN_OPTIONS.filter((opt) => {
+    if (opt.webPath === '/tasks') return isHomeAppVisible('tasks');
+    return true;
+  });
+}
+
+export function isTasksAppPath(path: string | null | undefined): boolean {
+  if (!path) return false;
+  const pathname = path.split('?')[0];
+  return pathname === '/tasks' || pathname.startsWith('/tasks/');
+}
 
 /** Web slug → Expo route (there is no `app/upload` stack screen; `/upload` = ChatGD → chats tab + composer). */
 const WEB_TO_EXPO_HREF: Record<WebDefaultHomePath, Href> = {
@@ -92,6 +110,7 @@ const WEB_TO_EXPO_HREF: Record<WebDefaultHomePath, Href> = {
   '/intake': '/intake' as Href,
   '/assist': '/assist' as Href,
   '/clients': '/clients' as Href,
+  '/tasks': '/tasks' as Href,
 };
 
 /** Map web-only default-home segments to routes the mobile app supports. */

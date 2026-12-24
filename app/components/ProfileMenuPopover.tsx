@@ -23,6 +23,7 @@ import {
 } from '../../utils/dialogSurfaceStyles';
 import {
   DEFAULT_HOME_SCREEN_OPTIONS,
+  defaultHomeScreenOptionsForVisibility,
   extractDefaultHomeFromAuthPayload,
   loadPersistedDefaultHomeWebPath,
   MOBILE_MAIN_HOME_WEB_ALIAS,
@@ -32,6 +33,7 @@ import {
   WebDefaultHomePath,
 } from '../../utils/defaultHomePath';
 import { useAuth } from '../context/auth';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 
 type ProfileUser = {
   name?: string;
@@ -80,6 +82,8 @@ type ProfileMenuPopoverProps = {
 export function ProfileMenuPopover({ user, buttonStyle }: ProfileMenuPopoverProps) {
   const router = useRouter();
   const { signOut } = useAuth();
+  const { isHomeAppVisible } = useVisibleApps();
+  const defaultHomeOptions = defaultHomeScreenOptionsForVisibility(isHomeAppVisible);
   const colors = useThemeColors();
   const { resolvedTheme, setTheme } = useTheme();
   const buttonRef = useRef<View>(null);
@@ -95,8 +99,10 @@ export function ProfileMenuPopover({ user, buttonStyle }: ProfileMenuPopoverProp
   const initials = getUserInitials(user);
 
   const defaultHomeLabel = useMemo(() => {
-    return DEFAULT_HOME_SCREEN_OPTIONS.find((o) => o.webPath === defaultHomeWebPath)?.label ?? 'Home';
-  }, [defaultHomeWebPath]);
+    return defaultHomeOptions.find((o) => o.webPath === defaultHomeWebPath)?.label
+      ?? DEFAULT_HOME_SCREEN_OPTIONS.find((o) => o.webPath === defaultHomeWebPath)?.label
+      ?? 'Home';
+  }, [defaultHomeWebPath, defaultHomeOptions]);
 
   const themeToggleLabel = isDarkMode ? 'Switch to light mode' : 'Switch to dark mode';
   const themeToggleIcon = isDarkMode ? 'sunny-outline' : 'moon-outline';
@@ -412,7 +418,7 @@ export function ProfileMenuPopover({ user, buttonStyle }: ProfileMenuPopoverProp
                       {defaultHomeSaving ? <ActivityIndicator size="small" color="#007AFF" /> : null}
                     </View>
                     <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
-                      {DEFAULT_HOME_SCREEN_OPTIONS.map((opt) => (
+                      {defaultHomeOptions.map((opt) => (
                         <TouchableOpacity
                           key={opt.webPath}
                           style={dynamicStyles.defaultHomeOptionRow}

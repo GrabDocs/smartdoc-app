@@ -31,6 +31,7 @@ import {
 } from '../../../utils/fillable';
 import AlignmentDebugOverlay from './AlignmentDebugOverlay';
 import PrepareFieldOverlay from './PrepareFieldOverlay';
+import { nextCombDigitField, prevCombDigitField } from '../../../utils/fillFieldDefaults';
 
 const CANVAS_PAD_V = 16;
 const KEYBOARD_SCROLL_MARGIN = 32;
@@ -273,6 +274,35 @@ export default function PreparePageCanvas({
     [fillMode, scrollTextFieldIntoView],
   );
 
+  const focusCombDigit = useCallback(
+    (fieldId: string) => {
+      const field = editor.fields.find((item) => item.id === fieldId);
+      if (!field) return;
+      const page = field.page ?? 0;
+      if (page !== editor.currentPage) editor.goToPage(page);
+      editor.selectField(fieldId, false);
+    },
+    [editor],
+  );
+
+  const handleDigitFilled = useCallback(
+    (fieldId: string) => {
+      if (!fillMode) return;
+      const next = nextCombDigitField(editor.fields, fieldId);
+      if (next) focusCombDigit(next.id);
+    },
+    [editor.fields, fillMode, focusCombDigit],
+  );
+
+  const handleDigitBackspaceEmpty = useCallback(
+    (fieldId: string) => {
+      if (!fillMode) return;
+      const prev = prevCombDigitField(editor.fields, fieldId);
+      if (prev) focusCombDigit(prev.id);
+    },
+    [editor.fields, fillMode, focusCombDigit],
+  );
+
   useEffect(() => {
     if (!fillMode) return;
 
@@ -502,6 +532,8 @@ export default function PreparePageCanvas({
                   onSignatureRequest={onSignatureRequest}
                   onTextFieldFocus={handleTextFieldFocus}
                   onDateFieldPress={onDateFieldPress}
+                  onDigitFilled={handleDigitFilled}
+                  onDigitBackspaceEmpty={handleDigitBackspaceEmpty}
                 />
               ))}
 

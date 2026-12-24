@@ -18,6 +18,8 @@ import { apiClient, fileShareRequestError } from '../../services/api';
 import { respondToFolderShare } from '../../services/folderApi';
 import { resolveSignatureRoute } from '../../utils/signatureRouteResolver';
 import { useAuth } from '../context/auth';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
+import { isTasksAppPath } from '../../utils/defaultHomePath';
 import { getNotificationScreen, parseNotificationPath, getEmailReplyComposeScreen } from '../services/pushNotifications';
 import { formatUtcIsoForDevice, parseUTC } from '../../utils/calendarTime';
 import { AnimatedHeaderContainer } from './AnimatedHeaderContainer';
@@ -77,6 +79,7 @@ export function NotificationsInboxContent({
 }: NotificationsInboxContentProps) {
   const router = useRouter();
   const { user } = useAuth();
+  const { isHomeAppVisible } = useVisibleApps();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const listBottomPad = variant === 'screen' ? persistentBottomNavContentPad(insets.bottom) : 0;
@@ -240,6 +243,11 @@ export function NotificationsInboxContent({
       if (!n.read) markAsRead(n.id);
       const path = resolveNotificationPath(n);
       if (path === '/notifications') return;
+      if (isTasksAppPath(path) && !isHomeAppVisible('tasks')) {
+        if (variant === 'modal') onDismiss?.();
+        router.push('/(tabs)' as any);
+        return;
+      }
       if (variant === 'modal') onDismiss?.();
       try {
         if (path.includes('signatures') || n.type.startsWith('signature_')) {
@@ -264,7 +272,7 @@ export function NotificationsInboxContent({
         router.push('/(tabs)' as any);
       }
     },
-    [markAsRead, resolveNotificationPath, router, variant, onDismiss]
+    [markAsRead, resolveNotificationPath, router, variant, onDismiss, isHomeAppVisible]
   );
 
   const handleNotificationPress = useCallback(

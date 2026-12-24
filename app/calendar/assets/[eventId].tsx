@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, Toucha
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../../components/FeedbackTouchable';
 import MeetingAssetTabs from '../../../components/meeting/MeetingAssetTabs';
+import CreateTaskLink from '../../../components/tasks/CreateTaskLink';
 import {
   formatMeetingDurationLabel,
   isAudioTrackType,
@@ -321,6 +322,14 @@ export default function CalendarEventAssetsScreen() {
                       ? { itemType: 'calendar_event', itemId: eventId }
                       : null
                 }
+                renderActionItemExtra={(text) => (
+                  <CreateTaskLink
+                    label="Task"
+                    title={text.slice(0, 300)}
+                    source_type={videoCallId != null ? 'meeting' : 'calendar_event'}
+                    source_id={videoCallId ?? eventId}
+                  />
+                )}
               />
             )
           ) : (

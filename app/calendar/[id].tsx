@@ -24,6 +24,7 @@ import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import LinkifiedText from '../../components/LinkifiedText';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
 import ClientsButton from '../../components/clients/ClientsButton';
+import CreateTaskLink from '../../components/tasks/CreateTaskLink';
 import { calendarIsCompanyAdmin, useCalendarProfile } from '../../hooks/useCalendarProfile';
 import { resendCooldownKey, useResendCooldown, formatRemainingCountdown } from '../../hooks/useResendCooldown';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -843,6 +844,14 @@ export default function CalendarEventDetailScreen() {
             compact
             lockWhenSet={!!event.video_call_id}
           />
+          {Number.isFinite(eventId) ? (
+            <CreateTaskLink
+              label="Create task"
+              title={event.title ? `Prepare: ${event.title}` : undefined}
+              source_type="calendar_event"
+              source_id={eventId}
+            />
+          ) : null}
           {(!isPersonalAccount || event.event_type === 'company') ? (
             <View style={[styles.pill, { marginBottom: 0 }]}>
               <Text style={{ color: colors.text, fontSize: 13 }}>
@@ -1168,7 +1177,15 @@ export default function CalendarEventDetailScreen() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <Text style={{ fontWeight: '600', color: colors.text, flex: 1 }}>{n.title}</Text>
                     {n.id ? (
-                      <ClientsButton itemType="note" itemId={Number(n.id)} compact />
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <ClientsButton itemType="note" itemId={Number(n.id)} compact />
+                        <CreateTaskLink
+                          label="Task"
+                          title={n.title ? `Follow up: ${n.title}` : undefined}
+                          source_type="note"
+                          source_id={Number(n.id)}
+                        />
+                      </View>
                     ) : null}
                   </View>
                   <LinkifiedText

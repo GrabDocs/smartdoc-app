@@ -18,6 +18,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
+import CreateTaskLink from '../../components/tasks/CreateTaskLink';
 import AskHistoryPanel from '../../components/assist/AskHistoryPanel';
 import AssistSourceSheet, {
   type AssistSourceContent,
@@ -607,6 +608,13 @@ export default function AssistTodayScreen() {
                 <TouchableOpacity onPress={() => openCalendarSheet(item)}>
                   <Text style={styles.action}>Add to calendar</Text>
                 </TouchableOpacity>
+                <CreateTaskLink
+                  title={item.title}
+                  description={item.detail || undefined}
+                  due_at={item.due_at}
+                  source_type={ownerId ? undefined : 'assist_brief_item'}
+                  source_id={ownerId ? undefined : item.id}
+                />
               </>
             ) : (
               <>

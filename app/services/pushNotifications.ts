@@ -670,6 +670,16 @@ export function getNotificationScreen(data: Record<string, any>): string {
   }
 
   switch (type) {
+    case 'task_assigned':
+    case 'task_completed':
+    case 'task_status':
+    case 'task_comment':
+    case 'task_mention':
+    case 'task_due_soon':
+    case 'task_overdue': {
+      const taskId = data?.task_id;
+      return taskId != null ? `/tasks/${taskId}` : '/tasks';
+    }
     case 'file_request':
     case 'upload_link_expiring':
       return '/upload-links';

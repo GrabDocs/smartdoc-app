@@ -117,7 +117,9 @@ function postFormDataWithProgress(
 }
 
 export default function UploadByLinkScreen() {
-  const { token } = useLocalSearchParams<{ token: string }>();
+  const { token: tokenParam, r } = useLocalSearchParams<{ token: string | string[]; r?: string | string[] }>();
+  const token = Array.isArray(tokenParam) ? String(tokenParam[0] ?? '') : String(tokenParam ?? '');
+  const recipientMarker = Array.isArray(r) ? String(r[0] ?? '').trim() : typeof r === 'string' ? r.trim() : '';
   const router = useRouter();
   const colors = useThemeColors();
   const { showLimitError } = useLimitError();
@@ -137,7 +139,10 @@ export default function UploadByLinkScreen() {
   const loadUploadInfo = useCallback(async () => {
     if (!token) return;
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/web/upload-to/${encodeURIComponent(token)}`);
+      const infoUrl =
+        `${API_BASE_URL}/api/v1/web/upload-to/${encodeURIComponent(token)}` +
+        (recipientMarker ? `?r=${encodeURIComponent(recipientMarker)}` : '');
+      const response = await fetch(infoUrl);
       let data: {
         success?: boolean;
         upload_link?: Record<string, any>;
@@ -166,6 +171,11 @@ export default function UploadByLinkScreen() {
           company_id: raw.company_id,
           intake: raw.intake ?? null,
         });
+        const prefill = raw.recipient_prefill as { name?: string | null; email?: string } | undefined;
+        if (prefill?.name || prefill?.email) {
+          setSenderName((prev) => (prev.trim() ? prev : String(prefill.name || '')));
+          setSenderEmail((prev) => (prev.trim() ? prev : String(prefill.email || '')));
+        }
       } else {
         Alert.alert(
           'Error',
@@ -184,7 +194,7 @@ export default function UploadByLinkScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [token, router]);
+  }, [token, recipientMarker, router]);
 
   useEffect(() => {
     if (token) {
@@ -426,8 +436,6 @@ export default function UploadByLinkScreen() {
       const finishOk = () => {
         setSelectedFiles([]);
         setUploadProgress({});
-        setSenderName('');
-        setSenderEmail('');
         setMessage('');
         setActionCode('');
         void loadUploadInfo();

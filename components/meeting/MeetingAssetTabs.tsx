@@ -40,6 +40,7 @@ export type MeetingAssetTabsProps = {
   onDownloadSummary?: () => void;
   onDownloadTranscript?: () => void;
   enrichment?: MeetingRecapEnrichment | null;
+  renderActionItemExtra?: (text: string) => React.ReactNode;
 };
 
 export default function MeetingAssetTabs({
@@ -60,6 +61,7 @@ export default function MeetingAssetTabs({
   onDownloadSummary,
   onDownloadTranscript,
   enrichment,
+  renderActionItemExtra,
 }: MeetingAssetTabsProps) {
   const colors = useThemeColors();
   const openChatGD = useOpenChatGD();
@@ -216,6 +218,7 @@ export default function MeetingAssetTabs({
                 setSeekToSeconds(seconds);
                 setTab('transcript');
               }}
+              renderActionItemExtra={renderActionItemExtra}
             />
           ) : (
             <MeetingChatView chatContent={chatContent} />

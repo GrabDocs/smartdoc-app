@@ -14,6 +14,7 @@ import {
   isTextFieldType,
   textFieldDisplayValue,
 } from '../../../utils/signatureRuntime';
+import { isCombDigitField } from '../../../utils/fillFieldDefaults';
 
 interface Props {
   pageImageUrl: string;
@@ -103,6 +104,7 @@ const FillCompositePage = forwardRef<View, Props>(function FillCompositePage(
             ? dateFieldDisplayText(val)
             : textFieldDisplayValue(val).trim();
           if (!text) return null;
+          const digitBox = isCombDigitField(field);
           return (
             <View
               key={field.id}
@@ -113,10 +115,15 @@ const FillCompositePage = forwardRef<View, Props>(function FillCompositePage(
                   top: rect.top,
                   width: rect.width,
                   height: rect.height,
+                  paddingHorizontal: digitBox ? 0 : 2,
+                  alignItems: digitBox ? 'center' : 'flex-start',
                 },
               ]}
             >
-              <Text style={{ fontSize, color: '#111' }} numberOfLines={4}>
+              <Text
+                style={{ fontSize, color: '#111', textAlign: digitBox ? 'center' : 'left' }}
+                numberOfLines={digitBox ? 1 : 4}
+              >
                 {text}
               </Text>
             </View>
