@@ -25,7 +25,7 @@ import CreateFolderSheet from './CreateFolderSheet';
 interface Props {
   visible: boolean;
   onClose: () => void;
-  onSelect: (folderId: number | null) => void;
+  onSelect: (folderId: number | null, destinationLabel?: string) => void;
   workspaceId?: number;
   title?: string;
   /** Render inside an existing Modal (avoids nested-modal hang). */
@@ -87,8 +87,9 @@ export default function FolderMovePicker({
     }
   }, [visible, workspaceId]);
 
-  const choose = (id: number | null) => {
-    onSelect(id);
+  const choose = (id: number | null, label?: string) => {
+    const destinationLabel = label || (id == null ? 'My Files' : trail.map((t) => t.name).join(' / '));
+    onSelect(id, destinationLabel);
     onClose();
   };
 
@@ -114,7 +115,7 @@ export default function FolderMovePicker({
         Alert.alert('Could not create folder', res?.error || 'Try again.');
         throw new Error('create failed');
       }
-      choose(newId);
+      choose(newId, [...trail.map((t) => t.name), name].join(' / '));
     } catch (e: any) {
       if (e?.message === 'No workspace' || e?.message === 'create failed') throw e;
       Alert.alert(

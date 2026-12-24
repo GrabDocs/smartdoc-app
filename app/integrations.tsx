@@ -15,11 +15,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../hooks/useThemeColors';
+import FolderMovePicker from '../components/folders/FolderMovePicker';
 import { apiService } from '../services/api';
 
 type Connection = {
   id: number;
   user_id?: number;
+  workspace_id?: number | null;
   status: string;
   last_error?: string | null;
   needs_admin_review?: boolean;
@@ -65,6 +67,10 @@ export default function IntegrationsScreen() {
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [libraryFiles, setLibraryFiles] = useState<Array<{ id: number; original_filename?: string; filename?: string }>>([]);
   const [saveFileId, setSaveFileId] = useState<number | null>(null);
+  const [destFolderId, setDestFolderId] = useState<number | null>(null);
+  const [destFolderLabel, setDestFolderLabel] = useState('My Files');
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [importWorkspaceId, setImportWorkspaceId] = useState<number | undefined>(undefined);
 
   const load = useCallback(async () => {
     try {
@@ -148,7 +154,15 @@ export default function IntegrationsScreen() {
     setItems([]);
     setCursor(null);
     setJobItems([]);
+    setDestFolderId(null);
+    setDestFolderLabel('My Files');
+    setFolderPickerOpen(false);
     try {
+      if (next === 'files' || next === 'receipts') {
+        const ws = app.connection?.workspace_id
+          ?? (await apiService.resolveEffectiveWorkspaceId());
+        setImportWorkspaceId(ws ?? undefined);
+      }
       if (next === 'jobs') {
         const res = await apiService.client.get(`/api/v1/integrations/${app.connection.id}/jobs`);
         setJobs(res.data?.jobs || []);
@@ -187,7 +201,9 @@ export default function IntegrationsScreen() {
     const chosen = items.filter((item) => selected[item.external_id || item.external_file_id || item.external_record_id]);
     try {
       const endpoint = panel === 'clients' ? 'import-clients' : panel === 'receipts' ? 'import-receipts' : 'import-files';
-      const res = await apiService.client.post(`/api/v1/integrations/${active.connection.id}/${endpoint}`, { items: chosen });
+      const payload: { items: any[]; folder_id?: number | null } = { items: chosen };
+      if (panel === 'files' || panel === 'receipts') payload.folder_id = destFolderId;
+      const res = await apiService.client.post(`/api/v1/integrations/${active.connection.id}/${endpoint}`, payload);
       Alert.alert('Integrations', 'Import started');
       setPanel('jobs');
       const jobsRes = await apiService.client.get(`/api/v1/integrations/${active.connection.id}/jobs`);
@@ -413,6 +429,11 @@ export default function IntegrationsScreen() {
                 </>
               ) : (
                 <>
+                  {(panel === 'files' || panel === 'receipts') && (
+                    <TouchableOpacity style={styles.secondary} onPress={() => setFolderPickerOpen(true)}>
+                      <Text style={{ color: colors.text }}>Store in {destFolderLabel}</Text>
+                    </TouchableOpacity>
+                  )}
                   {panel === 'save' && libraryFiles.map((file) => (
                     <TouchableOpacity key={file.id} onPress={() => setSaveFileId(file.id)} style={{ paddingVertical: 6 }}>
                       <Text style={{ color: colors.text }}>
@@ -459,6 +480,17 @@ export default function IntegrationsScreen() {
           )}
         </ScrollView>
       )}
+      <FolderMovePicker
+        visible={folderPickerOpen}
+        workspaceId={importWorkspaceId}
+        title="Store imported files"
+        onClose={() => setFolderPickerOpen(false)}
+        onSelect={(folderId, destinationLabel) => {
+          setDestFolderId(folderId);
+          setDestFolderLabel(destinationLabel || (folderId == null ? 'My Files' : 'Selected folder'));
+          setFolderPickerOpen(false);
+        }}
+      />
     </View>
   );
 }
