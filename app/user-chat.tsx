@@ -87,6 +87,8 @@ interface Chat {
   updated_at: string;
   created_at: string;
   unread_count?: number;
+  last_message_sender_id?: number | null;
+  last_message_receipt_status?: 'sent' | 'delivered' | 'read' | null;
   workspace?: Workspace;
   invite_pending?: boolean;
   secure_message_invite_id?: number | null;
@@ -361,7 +363,17 @@ export default function UserChatScreen() {
         // Always update chat list first
         setChats(prev => prev.map(chat => 
           chat.id === data.chat_id 
-            ? { ...chat, last_message: data.message.content.substring(0, 50), updated_at: data.message.created_at }
+            ? {
+                ...chat,
+                last_message: data.message.content.substring(0, 50),
+                updated_at: data.message.created_at,
+                last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? null,
+                last_message_receipt_status:
+                  currentUserIdRef.current != null &&
+                  Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current)
+                    ? (data.message.receipt_status || 'sent')
+                    : null,
+              }
             : chat
         ));
         
@@ -420,6 +432,42 @@ export default function UserChatScreen() {
       socket.on('chat_receipts_updated', (data: any) => {
         const chatId =
           typeof data?.chat_id === 'string' ? parseInt(data.chat_id, 10) : data?.chat_id;
+        const actorId =
+          typeof data?.actor_user_id === 'string'
+            ? parseInt(data.actor_user_id, 10)
+            : data?.actor_user_id;
+        if (currentUserIdRef.current != null && actorId === currentUserIdRef.current) {
+          return;
+        }
+        if (chatId != null) {
+          void (async () => {
+            try {
+              const response = await api.getChatMessages(chatId);
+              if (!response.success || !(response as any).messages) return;
+              const freshMessages = (response as any).messages as any[];
+              const latest = freshMessages[freshMessages.length - 1];
+              if (!latest) return;
+              const ownId = currentUserIdRef.current;
+              const latestSender = latest.sender_id ?? latest.sender?.id;
+              setChats((prev) =>
+                prev.map((chat) =>
+                  chat.id === Number(chatId)
+                    ? {
+                        ...chat,
+                        last_message_sender_id: latestSender ?? chat.last_message_sender_id,
+                        last_message_receipt_status:
+                          ownId != null && Number(latestSender) === Number(ownId)
+                            ? latest.receipt_status || 'sent'
+                            : null,
+                      }
+                    : chat
+                )
+              );
+            } catch {
+              /* non-fatal */
+            }
+          })();
+        }
         setSelectedChat((currentChat) => {
           if (currentChat?.id == null || Number(chatId) !== Number(currentChat.id)) {
             return currentChat;
@@ -763,6 +811,8 @@ export default function UserChatScreen() {
       updated_at: chat.last_message_at || new Date().toISOString(),
       created_at: chat.created_at || new Date().toISOString(),
       unread_count: chat.unread_count || 0,
+      last_message_sender_id: chat.latest_message?.sender_id ?? chat.latest_message?.sender?.id ?? null,
+      last_message_receipt_status: chat.latest_message?.receipt_status ?? null,
       workspace: chat.workspace_id ? {
         id: chat.workspace_id,
         name: chat.workspace?.name || chat.display_name?.replace(/^#/, '') || 'Workspace',
@@ -1480,6 +1530,8 @@ export default function UserChatScreen() {
                 ...chat,
                 last_message: (newMsg.content || (stagedSnapshot[0]?.name ? `📎 ${stagedSnapshot[0].name}` : 'Attachment')).substring(0, 50),
                 updated_at: newMsg.created_at || new Date().toISOString(),
+                last_message_sender_id: userProfile?.id ?? null,
+                last_message_receipt_status: newMsg.receipt_status || 'sent',
               }
             : chat
         ));
@@ -3191,6 +3243,22 @@ export default function UserChatScreen() {
                     </View>
                     <View style={dynamicStyles.chatFooter}>
                       <Text style={dynamicStyles.lastMessage} numberOfLines={2}>{item.last_message}</Text>
+                      {userProfile?.id != null &&
+                      item.last_message_sender_id != null &&
+                      Number(item.last_message_sender_id) === Number(userProfile.id) ? (
+                        <Text
+                          style={[
+                            dynamicStyles.receiptTick,
+                            { color: colors.textSecondary, marginLeft: 6 },
+                            item.last_message_receipt_status === 'read' && { color: '#0EA5E9', opacity: 1 },
+                          ]}
+                        >
+                          {item.last_message_receipt_status === 'delivered' ||
+                          item.last_message_receipt_status === 'read'
+                            ? '✓✓'
+                            : '✓'}
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
                 </TouchableOpacity>

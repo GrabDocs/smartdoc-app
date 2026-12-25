@@ -31,6 +31,8 @@ describe('field type helpers', () => {
     expect(isTextFieldType('textbox')).toBe(true);
     expect(isTextFieldType('multiline textbox')).toBe(true);
     expect(isTextFieldType('email')).toBe(true);
+    expect(isTextFieldType('firstname')).toBe(true);
+    expect(isTextFieldType('lastname')).toBe(true);
     expect(isTextFieldType('signature')).toBe(false);
   });
 

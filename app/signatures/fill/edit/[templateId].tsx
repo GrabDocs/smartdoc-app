@@ -34,6 +34,7 @@ import { usePrepareEditor } from '../../../../hooks/usePrepareEditor';
 import { useThemeColors } from '../../../../hooks/useThemeColors';
 import { formatFillDate, parseFillDate } from '../../../../utils/fillDate';
 import { valuesFromTemplateFieldDefaults } from '../../../../utils/fillFieldDefaults';
+import { applyValueToMatchingFields } from '../../../../utils/fillFieldSync';
 import { hubFillCompleteRoute } from '../../../../utils/signatureRouteResolver';
 
 export default function FillDocumentEditorScreen() {
@@ -72,8 +73,8 @@ export default function FillDocumentEditorScreen() {
   });
 
   const handleFieldValueChange = useCallback((fieldId: string, value: unknown) => {
-    setFieldValues((prev) => ({ ...prev, [fieldId]: value }));
-  }, []);
+    setFieldValues((prev) => applyValueToMatchingFields(editor.fields, fieldId, value, prev));
+  }, [editor.fields]);
 
   const handleSignatureRequest = useCallback(
     (fieldId: string, label: string) => {

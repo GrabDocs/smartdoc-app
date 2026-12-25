@@ -34,7 +34,7 @@ export function valuesFromTemplateFieldDefaults(
     if (field.type === 'checkbox' && field.checked) {
       values[field.id] = { checked: true };
     } else if (
-      (field.type === 'text' || field.type === 'date') &&
+      (field.type === 'text' || field.type === 'firstname' || field.type === 'lastname' || field.type === 'date') &&
       typeof field.value === 'string' &&
       field.value.trim()
     ) {

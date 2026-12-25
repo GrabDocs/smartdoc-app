@@ -44,6 +44,11 @@ import {
   textFieldDisplayValue,
 } from '../../utils/signatureRuntime';
 import {
+  isCombDigitField,
+  isNumericCombField,
+  sanitizeCombDigitInput,
+} from '../../utils/fillFieldDefaults';
+import {
   buildAlignmentOverlays,
   computeRenderedSize,
   FIELD_OVERLAY_BACKGROUND,
@@ -446,8 +451,21 @@ export default function PdfFieldRenderer({
               }
 
               if (isTextFieldType(f.type)) {
+                const combType = f.type === 'textbox' ? 'text' : f.type;
+                const digitBox = isCombDigitField({
+                  type: combType,
+                  comb: f.comb,
+                  max_length: f.max_length,
+                });
+                const numericBox = isNumericCombField({
+                  type: combType,
+                  comb: f.comb,
+                  max_length: f.max_length,
+                });
                 const keyboardType =
-                  f.type === 'email'
+                  digitBox && numericBox
+                    ? 'number-pad'
+                    : f.type === 'email'
                     ? 'email-address'
                     : f.type === 'phone'
                       ? 'phone-pad'
@@ -480,7 +498,9 @@ export default function PdfFieldRenderer({
                     ]}
                     editable={editable}
                     value={textFieldDisplayValue(val)}
-                    onChangeText={(t) => onTextChange(f.key, t)}
+                    onChangeText={(t) => onTextChange(f.key, digitBox ? sanitizeCombDigitInput(t, numericBox) : t)}
+                    maxLength={digitBox ? 1 : undefined}
+                    multiline={digitBox ? false : (isMultilineTextFieldType(f.type) || pixelRect.height > 40)}
                     onFocus={() => {
                       pendingTextFocusRef.current = f.key;
                       if (keyboardHeightRef.current > 0) {
@@ -489,7 +509,6 @@ export default function PdfFieldRenderer({
                     }}
                     placeholder={f.label}
                     placeholderTextColor={fieldPlaceholder}
-                    multiline={isMultilineTextFieldType(f.type) || pixelRect.height > 40}
                     keyboardType={keyboardType}
                     keyboardAppearance={colors.isDark ? 'dark' : 'light'}
                     underlineColorAndroid="transparent"

@@ -40,6 +40,7 @@ import {
   normalizeFillFields,
   valuesFromTemplateFieldDefaults,
 } from '../../../utils/fillFieldDefaults';
+import { applyValueToMatchingFields } from '../../../utils/fillFieldSync';
 import { buildTemplateFieldValues, validateRequiredFillFields } from '../../../utils/fillSubmit';
 import type { WizardField } from '../../../types/signature';
 
@@ -115,8 +116,8 @@ export default function FillSessionScreen() {
   }, [load]);
 
   const handleFieldValueChange = useCallback((fieldId: string, value: unknown) => {
-    setFieldValues((prev) => ({ ...prev, [fieldId]: value }));
-  }, []);
+    setFieldValues((prev) => applyValueToMatchingFields(fields, fieldId, value, prev));
+  }, [fields]);
 
   const handleSignatureRequest = useCallback(
     (fieldId: string, label: string) => {

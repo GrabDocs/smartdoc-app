@@ -53,6 +53,10 @@ export function normalizeFormFieldType(type: string | undefined | null): string 
     email: 'email',
     phone: 'phone',
     number: 'number',
+    firstname: 'firstname',
+    'first name': 'firstname',
+    lastname: 'lastname',
+    'last name': 'lastname',
   };
   if (known[norm]) return known[norm];
   if (norm === 'multi select dropdown' || norm === 'multiselect') {
@@ -107,7 +111,9 @@ export function isTextFieldType(type: string | undefined | null): boolean {
     t === 'multiline textbox' ||
     t === 'email' ||
     t === 'phone' ||
-    t === 'number'
+    t === 'number' ||
+    t === 'firstname' ||
+    t === 'lastname'
   );
 }
 
@@ -365,6 +371,8 @@ function wizardFieldToRuntime(f: WizardField, assignment?: EnvelopeFieldAssignme
     required: assignment?.required ?? f.required ?? false,
     assignedRecipientId: assignment?.recipient_id,
     options: options ? Object.freeze([...options]) : undefined,
+    comb: f.comb === true ? true : undefined,
+    max_length: typeof f.max_length === 'number' ? f.max_length : undefined,
     rect:
       f.page != null && f.x != null && f.y != null && f.w != null && f.h != null
         ? Object.freeze({ page: f.page, x: f.x, y: f.y, w: f.w, h: f.h })

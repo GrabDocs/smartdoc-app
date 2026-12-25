@@ -51,6 +51,7 @@ import {
   shapeSignerValuesForApi,
 } from '../utils/signatureRuntime';
 import { errorLogger } from '../services/errorLogger';
+import { applyValueToMatchingEnvelopeFields } from '../utils/fillFieldSync';
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 
@@ -512,13 +513,36 @@ export function useSignerEngine(opts: UseSignerEngineOptions) {
       }
       void (async () => {
         const stored = await normalizeFieldValueForCache(optsRef.current.sessionKey, key, value);
-        setFieldValues((prev) => {
-          const next = { ...prev, [key]: stored };
-          fieldValuesRef.current = next;
-          return next;
-        });
-        await persistCache({ fieldValues: { ...fieldValuesRef.current, [key]: stored } });
-        scheduleAutosave(key, stored);
+        const sessionFields = (sessionRef.current?.documents ?? []).flatMap((doc) =>
+          (doc.fields ?? []).map((field) => ({
+            id: field.key.includes(':') ? field.key.slice(0, field.key.lastIndexOf(':')) : field.key,
+            rev: field.key.includes(':') ? Number(field.key.slice(field.key.lastIndexOf(':') + 1)) || 1 : 1,
+            type: field.type,
+            label: field.label,
+            comb: field.comb,
+            max_length: field.max_length,
+          })),
+        );
+        const editableKeys = sessionRef.current?.editableFieldKeys;
+        const prev = fieldValuesRef.current;
+        const next = applyValueToMatchingEnvelopeFields(
+          sessionFields,
+          key,
+          stored,
+          prev,
+          editableKeys,
+        );
+        const synced: Record<string, unknown> = {};
+        for (const [syncedKey, syncedValue] of Object.entries(next)) {
+          if (prev[syncedKey] !== syncedValue) synced[syncedKey] = syncedValue;
+        }
+        if (!(key in synced)) synced[key] = stored;
+        fieldValuesRef.current = next;
+        setFieldValues(next);
+        await persistCache({ fieldValues: { ...next } });
+        for (const [syncedKey, syncedValue] of Object.entries(synced)) {
+          scheduleAutosave(syncedKey, syncedValue);
+        }
       })();
     },
     [

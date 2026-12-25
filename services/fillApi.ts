@@ -182,16 +182,55 @@ export async function waitForFillDocument(
   throw lastError ?? new Error('Could not load document');
 }
 
-/** Create an edit/view share link for owner or recipient fill sessions. */
+export interface FillShareLink {
+  id: number;
+  token?: string;
+  link_type?: 'edit' | 'view' | string;
+  fill_url?: string;
+  is_expired?: boolean;
+}
+
+function activeFillLinkToken(
+  links: FillShareLink[],
+  linkType: 'edit' | 'view',
+): string | null {
+  const match = links.find(
+    (link) => (link.link_type || 'edit') === linkType && !link.is_expired && !!link.token,
+  );
+  return match?.token ?? null;
+}
+
+/** List the current Fill/View links for a template. */
+export async function listFillLinks(
+  templateId: number | string,
+): Promise<FillShareLink[]> {
+  try {
+    const { data } = await apiClient.client.get<{ success?: boolean; links?: FillShareLink[] }>(
+      `/api/v1/web/fillable-templates/${templateId}/fill-links`,
+    );
+    return Array.isArray(data?.links) ? data.links : [];
+  } catch (e: unknown) {
+    throw fillApiError(e, 'Could not load fill links');
+  }
+}
+
+/** Reuse the existing Fill/View link, or create one if none is active. */
 export async function createFillLink(
   templateId: number | string,
   options?: { link_type?: 'edit' | 'view'; expires_in_days?: number },
 ): Promise<{ token: string }> {
+  const linkType = options?.link_type ?? 'edit';
+  try {
+    const existing = activeFillLinkToken(await listFillLinks(templateId), linkType);
+    if (existing) return { token: existing };
+  } catch {
+    /* Create below if listing is unavailable. */
+  }
   try {
     const { data } = await apiClient.client.post<Record<string, unknown>>(
       `/api/v1/web/fillable-templates/${templateId}/create-fill-link`,
       {
-        link_type: options?.link_type ?? 'edit',
+        link_type: linkType,
         expires_in_days: options?.expires_in_days ?? 7,
         notify_on_submit: false,
       },
@@ -202,6 +241,18 @@ export async function createFillLink(
     }
     return { token };
   } catch (e: unknown) {
+    const status =
+      e && typeof e === 'object' && 'response' in e
+        ? (e as { response?: { status?: number } }).response?.status
+        : undefined;
+    if (status === 409) {
+      try {
+        const existing = activeFillLinkToken(await listFillLinks(templateId), linkType);
+        if (existing) return { token: existing };
+      } catch {
+        /* Fall through to the create error. */
+      }
+    }
     throw fillApiError(e, 'Could not create fill link');
   }
 }

@@ -25,6 +25,8 @@ const FIELD_LABELS: Record<string, string> = {
   initials: 'Initials',
   date: 'Date',
   text: 'Text',
+  firstname: 'First Name',
+  lastname: 'Last Name',
   checkbox: 'Checkbox',
 };
 

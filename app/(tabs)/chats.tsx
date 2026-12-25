@@ -238,6 +238,7 @@ interface Chat {
   unread_count?: number;
   /** For user/workspace chats: id of the sender of the last message. Used to show unread badge only for receiver. */
   last_message_sender_id?: number | null;
+  last_message_receipt_status?: 'sent' | 'delivered' | 'read' | null;
   workspace?: Workspace;
   document_context?: Document;
   bookmark_collection?: string;
@@ -418,6 +419,7 @@ function mapUserChatListRow(chat: any): Chat {
     created_at: chat.created_at || activityAt,
     unread_count: chat.unread_count || 0,
     last_message_sender_id: chat.latest_message?.sender?.id ?? chat.latest_message?.sender_id ?? null,
+    last_message_receipt_status: chat.latest_message?.receipt_status ?? null,
     workspace: chat.workspace_id
       ? { id: chat.workspace_id, name: chat.display_name, slug: '' } as Workspace
       : undefined,
@@ -1644,6 +1646,10 @@ export default function ChatsScreen() {
 
       socket.on('connect', () => {
         setIsSocketConnected(true);
+        const uid = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
+        if (uid != null) {
+          socket.emit('join_user_room', { user_id: uid });
+        }
         setSelectedChat(currentChat => {
           if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
             socket.emit('join_chat_room', { chat_id: currentChat.id });
@@ -1741,6 +1747,12 @@ export default function ChatsScreen() {
                           ...chat,
                           last_message: data.message.content.substring(0, 50),
                           updated_at: data.message.created_at || new Date().toISOString(),
+                          last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? chat.last_message_sender_id,
+                          last_message_receipt_status:
+                            currentUserIdRef.current != null &&
+                            Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current)
+                              ? (data.message.receipt_status || 'sent')
+                              : null,
                         }
                       : chat,
                   );
@@ -1774,6 +1786,44 @@ export default function ChatsScreen() {
       });
 
       // Listen for typing indicators
+      socket.on('chat_receipts_updated', (data: any) => {
+        const chatId =
+          typeof data?.chat_id === 'string' ? parseInt(data.chat_id, 10) : data?.chat_id;
+        const actorId =
+          typeof data?.actor_user_id === 'string'
+            ? parseInt(data.actor_user_id, 10)
+            : data?.actor_user_id;
+        if (chatId == null) return;
+        if (currentUserIdRef.current != null && actorId === currentUserIdRef.current) return;
+        void (async () => {
+          try {
+            const response = await api.getChatMessages(chatId);
+            if (!response.success || !(response as any).messages) return;
+            const freshMessages = (response as any).messages as any[];
+            const latest = freshMessages[freshMessages.length - 1];
+            if (!latest) return;
+            const ownId = currentUserIdRef.current;
+            const latestSender = latest.sender_id ?? latest.sender?.id;
+            setChats((prev) =>
+              prev.map((chat) =>
+                chat.id === Number(chatId)
+                  ? {
+                      ...chat,
+                      last_message_sender_id: latestSender ?? chat.last_message_sender_id,
+                      last_message_receipt_status:
+                        ownId != null && Number(latestSender) === Number(ownId)
+                          ? latest.receipt_status || 'sent'
+                          : null,
+                    }
+                  : chat
+              )
+            );
+          } catch {
+            /* non-fatal */
+          }
+        })();
+      });
+
       socket.on('chat_typing', (data: any) => {
         if (!data || data.chat_id == null || data.user_id == null) return;
 
@@ -2552,7 +2602,7 @@ export default function ChatsScreen() {
   const bumpChatActivity = (
     prev: Chat[],
     chatId: number,
-    patch: Partial<Pick<Chat, 'last_message' | 'updated_at' | 'last_message_sender_id' | 'title'>> & {
+    patch: Partial<Pick<Chat, 'last_message' | 'updated_at' | 'last_message_sender_id' | 'last_message_receipt_status' | 'title'>> & {
       type?: Chat['type'];
       bookmark_context?: Chat['bookmark_context'];
       document_context?: Chat['document_context'];
@@ -5979,6 +6029,7 @@ export default function ChatsScreen() {
             last_message: newMsg.content.substring(0, 50),
             updated_at: newMsg.created_at || new Date().toISOString(),
             last_message_sender_id: userId ?? undefined,
+            last_message_receipt_status: (response as any).message?.receipt_status || 'sent',
           }));
           console.log('📤 [CHATS-WEB] User direct message successfully added to UI and chat list updated');
           clearNetworkFailures();
@@ -6112,6 +6163,7 @@ export default function ChatsScreen() {
             last_message: newMsg.content.substring(0, 50),
             updated_at: newMsg.created_at || new Date().toISOString(),
             last_message_sender_id: userId ?? undefined,
+            last_message_receipt_status: (response as any).message?.receipt_status || 'sent',
           }));
           console.log('📤 [CHATS-WEB] Workspace message successfully added to UI and chat list updated');
           clearNetworkFailures();
@@ -7792,6 +7844,21 @@ export default function ChatsScreen() {
               <Text style={dynamicStyles.lastMessage} numberOfLines={2}>
                 {safeLastMessage}
               </Text>
+              {lastMessageIsFromMe && isUserOrWorkspaceChat ? (
+                <Text
+                  style={{
+                    fontSize: 12,
+                    marginLeft: 6,
+                    letterSpacing: -1,
+                    color: item.last_message_receipt_status === 'read' ? '#0EA5E9' : colors.textSecondary,
+                  }}
+                >
+                  {item.last_message_receipt_status === 'delivered' ||
+                  item.last_message_receipt_status === 'read'
+                    ? '✓✓'
+                    : '✓'}
+                </Text>
+              ) : null}
               {showUnreadBadge && (
                 <View style={dynamicStyles.unreadBadge}>
                   <Text style={dynamicStyles.unreadText}>

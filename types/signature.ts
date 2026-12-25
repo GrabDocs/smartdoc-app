@@ -3,7 +3,7 @@
  * and backend signature_envelope_engine.py.
  */
 
-export type FieldType = 'signature' | 'initials' | 'date' | 'text' | 'checkbox';
+export type FieldType = 'signature' | 'initials' | 'date' | 'text' | 'firstname' | 'lastname' | 'checkbox';
 
 export type EnvelopeStatus =
   | 'draft'
@@ -350,6 +350,10 @@ export interface RuntimeField {
   readonly rect?: { page: number; x: number; y: number; w: number; h: number };
   /** Dropdown / multi-select choices when the template defines them. */
   readonly options?: readonly string[];
+  /** Comb boxes accept this many characters. */
+  readonly max_length?: number;
+  /** True when this text field is a single comb box. */
+  readonly comb?: boolean;
   readonly schema?: unknown;
   readonly visibility?: {
     visibleIf?: unknown;

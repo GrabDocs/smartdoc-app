@@ -345,7 +345,7 @@ export default function PrepareFieldOverlay({
     onSelect(field.id, true);
   }, [field.id, onSelect]);
 
-  const dragDisabled = fillMode && field.type === 'text' && isEditingText;
+  const dragDisabled = fillMode && (field.type === 'text' || field.type === 'firstname' || field.type === 'lastname') && isEditingText;
 
   // Stable JS bridges so memoized gestures are not recreated on every React render
   // (recreating mid-drag restarts the gesture and flickers).
@@ -544,7 +544,7 @@ export default function PrepareFieldOverlay({
   const renderFillContent = () => {
     if (!fillMode) return null;
 
-    if (field.type === 'text') {
+    if (field.type === 'text' || field.type === 'firstname' || field.type === 'lastname') {
       return (
         <TextInput
           ref={textInputRef}
@@ -661,7 +661,7 @@ export default function PrepareFieldOverlay({
           ]}
         >
           {fillContent ? (
-            field.type === 'text' ? (
+            field.type === 'text' || field.type === 'firstname' || field.type === 'lastname' ? (
               <View style={styles.fieldContent}>{fillContent}</View>
             ) : (
               <TouchableOpacity

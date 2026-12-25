@@ -39,6 +39,8 @@ export const FIELD_DEFAULTS: Record<FieldType, { w: number; h: number; label: st
   initials: { w: 0.14, h: 0.06, label: 'Initials' },
   date: { w: 0.22, h: 0.05, label: 'Date' },
   text: { w: 0.30, h: 0.05, label: 'Text' },
+  firstname: { w: 0.24, h: 0.05, label: 'First Name' },
+  lastname: { w: 0.24, h: 0.05, label: 'Last Name' },
   checkbox: { w: 0.05, h: 0.04, label: 'Checkbox' },
 };
 
@@ -48,6 +50,8 @@ export const FIELD_COLORS: Record<FieldType, string> = {
   initials: '#7C3AED',   // violet-600
   date: '#059669',       // emerald-600
   text: '#D97706',       // amber-600
+  firstname: '#0F766E',  // teal-700
+  lastname: '#0E7490',   // cyan-700
   checkbox: '#2563EB',   // blue-600 — match calendar tint visibility
 };
 
@@ -57,6 +61,8 @@ export const FIELD_BG_COLORS: Record<FieldType, string> = {
   initials: 'rgba(124,58,237,0.10)',
   date: 'rgba(5,150,105,0.10)',
   text: 'rgba(217,119,6,0.10)',
+  firstname: 'rgba(15,118,110,0.10)',
+  lastname: 'rgba(14,116,144,0.10)',
   checkbox: 'rgba(37,99,235,0.10)',
 };
 
@@ -69,11 +75,13 @@ export const FIELD_ICONS: Record<FieldType, string> = {
   initials: 'text-outline',
   date: 'calendar-outline',
   text: 'document-text-outline',
+  firstname: 'person-outline',
+  lastname: 'person-outline',
   checkbox: 'checkbox-outline',
 };
 
 /** Ordered list for tool palette display. */
-export const FIELD_TYPES: FieldType[] = ['signature', 'initials', 'date', 'text', 'checkbox'];
+export const FIELD_TYPES: FieldType[] = ['signature', 'initials', 'date', 'text', 'firstname', 'lastname', 'checkbox'];
 
 /** Generate a UUID v4 (uses crypto.randomUUID when available, fallback otherwise). */
 export function generateUUID(): string {
