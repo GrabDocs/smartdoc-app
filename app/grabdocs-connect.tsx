@@ -1181,7 +1181,6 @@ export default function GrabdocsConnectScreen() {
   const sharedCreditsRemaining = connections.find((c) => c.credits)?.credits?.remaining;
 
   const cardStyle = [styles.card, { borderColor: colors.border, backgroundColor: colors.card }];
-  const outlineBtn = [styles.outlineBtn, { borderColor: colors.border }];
 
   const renderWorkspaceLinks = (conn: Connection, providerName: string) => {
     // One external drive per workspace: hide workspaces already assigned elsewhere.
@@ -1285,22 +1284,27 @@ export default function GrabdocsConnectScreen() {
               ) : null}
             </View>
             {liveConn ? (
-              <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 4 }]}>
-                {liveConn.account_name || 'Connected'}
-                {!liveConn.is_active
-                  ? ' · Disconnected'
-                  : liveConn.reconnect_required
-                    ? ' · Reconnect required'
-                    : ''}
-                {liveConn.is_active &&
-                  (selectedCount
-                    ? ` · ${plural(selectedCount, 'item', 'items')} selected`
-                    : ' · Storage only until you select folders or files')}
-                {liveConn.linked_folders_count
-                  ? ` · ${plural(liveConn.linked_folders_count, 'folder', 'folders')} two-way linked`
-                  : ''}
-                {liveConn.last_synced_at ? ` · Last sync ${formatDate(liveConn.last_synced_at)}` : ''}
-              </Text>
+              <View style={{ marginTop: 4 }}>
+                <Text style={[styles.meta, { color: muted, marginBottom: 0 }]}>
+                  {liveConn.account_name || 'Connected'}
+                  {!liveConn.is_active
+                    ? ' · Disconnected'
+                    : liveConn.reconnect_required
+                      ? ' · Needs reconnect'
+                      : ''}
+                </Text>
+                {liveConn.is_active ? (
+                  <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 2 }]}>
+                    {selectedCount
+                      ? `${plural(selectedCount, 'item', 'items')} selected`
+                      : 'Choose folders or files to start syncing'}
+                    {liveConn.linked_folders_count
+                      ? ` · ${plural(liveConn.linked_folders_count, 'folder', 'folders')} sync both ways`
+                      : ''}
+                    {liveConn.last_synced_at ? ` · Last sync ${formatDate(liveConn.last_synced_at)}` : ''}
+                  </Text>
+                ) : null}
+              </View>
             ) : (
               <Text style={[styles.meta, { color: muted, marginBottom: 0, marginTop: 4 }]}>
                 {p.comingSoon ? 'Coming soon' : 'Not connected'}
@@ -1434,47 +1438,55 @@ export default function GrabdocsConnectScreen() {
         {liveConn && liveConn.is_active && workspaces.length > 0 ? renderWorkspaceLinks(liveConn, p.name) : null}
 
         {conn ? (
-          <View style={styles.btnRow}>
+          <View style={styles.actionList}>
             {liveConn && liveConn.is_active ? (
               <>
-                <TouchableOpacity style={outlineBtn} onPress={() => void openBrowse(liveConn)}>
-                  <Text style={[styles.outlineBtnText, { color: colors.text }]}>
+                <TouchableOpacity
+                  style={[styles.actionRow, { borderColor: colors.border }]}
+                  onPress={() => void openBrowse(liveConn)}
+                >
+                  <Text style={[styles.actionRowText, { color: colors.text }]}>
                     {selectedCount ? 'Change selection' : 'Sync folders or files'}
                   </Text>
+                  <Ionicons name="chevron-forward" size={18} color={muted} />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[outlineBtn, busy ? { opacity: 0.5 } : null]}
+                  style={[styles.actionRow, { borderColor: colors.border }, busy ? { opacity: 0.5 } : null]}
                   disabled={busy}
                   onPress={() => void syncNow(liveConn)}
                 >
-                  <Text style={[styles.outlineBtnText, { color: colors.text }]}>Sync now</Text>
+                  <Text style={[styles.actionRowText, { color: colors.text }]}>Sync now</Text>
                 </TouchableOpacity>
               </>
             ) : null}
-            <TouchableOpacity style={outlineBtn} onPress={() => void openViewFiles(conn)}>
-              <Text style={[styles.outlineBtnText, { color: colors.text }]}>View files</Text>
+            <TouchableOpacity
+              style={[styles.actionRow, { borderColor: colors.border }]}
+              onPress={() => void openViewFiles(conn)}
+            >
+              <Text style={[styles.actionRowText, { color: colors.text }]}>View files</Text>
+              <Ionicons name="chevron-forward" size={18} color={muted} />
             </TouchableOpacity>
             {!conn.is_active ? (
               <TouchableOpacity
-                style={[outlineBtn, busy ? { opacity: 0.5 } : null]}
+                style={[styles.actionRow, { borderColor: colors.border }, busy ? { opacity: 0.5 } : null]}
                 disabled={busy}
                 onPress={() => void toggleHideSearch(conn)}
               >
-                <Text style={[styles.outlineBtnText, { color: colors.text }]}>
+                <Text style={[styles.actionRowText, { color: colors.text }]}>
                   {conn.search_hidden_until_reconnect ? 'Show in search' : 'Hide from search'}
                 </Text>
               </TouchableOpacity>
             ) : null}
             {conn.is_active ? (
               <TouchableOpacity
-                style={[styles.outlineBtn, { borderColor: colors.isDark ? '#B91C1C' : '#FCA5A5' }]}
+                style={[styles.actionRow, { borderColor: colors.border }]}
                 onPress={() => {
                   setDisconnectFor(conn);
                   setHideSearch(false);
                   setDeleteImported(false);
                 }}
               >
-                <Text style={[styles.outlineBtnText, { color: danger }]}>Disconnect</Text>
+                <Text style={[styles.actionRowText, { color: danger }]}>Disconnect</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -1506,19 +1518,19 @@ export default function GrabdocsConnectScreen() {
       ? pickedRoots.has(it.id) && (!it.excluded || addBackFolders.has(it.id))
       : (pickedFiles.has(it.id) || pickedRoots.has(it.id)) && (!it.excluded || pickedFiles.has(it.id));
     const annotation = it.grabdocs_write_tree && it.provider_link_active
-      ? 'GrabDocs save folder (two-way linked)'
+      ? 'GrabDocs folder, syncs both ways'
       : it.grabdocs_write_tree
-        ? 'GrabDocs folder (files GrabDocs saves here; not synced)'
+        ? 'GrabDocs folder'
           : it.provider_link_active
-          ? 'Two-way sync'
+          ? 'Syncs both ways'
           : it.read_only
             ? 'Read only'
             : it.skip_label
               ? it.skip_label
               : it.excluded
-                ? 'Removed from GrabDocs — check to add back'
+                ? 'Removed. Select to add back'
                 : it.in_grabdocs
-                  ? 'In GrabDocs — save and sync to turn on two-way sync'
+                  ? 'Already in GrabDocs'
                   : '';
     const canEnter = it.is_folder && !it.grabdocs_write_tree;
     const size = !it.is_folder ? formatSize(it.size) : '';
@@ -1597,15 +1609,24 @@ export default function GrabdocsConnectScreen() {
               setPickedReadOnly(next);
             }}
             hitSlop={8}
+            style={[
+              styles.readOnlyChip,
+              {
+                borderColor: pickedReadOnly.has(it.id) ? '#2563EB' : colors.border,
+                backgroundColor: pickedReadOnly.has(it.id)
+                  ? colors.isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF'
+                  : 'transparent',
+              },
+            ]}
           >
-            <Text style={[styles.linkText, { fontSize: 12 }]}>
+            <Text style={[styles.readOnlyChipText, { color: pickedReadOnly.has(it.id) ? link : colors.text }]}>
               {pickedReadOnly.has(it.id) ? 'Read only on' : 'Read only'}
             </Text>
           </TouchableOpacity>
         ) : null}
         {it.is_folder && it.in_grabdocs && !it.excluded && browseFor ? (
           <TouchableOpacity onPress={() => removeFolder(browseFor, it)} hitSlop={8}>
-            <Text style={[styles.linkText, { color: danger, fontSize: 12 }]}>Remove folder</Text>
+            <Text style={[styles.linkText, { color: danger }]}>Remove folder</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -1657,29 +1678,15 @@ export default function GrabdocsConnectScreen() {
         ) : null}
 
         <View style={{ marginBottom: 16 }}>
-          <View style={styles.titleRow}>
-            <Ionicons name="cloud-outline" size={24} color={colors.text} />
-            <Text style={[styles.title, { color: colors.text, marginBottom: 0 }]}>Drive Connect</Text>
-          </View>
-          <Text style={[styles.body, { color: muted, marginTop: 6, marginBottom: 8 }]}>
-            Keep files on {listProvidersPlain(introProviderNames)} and use them in GrabDocs. New
-            GrabDocs files can also be saved in a GrabDocs folder on that drive.
+          <Text style={[styles.body, { color: muted, marginBottom: 8 }]}>
+            Use files from {listProvidersPlain(introProviderNames)} in GrabDocs. New files can also be
+            saved to a GrabDocs folder on the drive you choose.
           </Text>
           {sharedCreditsRemaining != null ? (
-            <Text style={[styles.noteSmall, { color: muted, marginBottom: 8 }]}>
+            <Text style={[styles.noteSmall, { color: muted }]}>
               AI credits remaining: {sharedCreditsRemaining.toLocaleString()}
             </Text>
           ) : null}
-          <View style={[styles.card, { borderColor: colors.border, marginTop: 4 }]}>
-            <Text style={[styles.cardTitle, { color: colors.text, fontSize: 15 }]}>Where new files are saved</Text>
-            <Text style={[styles.noteSmall, { color: muted, marginTop: 6 }]}>
-              Eligible new uploads still appear in GrabDocs; their bytes go to a GrabDocs folder on
-              the drive you choose, not GrabDocs storage. Sync imports, drafts, fillable forms, and
-              files of 100 MB or more stay in GrabDocs storage. Each workspace can use only one
-              drive; workspaces already using another connected drive are listed only there. Move
-              shared files to GrabDocs before you leave a workspace.
-            </Text>
-          </View>
         </View>
 
         {PROVIDER_ORDER.map((p) => renderCard(p))}
@@ -2036,7 +2043,7 @@ export default function GrabdocsConnectScreen() {
                               disabled={busy}
                               onPress={() => void addBack(viewFilesFor, c.item_id, 'file')}
                             >
-                              <Text style={[styles.linkText, { color: link, fontSize: 12 }]}>Add back</Text>
+                              <Text style={[styles.linkText, { color: link }]}>Add back</Text>
                             </TouchableOpacity>
                           </View>
                         ))}
@@ -2082,11 +2089,8 @@ export default function GrabdocsConnectScreen() {
               Select folders and files to sync
             </Text>
             <Text style={[styles.noteSmall, { color: muted }]}>
-              Selected folders and files sync both ways. Turn on Read only to follow the drive without
-              writing GrabDocs changes back. Indexing uses AI credits. Safe to leave this page after you save.
-            </Text>
-            <Text style={[styles.noteSmall, { color: muted, marginTop: 4 }]}>
-              Tap a folder to open it. Tap the checkbox to select it.
+              Open a folder to look inside. Use the checkbox to select it. Read only follows the drive
+              without writing changes back.
             </Text>
             <ScrollView
               horizontal
@@ -2157,8 +2161,22 @@ export default function GrabdocsConnectScreen() {
                       else next.add('root');
                       setPickedReadOnly(next);
                     }}
+                    style={[
+                      styles.readOnlyChip,
+                      {
+                        borderColor: pickedReadOnly.has('root') || pickedReadOnly.has('') ? '#2563EB' : colors.border,
+                        backgroundColor: pickedReadOnly.has('root') || pickedReadOnly.has('')
+                          ? colors.isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF'
+                          : 'transparent',
+                      },
+                    ]}
                   >
-                    <Text style={[styles.linkText, { fontSize: 12 }]}>
+                    <Text
+                      style={[
+                        styles.readOnlyChipText,
+                        { color: pickedReadOnly.has('root') || pickedReadOnly.has('') ? link : colors.text },
+                      ]}
+                    >
                       {pickedReadOnly.has('root') || pickedReadOnly.has('') ? 'Read only on' : 'Read only'}
                     </Text>
                   </TouchableOpacity>
@@ -2175,7 +2193,7 @@ export default function GrabdocsConnectScreen() {
             {browseFolders.length > 0 ? (
               <>
                 <Text style={[styles.groupLabel, { color: muted }]}>
-                  FOLDERS ({browseFolders.length})
+                  Folders ({browseFolders.length})
                 </Text>
                 {browseFolders.map(renderBrowseRow)}
               </>
@@ -2183,7 +2201,7 @@ export default function GrabdocsConnectScreen() {
             {browseFiles.length > 0 ? (
               <>
                 <Text style={[styles.groupLabel, { color: muted, marginTop: 14 }]}>
-                  FILES ({browseFiles.length})
+                  Files ({browseFiles.length})
                 </Text>
                 {browseFiles.map(renderBrowseRow)}
               </>
@@ -2305,13 +2323,22 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: { fontWeight: '600', fontSize: 15 },
   flexBtn: { flex: 1 },
-  outlineBtn: {
+  actionList: { marginTop: 8 },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+  },
+  actionRowText: { fontSize: 15, fontWeight: '600' },
+  readOnlyChip: {
     borderWidth: 1,
     borderRadius: 8,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
-  outlineBtnText: { fontSize: 14, fontWeight: '600' },
+  readOnlyChipText: { fontSize: 13, fontWeight: '600' },
   panel: {
     borderWidth: 1,
     borderRadius: 10,
@@ -2380,7 +2407,7 @@ const styles = StyleSheet.create({
   },
   crumbs: { alignItems: 'center', paddingTop: 10, paddingRight: 8 },
   crumb: { flexDirection: 'row', alignItems: 'center' },
-  groupLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginBottom: 6 },
+  groupLabel: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
   pickRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -54,7 +54,7 @@ import {
 import { shortDueLabel } from '../../utils/taskSchedule';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
-type Step = 'choice' | 'create' | 'pick' | 'place';
+type Step = 'create' | 'pick' | 'place';
 type AttachMode = 'subtask' | 'link';
 type SheetKey = 'board' | 'group' | 'client' | 'assignees';
 type Placement = {
@@ -68,12 +68,6 @@ type Placement = {
 };
 
 const TITLE_LIMIT = 80;
-
-const CHOICES: { key: 'create' | AttachMode; icon: IconName; title: string; body: string }[] = [
-  { key: 'create', icon: 'add-circle-outline', title: 'Create a new task', body: 'Start a task from this item.' },
-  { key: 'subtask', icon: 'git-branch-outline', title: 'Add as a subtask', body: 'Put it under a task you already have.' },
-  { key: 'link', icon: 'link-outline', title: 'Link to a task', body: 'Attach it to a task you already have.' },
-];
 
 const MOVES: { key: string; icon: IconName; label: string; to: (index: number, last: number) => number }[] = [
   { key: 'top', icon: 'play-skip-back-outline', label: 'Move to top', to: () => 0 },
@@ -103,7 +97,8 @@ export default function CreateTaskScreen() {
   const sourceId = params.source_id ? Number(params.source_id) : null;
   const hasSource = Boolean(sourceType && sourceId);
 
-  const [step, setStep] = useState<Step>(hasSource ? 'choice' : 'create');
+  const [step, setStep] = useState<Step>('create');
+  const [sourceLabel, setSourceLabel] = useState<string | null>(null);
   const [title, setTitle] = useState((params.title || '').slice(0, TITLE_LIMIT));
   const [description, setDescription] = useState(params.description || '');
   const [dueAt, setDueAt] = useState<string | null>(params.due_at || null);
@@ -144,11 +139,12 @@ export default function CreateTaskScreen() {
   useEffect(() => {
     if (!sourceType || !sourceId) return;
     getSourcePreview(sourceType, sourceId).then((preview) => {
+      setSourceLabel(preview.label || null);
       setTitle((current) => (current || preview.title || '').slice(0, TITLE_LIMIT));
       setDescription((current) => current || preview.description || '');
       setDueAt((current) => current || preview.due_at || null);
       setClientId((current) => current || preview.client_id || null);
-    }).catch(() => undefined);
+    }).catch(() => setSourceLabel(null));
     queryTasks({ scope: 'all', status: 'all', source_type: sourceType, source_id: sourceId })
       .then(setAttached)
       .catch(() => setAttached([]));
@@ -341,46 +337,13 @@ export default function CreateTaskScreen() {
   const existing = attached?.[0];
   const blocked = Boolean(existing) && !continueAnyway;
 
-  const renderChoice = () => {
-    if (attached === null) return <ActivityIndicator style={styles.loading} color={palette.accent} />;
-    if (existing && blocked) {
-      return (
-        <EmptyState
-          icon="checkmark-circle-outline"
-          title="Already on a task"
-          body={`This item is on "${existing.title}".`}
-          actionLabel="Open task"
-          onAction={() => router.push(`/tasks/${existing.id}` as any)}
-          palette={palette}
-        />
-      );
-    }
-    return (
-      <Card palette={palette}>
-        {CHOICES.map((choice, index) => (
-          <TouchableOpacity
-            key={choice.key}
-            onPress={() => {
-              if (choice.key === 'create') {
-                setStep('create');
-              } else {
-                setMode(choice.key);
-                setStep('pick');
-              }
-            }}
-            accessibilityRole="button"
-            style={[styles.choice, index > 0 && divider]}
-          >
-            <Ionicons name={choice.icon} size={22} color={palette.accent} />
-            <View style={styles.flex}>
-              <Text style={[styles.choiceTitle, { color: palette.text }]}>{choice.title}</Text>
-              <Text style={[styles.choiceBody, { color: palette.muted }]}>{choice.body}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
-          </TouchableOpacity>
-        ))}
-      </Card>
-    );
+  const startAttach = (next: AttachMode) => {
+    setMode(next);
+    setParentId(null);
+    setParent(null);
+    setSearch('');
+    setMatches(null);
+    setStep('pick');
   };
 
   const renderPick = () => (
@@ -418,8 +381,29 @@ export default function CreateTaskScreen() {
     </>
   );
 
-  const renderCreate = () => (
+  const renderCreate = () => {
+    if (hasSource && attached === null) {
+      return <ActivityIndicator style={styles.loading} color={palette.accent} />;
+    }
+    if (existing && blocked) {
+      return (
+        <EmptyState
+          icon="checkmark-circle-outline"
+          title="Already on a task"
+          body={`This item is on "${existing.title}".`}
+          actionLabel="Open task"
+          onAction={() => router.push(`/tasks/${existing.id}` as any)}
+          palette={palette}
+        />
+      );
+    }
+    return (
     <>
+      {hasSource ? (
+        <Text style={[styles.source, { color: palette.muted }]}>
+          From {originChipLabel(sourceType) || 'this item'}{sourceLabel ? `: ${sourceLabel}` : ''}
+        </Text>
+      ) : null}
       <View style={styles.section}>
         <Card palette={palette}>
           <TextInput
@@ -494,8 +478,15 @@ export default function CreateTaskScreen() {
           />
         ) : null}
       </Card>
+      {hasSource ? (
+        <View style={styles.attachLinks}>
+          <TextAction label="Add as a subtask of an existing task" onPress={() => startAttach('subtask')} palette={palette} />
+          <TextAction label="Link to an existing task" onPress={() => startAttach('link')} palette={palette} />
+        </View>
+      ) : null}
     </>
-  );
+    );
+  };
 
   const renderPlace = () => (
     <>
@@ -523,10 +514,9 @@ export default function CreateTaskScreen() {
   );
 
   const renderFooter = () => {
-    if (step === 'choice') {
-      return blocked ? <TextAction label="Continue anyway" onPress={() => setContinueAnyway(true)} palette={palette} /> : null;
-    }
     if (step === 'create') {
+      if (hasSource && attached === null) return null;
+      if (blocked) return <TextAction label="Continue anyway" onPress={() => setContinueAnyway(true)} palette={palette} />;
       return <PrimaryButton label={saving ? 'Creating…' : 'Create task'} disabled={saving || !title.trim()} onPress={() => void saveTask()} />;
     }
     if (step === 'pick') {
@@ -578,18 +568,16 @@ export default function CreateTaskScreen() {
     );
   };
 
-  const headerTitle = step === 'choice'
-    ? 'Add to tasks'
-    : step === 'pick'
-      ? mode === 'link' ? 'Link to a task' : 'Add as a subtask'
-      : step === 'place' ? 'Set the order' : 'New task';
+  const headerTitle = step === 'pick'
+    ? mode === 'link' ? 'Link to a task' : 'Add as a subtask'
+    : step === 'place' ? 'Set the order' : 'New task';
   const footer = renderFooter();
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.flex, { backgroundColor: palette.screen }]}>
       <View style={styles.header}>
         {step === 'place' ? null : (
-          <AppBackButton onPress={hasSource && step !== 'choice' ? () => setStep('choice') : undefined} />
+          <AppBackButton onPress={step === 'pick' ? () => setStep('create') : undefined} />
         )}
         <AppHeaderTitle>{headerTitle}</AppHeaderTitle>
         {step === 'place' && placement ? (
@@ -604,7 +592,6 @@ export default function CreateTaskScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
-        {step === 'choice' ? renderChoice() : null}
         {step === 'pick' ? renderPick() : null}
         {step === 'create' ? renderCreate() : null}
         {step === 'place' ? renderPlace() : null}
@@ -689,9 +676,8 @@ const styles = StyleSheet.create({
   footer: { gap: 12, alignItems: 'stretch', paddingHorizontal: 16, paddingTop: 12 },
   footerNote: { fontSize: 14, textAlign: 'center' },
 
-  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14 },
-  choiceTitle: { fontSize: 16, fontWeight: '600' },
-  choiceBody: { fontSize: 14, lineHeight: 19, marginTop: 2 },
+  source: { fontSize: 14, lineHeight: 20, marginBottom: 12, paddingHorizontal: 4 },
+  attachLinks: { gap: 12, marginTop: 16, paddingHorizontal: 4 },
 
   search: { minHeight: 46, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, marginBottom: 12 },
   pickRow: { paddingHorizontal: 14 },

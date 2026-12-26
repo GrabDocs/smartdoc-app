@@ -89,16 +89,6 @@ interface UserProfile {
   pendingEmailChange?: { newEmail: string; requestedAt?: string } | null;
 }
 
-interface DeviceFingerprint {
-  deviceId: string;
-  deviceName: string;
-  platform: string;
-  osVersion: string;
-  appVersion: string;
-  installationId: string;
-  createdAt: string;
-}
-
 export default function SettingsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -111,6 +101,7 @@ export default function SettingsScreen() {
   const { user, logout } = useEnhanced2FAAuth();
   const { theme, setTheme } = useTheme();
   const colors = useThemeColors();
+  const accent = colors.isDark ? '#60A5FA' : '#2563EB';
   const { scale, setScale } = useDisplayScale();
   const {
     preferences,
@@ -147,7 +138,6 @@ export default function SettingsScreen() {
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   /** False for SSO accounts — biometric quick-login needs username/password enrollment. */
   const [passwordBiometricSupported, setPasswordBiometricSupported] = useState(true);
-  const [deviceInfo, setDeviceInfo] = useState<DeviceFingerprint | null>(null);
   const [defaultHomeWebPath, setDefaultHomeWebPath] = useState<WebDefaultHomePath>(
     normalizeWebDefaultHomePath(MOBILE_MAIN_HOME_WEB_ALIAS),
   );
@@ -464,13 +454,11 @@ export default function SettingsScreen() {
         /* keep previous / fallback label */
       }
 
-      const [biometricConfig, info, userPrefs] = await Promise.all([
+      const [biometricConfig, userPrefs] = await Promise.all([
         deviceSecurityService.initializeBiometrics(),
-        deviceSecurityService.getDeviceFingerprint(),
         deviceSecurityService.getUserPreferences(),
       ]);
       setBiometricAvailable(biometricConfig.enabled);
-      setDeviceInfo(info);
 
       // SSO accounts cannot enroll biometric quick-login (requires username/password).
       const ssoBlocksBiometric =
@@ -1123,26 +1111,6 @@ export default function SettingsScreen() {
     }
   };
 
-  const StatusIndicator = ({ status }: { status: 'implemented' | 'partial' | 'placeholder' }) => {
-    const colors = {
-      implemented: '#34C759',
-      partial: '#FF9500', 
-      placeholder: '#8E8E93'
-    };
-    
-    const symbols = {
-      implemented: '✓',
-      partial: '◐',
-      placeholder: '○'
-    };
-
-    return (
-      <View style={[dynamicStyles.statusIndicator, { backgroundColor: colors[status] }]}>
-        <Text style={dynamicStyles.statusText}>{symbols[status]}</Text>
-      </View>
-    );
-  };
-
   const EnhancedSettingItem = ({
     icon,
     title,
@@ -1176,10 +1144,7 @@ export default function SettingsScreen() {
           <Ionicons name={icon as any} size={20} color={isDisabled ? colors.textLight : colors.textSecondary} />
       </View>
       <View style={dynamicStyles.settingContent}>
-          <View style={dynamicStyles.settingTitleRow}>
-            <Text style={[dynamicStyles.settingTitle, isDisabled && dynamicStyles.disabledText]}>{title}</Text>
-            <StatusIndicator status={status} />
-          </View>
+          <Text style={[dynamicStyles.settingTitle, isDisabled && dynamicStyles.disabledText]}>{title}</Text>
           {subtitle && (
             <Text style={[dynamicStyles.settingSubtitle, isDisabled && dynamicStyles.disabledText]}>{subtitle}</Text>
           )}
@@ -1244,7 +1209,7 @@ export default function SettingsScreen() {
       width: 56,
       height: 56,
       borderRadius: 28,
-      backgroundColor: '#007AFF',
+      backgroundColor: '#2563EB',
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: 16,
@@ -1377,7 +1342,7 @@ export default function SettingsScreen() {
     },
     linkAction: {
       fontSize: scaledFontSize(14),
-      color: '#007AFF',
+      color: accent,
       fontWeight: '500',
       marginTop: 4,
     },
@@ -1390,7 +1355,7 @@ export default function SettingsScreen() {
     },
     profilePrimaryButton: {
       marginTop: 8,
-      backgroundColor: '#007AFF',
+      backgroundColor: '#2563EB',
       borderRadius: 10,
       paddingVertical: 12,
       alignItems: 'center',
@@ -1433,13 +1398,13 @@ export default function SettingsScreen() {
     },
     pendingEmailCancel: {
       fontSize: scaledFontSize(13),
-      color: '#007AFF',
+      color: accent,
       fontWeight: '500',
       textDecorationLine: 'underline',
     },
     settingValue: {
       fontSize: 14,
-      color: '#007AFF',
+      color: accent,
       fontWeight: '500',
     },
     dangerText: {
@@ -1479,7 +1444,7 @@ export default function SettingsScreen() {
     },
     testButtonText: {
       fontSize: 14,
-      color: '#007AFF',
+      color: accent,
       fontWeight: '500',
       marginLeft: 12,
     },
@@ -1495,7 +1460,7 @@ export default function SettingsScreen() {
     },
     actionButtonText: {
       fontSize: 14,
-      color: '#007AFF',
+      color: accent,
       fontWeight: '500',
       marginLeft: 12,
     },
@@ -1598,8 +1563,8 @@ export default function SettingsScreen() {
       minHeight: 76,
     },
     themeOptionActive: {
-      backgroundColor: '#e3f2fd',
-      borderColor: '#007AFF',
+      backgroundColor: colors.isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF',
+      borderColor: accent,
       borderWidth: 2,
     },
     themeIcon: {
@@ -1621,7 +1586,7 @@ export default function SettingsScreen() {
       textAlign: 'center',
     },
     themeOptionTextActive: {
-      color: '#007AFF',
+      color: accent,
       fontWeight: '600',
     },
     modalOverlay: modalScrimOverlayStyle(colors.isDark, {
@@ -1695,8 +1660,8 @@ export default function SettingsScreen() {
       borderColor: colors.border,
     },
     scaleButtonActive: {
-      backgroundColor: '#e3f2fd',
-      borderColor: '#007AFF',
+      backgroundColor: colors.isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF',
+      borderColor: accent,
     },
     scaleButtonDot: {
       width: 8,
@@ -1788,7 +1753,7 @@ export default function SettingsScreen() {
     },
     chooseAppsShowAllText: {
       fontSize: scaledFontSize(15),
-      color: '#007AFF',
+      color: accent,
       fontWeight: '600' as const,
       textAlign: 'center' as const,
     },
@@ -1798,13 +1763,13 @@ export default function SettingsScreen() {
       fontWeight: '600' as const,
       textAlign: 'center' as const,
     },
-  }), [colors, scaledFontSize]);
+  }), [accent, colors, scaledFontSize]);
 
   if (loading) {
     return (
       <SafeAreaView style={dynamicStyles.container}>
         <View style={dynamicStyles.loadingContainer}>
-          <ActivityIndicator size="large" color="#007AFF" />
+          <ActivityIndicator size="large" color={accent} />
           <Text style={dynamicStyles.loadingText}>Loading settings...</Text>
         </View>
       </SafeAreaView>
@@ -2263,54 +2228,7 @@ export default function SettingsScreen() {
             feature="security.remember_2fa"
           />
 
-          {/* Test Biometric Authentication - HIDDEN */}
-          {/* {biometricAvailable && (
-            <TouchableOpacity 
-              style={dynamicStyles.testButton} 
-              onPress={async () => {
-                try {
-                  const result = await deviceSecurityService.authenticateWithBiometrics('Test biometric authentication');
-                  if (result.success) {
-                    Alert.alert('Success', 'Biometric authentication successful!');
-                  }
-                } catch (error) {
-                  Alert.alert('Error', error.message || 'Biometric authentication failed');
-                }
-              }}
-            >
-              <View style={dynamicStyles.settingIcon}>
-                <Ionicons name="finger-print" size={20} color="#007AFF" />
-              </View>
-              <Text style={dynamicStyles.testButtonText}>Test Biometric Authentication</Text>
-            </TouchableOpacity>
-          )} */}
-
-          <FeedbackTouchable 
-            style={dynamicStyles.actionButton} 
-            onPress={async () => {
-              try {
-                const score = await deviceSecurityService.calculateRiskScore();
-                Alert.alert(
-                  'Current Risk Score',
-                  `Your current risk score is ${score}/100\n\n` +
-                  `0-30: Low Risk (Trusted)\n` +
-                  `31-60: Medium Risk (2FA Required)\n` +
-                  `61-100: High Risk (Full Verification)`
-                );
-              } catch (error) {
-                Alert.alert('Error', 'Failed to calculate risk score');
-              }
-            }}
-            replaceWithSpinner={false}
-            spinnerColor="#007AFF"
-          >
-            <View style={dynamicStyles.settingIcon}>
-              <Ionicons name="analytics" size={20} color="#007AFF" />
-            </View>
-            <Text style={dynamicStyles.actionButtonText}>Check Security Risk Score</Text>
-          </FeedbackTouchable>
-
-          <FeedbackTouchable 
+          <FeedbackTouchable
             style={dynamicStyles.actionButton} 
             onPress={async () => {
               try {
@@ -2344,13 +2262,11 @@ export default function SettingsScreen() {
                 }
                 
                 const deviceList = devices.map((device: any) => {
-                  const deviceId = String(device.deviceId || device.id || 'Unknown');
-                  const deviceName = device.deviceName || device.name || device.device_name || 'Unknown Device';
+                  const deviceName = device.deviceName || device.name || device.device_name || 'Unknown device';
                   const lastUsed = device.lastUsed || device.last_used || device.last_used_at || device.updated_at;
-                  const isActive = device.isActive !== undefined ? device.isActive : (device.is_active !== undefined ? device.is_active : true);
                   const isCurrent = !!(device.isCurrent || device.is_current);
-                  
-                  return `• ${deviceName}${isCurrent ? ' (This device)' : ''}\n  ID: ${deviceId.length > 12 ? deviceId.substring(0, 12) + '...' : deviceId}\n  Last used: ${lastUsed ? new Date(lastUsed).toLocaleDateString() : 'Never'}\n  ${isActive ? '✅ Active' : '❌ Inactive'}`;
+
+                  return `${deviceName}${isCurrent ? ' (this device)' : ''}\nLast used ${lastUsed ? new Date(lastUsed).toLocaleDateString() : 'never'}`;
                 }).join('\n\n');
                 
                 Alert.alert(
@@ -2376,10 +2292,10 @@ export default function SettingsScreen() {
               }
             }}
             replaceWithSpinner={false}
-            spinnerColor="#007AFF"
+            spinnerColor={accent}
           >
             <View style={dynamicStyles.settingIcon}>
-              <Ionicons name="phone-portrait" size={20} color="#007AFF" />
+              <Ionicons name="phone-portrait" size={20} color={accent} />
             </View>
             <Text style={dynamicStyles.actionButtonText}>View Registered Devices</Text>
           </FeedbackTouchable>
@@ -2436,15 +2352,6 @@ export default function SettingsScreen() {
             <Text style={dynamicStyles.dangerButtonText}>Clear All Device Trust</Text>
           </FeedbackTouchable>
 
-          {deviceInfo && (
-            <View style={dynamicStyles.deviceInfoSection}>
-              <Text style={dynamicStyles.deviceInfoTitle}>Device Information</Text>
-              <Text style={dynamicStyles.deviceInfoText}>Device ID: {deviceInfo.deviceId.substring(0, 12)}...</Text>
-              <Text style={dynamicStyles.deviceInfoText}>Platform: {deviceInfo.platform}</Text>
-              <Text style={dynamicStyles.deviceInfoText}>OS Version: {deviceInfo.osVersion}</Text>
-              <Text style={dynamicStyles.deviceInfoText}>App Version: {deviceInfo.appVersion}</Text>
-            </View>
-          )}
         </CollapsibleSection>
 
         {/* File Management Section - HIDDEN */}
@@ -2556,7 +2463,7 @@ export default function SettingsScreen() {
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 {defaultHomeSaving ? (
-                  <ActivityIndicator size="small" color="#007AFF" />
+                  <ActivityIndicator size="small" color={accent} />
                 ) : (
                   <>
                     <Text style={[dynamicStyles.settingValue, { marginRight: 4 }]} numberOfLines={1}>
@@ -2584,7 +2491,7 @@ export default function SettingsScreen() {
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 {visibleAppsSaving ? (
-                  <ActivityIndicator size="small" color="#007AFF" />
+                  <ActivityIndicator size="small" color={accent} />
                 ) : (
                   <>
                     <Text style={[dynamicStyles.settingValue, { marginRight: 4 }]} numberOfLines={1}>
@@ -2619,7 +2526,7 @@ export default function SettingsScreen() {
                   style={[dynamicStyles.scaleButton, scale === MIN_SCALE && dynamicStyles.scaleButtonActive]}
                   onPress={() => setScale(MIN_SCALE)}
                 >
-                  <Ionicons name="remove-outline" size={18} color={scale === MIN_SCALE ? '#007AFF' : colors.textSecondary} />
+                  <Ionicons name="remove-outline" size={18} color={scale === MIN_SCALE ? accent : colors.textSecondary} />
                 </TouchableOpacity>
                 {[0.9, 1.0, 1.1, 1.2, 1.3, 1.4, MAX_SCALE].map((value) => (
                   <TouchableOpacity
@@ -2634,7 +2541,7 @@ export default function SettingsScreen() {
                     <View style={[
                       dynamicStyles.scaleButtonDot,
                       scale === value || Math.abs(scale - value) < 0.05
-                        ? { backgroundColor: '#007AFF' }
+                        ? { backgroundColor: accent }
                         : { backgroundColor: colors.border }
                     ]} />
                   </TouchableOpacity>
@@ -2643,7 +2550,7 @@ export default function SettingsScreen() {
                   style={[dynamicStyles.scaleButton, scale === MAX_SCALE && dynamicStyles.scaleButtonActive]}
                   onPress={() => setScale(MAX_SCALE)}
                 >
-                  <Ionicons name="add-outline" size={18} color={scale === MAX_SCALE ? '#007AFF' : colors.textSecondary} />
+                  <Ionicons name="add-outline" size={18} color={scale === MAX_SCALE ? accent : colors.textSecondary} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -3063,11 +2970,11 @@ export default function SettingsScreen() {
                   disabled={defaultHomeSaving}
                   loading={defaultHomeSaving}
                   replaceWithSpinner={false}
-                  spinnerColor="#007AFF"
+                  spinnerColor={accent}
                 >
                   <Text style={dynamicStyles.defaultHomeOptionLabel}>{opt.label}</Text>
                   {(defaultHomeWebPath || MOBILE_MAIN_HOME_WEB_ALIAS) === opt.webPath ? (
-                    <Ionicons name="checkmark-circle" size={22} color="#007AFF" />
+                    <Ionicons name="checkmark-circle" size={22} color={accent} />
                   ) : (
                     <Ionicons name="ellipse-outline" size={22} color={colors.border} />
                   )}
@@ -3082,7 +2989,7 @@ export default function SettingsScreen() {
             </TouchableOpacity>
             {defaultHomeSaving && (
               <View style={{ alignItems: 'center', marginTop: 12 }}>
-                <ActivityIndicator color="#007AFF" />
+                <ActivityIndicator color={accent} />
               </View>
             )}
           </TouchableOpacity>
