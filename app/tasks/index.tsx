@@ -16,7 +16,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import { Card, EmptyState, SectionHeader, TASK_ACCENT, useTaskPalette, type TaskPalette } from '../../components/tasks/taskUi';
 import {
   chooseConditionClient,
   confirmCondition,
@@ -48,72 +48,6 @@ const TABS: { key: Tab; label: string }[] = [
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-const ACCENT = '#7C3AED';
-
-function usePalette() {
-  const colors = useThemeColors();
-  return useMemo(
-    () => ({
-      text: colors.text,
-      muted: colors.textSecondary,
-      border: colors.border,
-      card: colors.card,
-      screen: colors.isDark ? colors.background : colors.surface,
-      track: colors.isDark ? colors.surface : '#ECEDF0',
-      segment: colors.isDark ? '#48484A' : '#FFFFFF',
-      // Lighter tints in dark mode keep small text readable.
-      accent: colors.isDark ? '#A78BFA' : ACCENT,
-      danger: colors.isDark ? '#F87171' : '#DC2626',
-      warning: colors.isDark ? '#FBBF24' : '#B45309',
-    }),
-    [colors],
-  );
-}
-
-type Palette = ReturnType<typeof usePalette>;
-
-function SectionHeader({ label, count, color, palette }: { label: string; count?: number; color?: string; palette: Palette }) {
-  return (
-    <View style={styles.sectionHeader}>
-      <Text accessibilityRole="header" style={[styles.sectionTitle, { color: color ?? palette.text }]}>{label}</Text>
-      {count != null ? <Text style={[styles.sectionCount, { color: palette.muted }]}>{count}</Text> : null}
-    </View>
-  );
-}
-
-function Card({ children, palette }: { children: React.ReactNode; palette: Palette }) {
-  return <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>{children}</View>;
-}
-
-function EmptyState({
-  icon,
-  title,
-  body,
-  actionLabel,
-  onAction,
-  palette,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  title: string;
-  body: string;
-  actionLabel?: string;
-  onAction?: () => void;
-  palette: Palette;
-}) {
-  return (
-    <View style={styles.empty}>
-      <Ionicons name={icon} size={36} color={palette.muted} />
-      <Text style={[styles.emptyTitle, { color: palette.text }]}>{title}</Text>
-      <Text style={[styles.emptyBody, { color: palette.muted }]}>{body}</Text>
-      {actionLabel && onAction ? (
-        <TouchableOpacity onPress={onAction} accessibilityRole="button" style={styles.primaryButton}>
-          <Text style={styles.primaryButtonText}>{actionLabel}</Text>
-        </TouchableOpacity>
-      ) : null}
-    </View>
-  );
-}
-
 function TaskRow({
   task,
   first,
@@ -127,7 +61,7 @@ function TaskRow({
   first: boolean;
   busy: boolean;
   timeZone: string;
-  palette: Palette;
+  palette: TaskPalette;
   onOpen: () => void;
   onToggle: () => void;
 }) {
@@ -187,7 +121,7 @@ function TaskRow({
 export default function TasksScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const palette = usePalette();
+  const palette = useTaskPalette();
   const [tab, setTab] = useState<Tab>('list');
   const [boards, setBoards] = useState<TaskBoardSummary[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -435,7 +369,7 @@ export default function TasksScreen() {
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${day.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}, ${count} ${count === 1 ? 'task' : 'tasks'}`}
                 >
-                  <View style={[styles.dayCircle, selected && { backgroundColor: ACCENT }]}>
+                  <View style={[styles.dayCircle, selected && { backgroundColor: TASK_ACCENT }]}>
                     <Text
                       maxFontSizeMultiplier={1.3}
                       style={[
@@ -503,7 +437,7 @@ export default function TasksScreen() {
               accessibilityRole="button"
               style={[styles.boardRow, index > 0 && divider]}
             >
-              <View style={[styles.boardSwatch, { backgroundColor: board.color || ACCENT }]} />
+              <View style={[styles.boardSwatch, { backgroundColor: board.color || TASK_ACCENT }]} />
               <View style={styles.flex}>
                 <Text numberOfLines={1} style={[styles.rowTitle, { color: palette.text }]}>{board.name}</Text>
                 <Text style={[styles.meta, { color: palette.muted }]}>
@@ -575,7 +509,7 @@ export default function TasksScreen() {
         style={styles.flex}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[ACCENT]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[TASK_ACCENT]} />}
         contentContainerStyle={[styles.content, { paddingBottom: persistentBottomNavContentPad(insets.bottom) }]}
       >
         {renderContent()}
@@ -594,10 +528,6 @@ const styles = StyleSheet.create({
   loading: { marginTop: 48 },
 
   section: { marginBottom: 24 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 8, paddingHorizontal: 4 },
-  sectionTitle: { fontSize: 16, fontWeight: '700' },
-  sectionCount: { fontSize: 14, fontWeight: '500' },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, overflow: 'hidden' },
 
   row: { flexDirection: 'row', alignItems: 'flex-start' },
   check: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
@@ -634,9 +564,4 @@ const styles = StyleSheet.create({
   boardRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
   boardSwatch: { width: 12, height: 12, borderRadius: 3 },
 
-  empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 24 },
-  emptyTitle: { fontSize: 17, fontWeight: '600', marginTop: 12, textAlign: 'center' },
-  emptyBody: { fontSize: 14, lineHeight: 20, marginTop: 4, textAlign: 'center' },
-  primaryButton: { backgroundColor: ACCENT, borderRadius: 10, minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, marginTop: 20 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
 });
