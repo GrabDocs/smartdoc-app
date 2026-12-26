@@ -175,6 +175,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   rail: {
+    alignSelf: 'stretch',
+    flexShrink: 0,
     borderRightWidth: StyleSheet.hairlineWidth,
     alignItems: 'stretch',
     justifyContent: 'flex-start',

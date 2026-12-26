@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiService as api } from '../../services/api';
+import UserAvatar from '../UserAvatar';
 
 export type MessageReceiptRecipient = {
   user_id: number;
@@ -67,11 +68,10 @@ function RecipientRow({
   const subtitle = formatReceiptTime(time);
   return (
     <View style={styles.row}>
-      <View style={[styles.avatar, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.avatarText, { color: colors.primary }]}>
-          {(item.display_name || '?').charAt(0).toUpperCase()}
-        </Text>
-      </View>
+      <UserAvatar
+        person={{ id: item.user_id, name: item.display_name, username: item.username }}
+        size={28}
+      />
       <View style={styles.rowBody}>
         <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
           {item.display_name || item.username || 'Unknown'}

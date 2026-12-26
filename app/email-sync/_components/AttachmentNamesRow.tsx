@@ -8,6 +8,7 @@ export type AttachPreview = {
   filename?: string | null;
   file_id?: number | null;
   import_status?: string | null;
+  risk_verdict?: string | null;
 };
 
 export function AttachmentNamesRow({

@@ -48,6 +48,8 @@ import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavIn
 import { AttachmentNamesRow } from './_components/AttachmentNamesRow';
 import { confirmCloseMailboxThread } from './_components/confirmCloseThread';
 import { formatEmailWhen, formatWaitingAge, threadStatusDotColor } from './_components/emailFormat';
+import UserAvatar from '../../components/UserAvatar';
+import { personFromEmailHeader } from '../../utils/userAvatar';
 import { openEmailInboxOAuth } from './_components/emailOAuth';
 import {
     emailSyncCacheCanSend,
@@ -541,13 +543,7 @@ export default function EmailInboxScreen() {
           paddingHorizontal: 16,
           paddingVertical: 12,
           backgroundColor: colors.background,
-        },
-        statusDot: {
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          marginTop: 7,
-          marginRight: 10,
+          borderLeftWidth: 3,
         },
         check: {
           width: 22,
@@ -698,7 +694,11 @@ export default function EmailInboxScreen() {
         }
       >
         <TouchableOpacity
-          style={[styles.row, on && { backgroundColor: colors.isDark ? '#1e3a5f33' : '#E8F1FF' }]}
+          style={[
+            styles.row,
+            { borderLeftColor: threadStatusDotColor(item) },
+            on && { backgroundColor: colors.isDark ? '#1e3a5f33' : '#E8F1FF' },
+          ]}
           onPress={() => openThread(item)}
           onLongPress={() => {
             if (filter === 'dismissed' || isDrafts) return;
@@ -711,9 +711,14 @@ export default function EmailInboxScreen() {
             <View style={[styles.check, on && { backgroundColor: '#007AFF' }]}>
               {on ? <Ionicons name="checkmark" size={14} color="#fff" /> : null}
             </View>
-          ) : (
-            <View style={[styles.statusDot, { backgroundColor: threadStatusDotColor(item) }]} />
-          )}
+          ) : null}
+          {!selectMode ? (
+            <UserAvatar
+              person={personFromEmailHeader((item.participants || []).filter(Boolean)[0] || '')}
+              size={36}
+              style={{ marginRight: 10 }}
+            />
+          ) : null}
           <View style={styles.body}>
             <View style={styles.top}>
               <Text style={styles.subject} numberOfLines={1}>
@@ -957,7 +962,7 @@ export default function EmailInboxScreen() {
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ItemSeparatorComponent={() => (
-            <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 34 }} />
+            <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 78 }} />
           )}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>

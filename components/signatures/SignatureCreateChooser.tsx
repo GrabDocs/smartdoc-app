@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import MinimizableBottomSheet from '../MinimizableBottomSheet';
@@ -23,12 +24,15 @@ export default function SignatureCreateChooser({
 }: Props) {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
-  // Sheet sits above the tab bar (z-index); only need home-indicator padding so it sits lower.
+  // Presented in a root Modal above PersistentBottomNavigation — only home-indicator pad.
   const bottomPad = Math.max(insets.bottom, 12);
 
   const styles = useMemo(
     () =>
       StyleSheet.create({
+        host: {
+          flex: 1,
+        },
         body: {
           paddingHorizontal: 20,
           paddingBottom: 4,
@@ -74,62 +78,76 @@ export default function SignatureCreateChooser({
     [colors]
   );
 
+  if (!visible) return null;
+
   return (
-    <MinimizableBottomSheet
-      visible={visible}
-      onClose={onClose}
-      expandNonce={expandNonce}
-      title="Create"
-      fitContent
-      minimizable={false}
-      heightRatio={0.55}
-      paddingBottom={bottomPad}
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={onClose}
     >
-      <View style={styles.body}>
-        <Text style={styles.subtitle}>Choose how you want to work with a document</Text>
-
-        <TouchableOpacity
-          style={styles.option}
-          onPress={() => {
-            onClose();
-            onPrepare();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Prepare for Signature"
+      <GestureHandlerRootView style={styles.host}>
+        <MinimizableBottomSheet
+          visible={visible}
+          onClose={onClose}
+          expandNonce={expandNonce}
+          title="Create"
+          fitContent
+          minimizable={false}
+          heightRatio={0.55}
+          paddingBottom={bottomPad}
         >
-          <View style={[styles.optionIcon, { backgroundColor: `${colors.primary}18` }]}>
-            <Ionicons name="people-outline" size={24} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.optionTitle}>Prepare for Signature</Text>
-            <Text style={styles.optionDesc}>
-              Upload a document, place fields, and send it to others to sign.
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
-        </TouchableOpacity>
+          <View style={styles.body}>
+            <Text style={styles.subtitle}>Choose how you want to work with a document</Text>
 
-        <TouchableOpacity
-          style={[styles.option, styles.optionLast]}
-          onPress={() => {
-            onClose();
-            onFill();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Fill a document"
-        >
-          <View style={[styles.optionIcon, { backgroundColor: '#EDE9FE' }]}>
-            <Ionicons name="create-outline" size={24} color="#6D28D9" />
+            <TouchableOpacity
+              style={styles.option}
+              onPress={() => {
+                onClose();
+                onPrepare();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Prepare for Signature"
+            >
+              <View style={[styles.optionIcon, { backgroundColor: `${colors.primary}18` }]}>
+                <Ionicons name="people-outline" size={24} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionTitle}>Prepare for Signature</Text>
+                <Text style={styles.optionDesc}>
+                  Upload a document, place fields, and send it to others to sign.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.option, styles.optionLast]}
+              onPress={() => {
+                onClose();
+                onFill();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Fill a document"
+            >
+              <View style={[styles.optionIcon, { backgroundColor: '#EDE9FE' }]}>
+                <Ionicons name="create-outline" size={24} color="#6D28D9" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionTitle}>Fill a document</Text>
+                <Text style={styles.optionDesc}>
+                  Complete a PDF yourself — add signature, initials, text, or checkboxes.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.optionTitle}>Fill a document</Text>
-            <Text style={styles.optionDesc}>
-              Complete a PDF yourself — add signature, initials, text, or checkboxes.
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
-        </TouchableOpacity>
-      </View>
-    </MinimizableBottomSheet>
+        </MinimizableBottomSheet>
+      </GestureHandlerRootView>
+    </Modal>
   );
 }

@@ -1,23 +1,11 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import UserAvatar from '../../../components/UserAvatar';
 
 export type AccountContact = {
   email: string;
   name?: string;
 };
-
-const AVATAR_COLORS = ['#e85d4c', '#3b6fd8', '#1f8a8a', '#1f7a4d', '#5f6b7a', '#8d6e63', '#7c5cbf'];
-
-function avatarColor(email: string): string {
-  let hash = 0;
-  for (let i = 0; i < email.length; i += 1) hash = (hash + email.charCodeAt(i) * (i + 1)) % AVATAR_COLORS.length;
-  return AVATAR_COLORS[hash];
-}
-
-function initial(contact: AccountContact): string {
-  const source = (contact.name || contact.email || '?').trim();
-  return (source[0] || '?').toUpperCase();
-}
 
 export function emailsFromAddressText(value: string): string[] {
   const seen = new Set<string>();
@@ -202,18 +190,7 @@ export function RecipientAddressField({
                 onPress={() => choose(contact)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 8 }}
               >
-                <View
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 16,
-                    backgroundColor: avatarColor(contact.email),
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>{initial(contact)}</Text>
-                </View>
+                <UserAvatar person={{ name: contact.name, email: contact.email }} size={32} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: textColor, fontSize: 14, fontWeight: '600' }} numberOfLines={1}>{title}</Text>
                   <Text style={{ color: secondaryColor, fontSize: 12 }} numberOfLines={1}>{contact.email}</Text>

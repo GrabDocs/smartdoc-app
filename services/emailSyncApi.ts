@@ -87,7 +87,13 @@ export type EmailThread = {
   surface_reason?: string | null;
   provider_thread_id?: string | null;
   attachment_names?: string[];
-  attachments?: { id: number; filename?: string | null; file_id?: number | null; import_status?: string | null }[];
+  attachments?: {
+    id: number;
+    filename?: string | null;
+    file_id?: number | null;
+    import_status?: string | null;
+    risk_verdict?: string | null;
+  }[];
   draft_preview?: {
     id: number;
     subject?: string | null;
@@ -115,7 +121,13 @@ export type EmailMessage = {
   body_html?: string | null;
   subject?: string | null;
   provider_received_at?: string | null;
-  attachments?: { id: number; filename?: string | null; file_id?: number | null; import_status?: string | null }[];
+  attachments?: {
+    id: number;
+    filename?: string | null;
+    file_id?: number | null;
+    import_status?: string | null;
+    risk_verdict?: string | null;
+  }[];
 };
 
 export type EmailDraft = {
@@ -539,16 +551,37 @@ export async function downloadMessageAttachment(
   const result = await FileSystem.downloadAsync(url, uri, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
+  const readDownloadError = async (fallback: string) => {
+    try {
+      const raw = await FileSystem.readAsStringAsync(uri);
+      const parsed = JSON.parse(raw);
+      const message = String(parsed?.error || fallback);
+      const verdict = String(parsed?.risk_verdict || '').toLowerCase();
+      if (
+        result.status === 423
+        || verdict === 'unscanned'
+        || /pending security|security check in progress|security verification/i.test(message)
+      ) {
+        return 'This attachment is pending security review.';
+      }
+      return message;
+    } catch {
+      if (result.status === 423) return 'This attachment is pending security review.';
+      return fallback;
+    }
+  };
   if (result.status < 200 || result.status >= 300) {
+    const message = await readDownloadError('Could not load attachment');
     await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-    throw new Error('Could not load attachment');
+    throw new Error(message);
   }
   const mime = (result.headers?.['Content-Type'] || result.headers?.['content-type'] || 'application/octet-stream')
     .split(';')[0]
     .trim();
   if (mime.includes('application/json')) {
+    const message = await readDownloadError('Could not load attachment');
     await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-    throw new Error('Could not load attachment');
+    throw new Error(message);
   }
   return { uri: result.uri, mime, filename };
 }

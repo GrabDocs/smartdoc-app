@@ -5,6 +5,7 @@ import { Alert, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
+import UserAvatar from '../../components/UserAvatar';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import {
   addComment,
@@ -39,6 +40,28 @@ import { taskLinkHref } from '../../utils/taskLinkHref';
 
 const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'] as const;
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function commentHasMention(text: string, name: string) {
+  return new RegExp(`(^|[^\\w@])@${escapeRegExp(name)}(?=$|[^\\w])`).test(text);
+}
+
+function removeMentionToken(text: string, name: string) {
+  return text.replace(new RegExp(`(^|[^\\w@])@${escapeRegExp(name)}(?=$|[^\\w])`, 'g'), '$1').replace(/ {2,}/g, ' ');
+}
+
+function activeMentionQuery(text: string, caret: number): { start: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const at = before.lastIndexOf('@');
+  if (at < 0) return null;
+  if (at > 0 && !/[\s([{]/.test(before[at - 1])) return null;
+  const query = before.slice(at + 1);
+  if (query.includes('\n') || query.includes('@') || /\s$/.test(query) || query.length > 60) return null;
+  return { start: at, query };
+}
+
 const KINDS = [
   ['manual', 'Manual item'],
   ['email_received', 'Email arrives'],
@@ -66,6 +89,7 @@ export default function TaskDetailScreen() {
   const [completion, setCompletion] = useState<'auto' | 'confirm' | 'manual'>('confirm');
   const [editing, setEditing] = useState<TaskCondition | null>(null);
   const [comment, setComment] = useState('');
+  const [commentCaret, setCommentCaret] = useState(0);
   const [activity, setActivity] = useState<TaskActivity[]>([]);
   const [people, setPeople] = useState<TaskPerson[]>([]);
   const [mentions, setMentions] = useState<number[]>([]);
@@ -289,9 +313,15 @@ export default function TaskDetailScreen() {
                 const next = selected ? ids.filter((id) => id !== person.id) : [...ids, person.id];
                 void updateTask(task.id, { assignee_ids: next }).then(setTask);
               }}
-              style={{ paddingVertical: 6 }}
+              style={{ paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}
             >
-              <Text style={{ color: selected ? '#7C3AED' : colors.text }}>{person.name}</Text>
+              <UserAvatar person={person} size={36} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: selected ? '#7C3AED' : colors.text, fontWeight: '600' }}>{person.name}</Text>
+                {person.email ? (
+                  <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>{person.email}</Text>
+                ) : null}
+              </View>
             </TouchableOpacity>
           );
         })}
@@ -408,7 +438,58 @@ export default function TaskDetailScreen() {
         {activity.filter((row) => row.kind === 'comment' && !row.deleted).map((row) => (
           <Text key={row.id} style={{ color: colors.text, marginTop: 6 }}>{row.user?.name ? `${row.user.name}: ` : ''}{row.body}</Text>
         ))}
-        <TextInput value={comment} onChangeText={setComment} placeholder="Write an update" placeholderTextColor={colors.textSecondary} style={field} />
+        <TextInput
+          value={comment}
+          onChangeText={(value) => {
+            const delta = value.length - comment.length;
+            setComment(value);
+            setCommentCaret((caret) => Math.max(0, Math.min(value.length, caret + delta)));
+            setMentions((ids) => ids.filter((id) => {
+              const name = people.find((person) => person.id === id)?.name;
+              return !name || commentHasMention(value, name);
+            }));
+          }}
+          onSelectionChange={(event) => setCommentCaret(event.nativeEvent.selection.start)}
+          placeholder="Write an update. Type @ to mention someone"
+          placeholderTextColor={colors.textSecondary}
+          style={field}
+        />
+        {(() => {
+          const query = activeMentionQuery(comment, commentCaret);
+          if (!query) return null;
+          const q = query.query.trim().toLowerCase();
+          const matches = people.filter((person) => !q || person.name.toLowerCase().includes(q) || (person.email || '').toLowerCase().includes(q)).slice(0, 8);
+          return (
+            <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8, marginBottom: 10 }}>
+              {matches.length === 0 ? (
+                <Text style={{ color: colors.textSecondary, padding: 10 }}>No people found</Text>
+              ) : matches.map((person) => (
+                <TouchableOpacity
+                  key={person.id}
+                  onPress={() => {
+                    const caret = commentCaret || comment.length;
+                    const before = comment.slice(0, query.start);
+                    const after = comment.slice(caret);
+                    const insertion = `@${person.name} `;
+                    const next = `${before}${insertion}${after}`;
+                    setComment(next);
+                    setCommentCaret(before.length + insertion.length);
+                    setMentions((ids) => (ids.includes(person.id) ? ids : [...ids, person.id]));
+                  }}
+                  style={{ padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                >
+                  <UserAvatar person={person} size={32} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600' }}>{person.name}</Text>
+                    {person.email ? (
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>{person.email}</Text>
+                    ) : null}
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          );
+        })()}
         <Text style={{ color: colors.textSecondary, marginBottom: 6 }}>Mention</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
           {people.map((person) => {
@@ -416,7 +497,15 @@ export default function TaskDetailScreen() {
             return (
               <TouchableOpacity
                 key={person.id}
-                onPress={() => setMentions((current) => (selected ? current.filter((id) => id !== person.id) : [...current, person.id]))}
+                onPress={() => {
+                  if (selected) {
+                    setMentions((current) => current.filter((id) => id !== person.id));
+                    setComment((text) => removeMentionToken(text, person.name));
+                    return;
+                  }
+                  setMentions((current) => [...current, person.id]);
+                  setComment((text) => (commentHasMention(text, person.name) ? text : text.trimEnd() ? `${text.trimEnd()} @${person.name}` : `@${person.name}`));
+                }}
               >
                 <Text style={{ color: selected ? '#7C3AED' : colors.text }}>@{person.name}</Text>
               </TouchableOpacity>
@@ -428,6 +517,7 @@ export default function TaskDetailScreen() {
             if (!comment.trim() || !task) return;
             void addComment(task.id, comment.trim(), mentions).then(() => {
               setComment('');
+              setCommentCaret(0);
               setMentions([]);
               return load();
             });

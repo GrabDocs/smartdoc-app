@@ -89,6 +89,7 @@ export default function CalendarCreateChooser({
       animationType="fade"
       presentationStyle="overFullScreen"
       statusBarTranslucent
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
       <GestureHandlerRootView style={styles.host}>

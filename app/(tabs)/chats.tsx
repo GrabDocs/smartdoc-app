@@ -96,6 +96,9 @@ import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import ClientsButton from '../../components/clients/ClientsButton';
+import UserAvatar from '../../components/UserAvatar';
+import { chatAvatarPerson } from '../../utils/userAvatar';
+import { getReachParticipantDisplayName } from '../../utils/reachDisplayName';
 import {
   getClientsForItem,
   setItemClients,
@@ -224,6 +227,13 @@ interface ChatParticipant {
   id: number;
   username: string;
   email: string;
+  firstName?: string;
+  lastName?: string;
+  first_name?: string;
+  last_name?: string;
+  name?: string;
+  user?: ChatParticipant | null;
+  user_id?: number | null;
 }
 
 interface Chat {
@@ -2357,7 +2367,7 @@ export default function ChatsScreen() {
       ).map(user => ({
         type: 'user',
         id: user.id,
-        name: user.username,
+        name: getReachParticipantDisplayName(user) || user.username,
         subtitle: user.email,
         data: user
       }));
@@ -2406,7 +2416,7 @@ export default function ChatsScreen() {
         .map(user => ({
         type: 'user',
         id: user.id,
-        name: user.username,
+        name: getReachParticipantDisplayName(user) || user.username,
         subtitle: user.email,
         data: user
       }));
@@ -7838,9 +7848,17 @@ export default function ChatsScreen() {
               }
             }}
           >
-          <View style={[dynamicStyles.chatAvatar, { backgroundColor: `${color}20` }]}>
-            <Ionicons name={iconName} size={24} color={color} />
-          </View>
+          {isUserOrWorkspaceChat ? (
+            <UserAvatar
+              person={chatAvatarPerson(item, currentUserId)}
+              size={44}
+              style={{ marginRight: 10 }}
+            />
+          ) : (
+            <View style={[dynamicStyles.chatAvatar, { backgroundColor: `${color}20` }]}>
+              <Ionicons name={iconName} size={24} color={color} />
+            </View>
+          )}
           <View style={dynamicStyles.chatContent}>
             <View style={dynamicStyles.chatItemHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
@@ -8277,7 +8295,9 @@ export default function ChatsScreen() {
             role="listitem"
             accessibilityLabel={msgLabel}
           >
-            <View style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+              {item.sender ? <UserAvatar person={item.sender} size={28} /> : null}
+            <View style={{ flexDirection: 'column', alignItems: 'flex-start', flexShrink: 1 }}>
               <View style={[
                 dynamicStyles.messageBubble,
                 dynamicStyles.otherBubble
@@ -8295,6 +8315,7 @@ export default function ChatsScreen() {
                   showActions={false}
                 />
               )}
+            </View>
             </View>
           </View>
         );
@@ -8824,6 +8845,9 @@ export default function ChatsScreen() {
                         onPress={() => selectMention(item)}
                         activeOpacity={0.7}
                       >
+                        {item.type === 'user' ? (
+                          <UserAvatar person={item.data || item} size={32} style={{ marginRight: 12 }} />
+                        ) : (
                         <View style={[dynamicStyles.mentionDropdownIcon, { backgroundColor: `${getMentionColor(item.type)}20` }]}>
                           <Ionicons 
                             name={getMentionIcon(item.type) as keyof typeof Ionicons.glyphMap} 
@@ -8831,6 +8855,7 @@ export default function ChatsScreen() {
                             color={getMentionColor(item.type)} 
                           />
                         </View>
+                        )}
                         <View style={dynamicStyles.mentionDropdownContent}>
                           <Text style={dynamicStyles.mentionDropdownTitle}>
                             {item.type === 'file' ? truncateFilename(item.name) : item.name}
@@ -9291,9 +9316,9 @@ export default function ChatsScreen() {
                       style={[dynamicStyles.optionItem, selectedUser?.id === user.id && dynamicStyles.selectedOption]}
                       onPress={() => setSelectedUser(user)}
                     >
-                      <Ionicons name="person-circle" size={20} color="#FF3B30" />
+                      <UserAvatar person={user} size={32} />
                       <View style={{ flex: 1, marginLeft: 12 }}>
-                        <Text style={dynamicStyles.optionTitle}>{user.username}</Text>
+                        <Text style={dynamicStyles.optionTitle}>{getReachParticipantDisplayName(user) || user.username}</Text>
                         <Text style={dynamicStyles.optionSubtitle}>{user.email}</Text>
                       </View>
                       {selectedUser?.id === user.id && (

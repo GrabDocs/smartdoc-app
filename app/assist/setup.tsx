@@ -32,11 +32,15 @@ import {
 
 const LOOKBACKS = [
   { id: '1w', label: '1 week' },
-  { id: '1y', label: '1 year' },
-  { id: '5y', label: '5 years' },
-  { id: 'all', label: 'All history' },
+  { id: '30d', label: '30 days' },
   { id: 'custom', label: 'From' },
 ];
+
+function earliestLookbackDate(): Date {
+  const earliest = new Date();
+  earliest.setDate(earliest.getDate() - 30);
+  return earliest;
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -73,7 +77,7 @@ export default function AssistSetupScreen() {
   const [connections, setConnections] = useState<InboxConnection[]>([]);
   const [loadingConns, setLoadingConns] = useState(true);
   const [connectionId, setConnectionId] = useState<number | null>(null);
-  const [lookback, setLookback] = useState('1y');
+  const [lookback, setLookback] = useState('30d');
   const [fromAt, setFromAt] = useState<Date | null>(null);
   const [showIosFrom, setShowIosFrom] = useState(false);
   const [briefTime, setBriefTime] = useState('06:00');
@@ -86,7 +90,10 @@ export default function AssistSetupScreen() {
 
   const applySavedSettings = useCallback((saved: any) => {
     if (!saved) return;
-    if (saved.lookback_mode) setLookback(String(saved.lookback_mode));
+    if (saved.lookback_mode) {
+      const mode = String(saved.lookback_mode);
+      setLookback(mode === '1w' || mode === 'custom' ? mode : '30d');
+    }
     if (saved.brief_local_time) {
       const t = String(saved.brief_local_time);
       setBriefTime(t.length >= 5 ? t.slice(0, 5) : t);
@@ -94,7 +101,8 @@ export default function AssistSetupScreen() {
     if (saved.lookback_since) {
       const d = new Date(saved.lookback_since);
       if (!Number.isNaN(d.getTime())) {
-        setFromAt(d);
+        const earliest = earliestLookbackDate();
+        setFromAt(d < earliest ? earliest : d);
         // Custom From is authoritative when a stored timestamp exists.
         if (String(saved.lookback_mode || '') === 'custom') {
           setLookback('custom');
@@ -144,9 +152,10 @@ export default function AssistSetupScreen() {
       Alert.alert('Start date', 'Choose today or an earlier date.');
       return;
     }
+    const earliest = earliestLookbackDate();
     dirtyRef.current = true;
     setLookback('custom');
-    setFromAt(date);
+    setFromAt(date < earliest ? earliest : date);
   };
 
   const defaultFromAt = () => {
@@ -168,6 +177,7 @@ export default function AssistSetupScreen() {
         value: current,
         mode: 'date',
         maximumDate: new Date(),
+        minimumDate: earliestLookbackDate(),
         onChange: (event, date) => {
           if (event?.type !== 'set' || !date) return;
           DateTimePickerAndroid.open({
@@ -216,6 +226,10 @@ export default function AssistSetupScreen() {
     }
     if (lookback === 'custom' && !fromAt) {
       Alert.alert('Start date', 'Choose the date and time the archive should start from.');
+      return;
+    }
+    if (lookback === 'custom' && fromAt && fromAt < earliestLookbackDate()) {
+      Alert.alert('Start date', 'Start date cannot be more than 30 days ago.');
       return;
     }
     setSaving(true);
@@ -347,7 +361,7 @@ export default function AssistSetupScreen() {
         {lookback === 'custom' ? (
           <View style={{ marginTop: 8 }}>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              Uses your account timezone. Mail on or after this moment is imported.
+              Uses your account timezone. Mail on or after this moment is imported, and the start cannot be more than 30 days ago.
             </Text>
             {showIosFrom && Platform.OS === 'ios' ? (
               <View>
@@ -355,6 +369,7 @@ export default function AssistSetupScreen() {
                   value={fromAt || new Date()}
                   mode="datetime"
                   maximumDate={new Date()}
+                  minimumDate={earliestLookbackDate()}
                   onChange={(_event, date) => {
                     if (date) applyFrom(date);
                   }}

@@ -19,6 +19,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppHeaderIcon from '../../components/AppHeaderIcon';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
+import { AssistantIcon } from '../../components/AssistantIcon';
 import { SignatureIcon } from '../../components/SignatureIcon';
 import TabletContentFrame from '../../components/TabletContentFrame';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
@@ -788,7 +789,7 @@ function DashboardScreen() {
       { key: 'files', title: 'My Files', subtitle: 'Browse documents', icon: 'folder', color: '#0EA5E9', action: 'files' },
       { key: 'clients', title: 'My Clients', subtitle: 'Track client work', icon: 'people', color: '#0D9488', action: 'clients' },
       { key: 'tasks', title: 'Tasks', subtitle: 'Boards and follow-ups', icon: 'list-outline', color: '#7C3AED', action: 'tasks' },
-      { key: 'assist', title: 'Assist', subtitle: 'Daily brief & follow-ups', icon: 'briefcase', color: '#0284C7', action: 'assist' },
+      { key: 'assist', title: 'Assist', subtitle: 'Daily brief & follow-ups', icon: 'briefcase', iconElement: <AssistantIcon size={22} color="#fff" />, color: '#0284C7', action: 'assist' },
       { key: 'chatgd', title: 'ChatGD', subtitle: 'Ask a question', icon: 'chatbubbles', color: '#AF52DE', action: 'chatgd' },
       { key: 'intake', title: 'Intake', subtitle: 'Request documents', icon: 'checkbox-outline', color: '#14B8A6', action: 'intake' },
       { key: 'calendar', title: 'Calendar', subtitle: 'Schedule events', icon: 'calendar-outline', color: '#5856D6', action: 'calendar' },

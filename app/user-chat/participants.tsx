@@ -17,6 +17,7 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { apiService as api } from '../../services/api';
 import { extractLimitErrorData, limitErrorFromCaught } from '../../utils/limitErrorUtils';
 import { getReachParticipantDisplayName } from '../../utils/reachDisplayName';
+import UserAvatar from '../../components/UserAvatar';
 import { useAuth } from '../context/auth';
 
 import AppBackButton, { APP_BACK_BUTTON_SLOT } from '../../components/AppBackButton';
@@ -26,6 +27,9 @@ interface ChatParticipant {
   id: number;
   username: string;
   email: string;
+  firstName?: string;
+  lastName?: string;
+  name?: string;
 }
 
 export default function ChatParticipantsScreen() {
@@ -94,6 +98,9 @@ export default function ChatParticipantsScreen() {
               id: user.id || p.user_id || p.id,
               username: username,
               email: email,
+              firstName: user.firstName || user.first_name || undefined,
+              lastName: user.lastName || user.last_name || undefined,
+              name: user.name || undefined,
             };
           });
           
@@ -131,6 +138,9 @@ export default function ChatParticipantsScreen() {
             id: user.id || p.user_id || p.id,
             username: username,
             email: email,
+            firstName: user.firstName || user.first_name || undefined,
+            lastName: user.lastName || user.last_name || undefined,
+            name: user.name || undefined,
           };
         });
         
@@ -259,21 +269,11 @@ export default function ChatParticipantsScreen() {
   };
 
   const renderParticipant = ({ item }: { item: ChatParticipant }) => {
-    const username = item.username || item.email?.split('@')[0] || 'User';
-    const initials = username
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
+    const username = getReachParticipantDisplayName(item) || item.username || item.email?.split('@')[0] || 'User';
 
     return (
       <View style={[styles.participantItem, { borderBottomColor: colors.border }]}>
-        <View style={[styles.avatar, { backgroundColor: `${colors.primary}20` }]}>
-          <Text style={[styles.avatarText, { color: colors.primary }]}>
-            {initials}
-          </Text>
-        </View>
+        <UserAvatar person={item} size={40} />
         <View style={styles.participantInfo}>
           <Text style={[styles.participantName, { color: colors.text }]}>
             {username}

@@ -97,7 +97,6 @@ export function ProfileMenuPopover({ user, buttonStyle }: ProfileMenuPopoverProp
 
   const isDarkMode = resolvedTheme === 'dark';
   const initials = getUserInitials(user);
-
   const defaultHomeLabel = useMemo(() => {
     return defaultHomeOptions.find((o) => o.webPath === defaultHomeWebPath)?.label
       ?? DEFAULT_HOME_SCREEN_OPTIONS.find((o) => o.webPath === defaultHomeWebPath)?.label

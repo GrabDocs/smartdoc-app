@@ -65,11 +65,21 @@ import AppBackButton, { APP_BACK_BUTTON_SLOT } from '../components/AppBackButton
 import AppHeaderIcon from '../components/AppHeaderIcon';
 import AppHeaderTitle from '../components/AppHeaderTitle';
 import { truncateAppHeaderTitle } from '../utils/chatTitleDisplay';
+import UserAvatar from '../components/UserAvatar';
+import { chatAvatarPerson } from '../utils/userAvatar';
+import { getReachParticipantDisplayName } from '../utils/reachDisplayName';
 
 interface ChatParticipant {
   id: number;
   username: string;
   email: string;
+  firstName?: string;
+  lastName?: string;
+  first_name?: string;
+  last_name?: string;
+  name?: string;
+  user?: ChatParticipant | null;
+  user_id?: number | null;
 }
 
 interface Workspace {
@@ -2478,9 +2488,15 @@ export default function UserChatScreen() {
         accessibilityRole="listitem"
         accessibilityLabel={msgLabel}
       >
-        <View style={{ maxWidth: '75%' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', maxWidth: '82%', gap: 8 }}>
+          {!isOwnMessage && item.sender ? (
+            <UserAvatar person={item.sender} size={28} />
+          ) : null}
+        <View style={{ maxWidth: '100%', flexShrink: 1 }}>
           {!isOwnMessage && item.sender && (
-            <Text style={dynamicStyles.senderName}>{item.sender.username}</Text>
+            <Text style={dynamicStyles.senderName}>
+              {getReachParticipantDisplayName(item.sender) || item.sender.username}
+            </Text>
           )}
           <View
             style={[
@@ -2582,6 +2598,7 @@ export default function UserChatScreen() {
               </Text>
             )}
           </View>
+        </View>
         </View>
       </View>
     );
@@ -2728,6 +2745,7 @@ export default function UserChatScreen() {
               setSelectedRecipient(null);
               setNewMessage('');
               setAttachedFiles([]);
+              setReceiptSheetMessageId(null);
             } else {
               // If on chat list, go back to previous screen
               router.back();
@@ -2735,7 +2753,7 @@ export default function UserChatScreen() {
           }} />
           {!isNewChat && selectedChat && selectedChat.participants !== undefined ? (
             <TouchableOpacity
-              style={{ flex: 1, minWidth: 0, justifyItems: 'flex-start', justifyContent: 'center' }}
+              style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}
               onPress={() => {
                 router.push({
                   pathname: '/user-chat/participants',
@@ -2746,6 +2764,8 @@ export default function UserChatScreen() {
               }}
               activeOpacity={0.7}
             >
+              <UserAvatar person={chatAvatarPerson(selectedChat, userProfile?.id)} size={32} />
+              <View style={{ flex: 1, minWidth: 0 }}>
               <AppHeaderTitle fill={false} shrink={false}>
                 {truncateAppHeaderTitle(selectedChat?.title || 'Chat')}
               </AppHeaderTitle>
@@ -2759,6 +2779,7 @@ export default function UserChatScreen() {
                 {(selectedChat.type === 'user_direct' || selectedChat.type === 'direct') ? (
                   <ClientsButton itemType="user_chat" itemId={selectedChat.id} compact allowCreate />
                 ) : null}
+              </View>
               </View>
             </TouchableOpacity>
           ) : (
@@ -2882,16 +2903,18 @@ export default function UserChatScreen() {
                       style={dynamicStyles.mentionItem}
                       onPress={() => handleSelectRecipient(item)}
                     >
-                      <View style={dynamicStyles.mentionAvatar}>
-                        <Ionicons
-                          name={item.type === 'workspace' ? 'people' : 'person'}
-                          size={20}
-                          color="#007AFF"
-                        />
-                      </View>
+                      {item.type === 'user' ? (
+                        <UserAvatar person={item.data} size={40} style={{ marginRight: 12 }} />
+                      ) : (
+                        <View style={dynamicStyles.mentionAvatar}>
+                          <Ionicons name="people" size={20} color="#007AFF" />
+                        </View>
+                      )}
                       <View style={{ flex: 1 }}>
                         <Text style={dynamicStyles.mentionName}>
-                          {item.type === 'user' ? item.data.username : item.data.name}
+                          {item.type === 'user'
+                            ? (getReachParticipantDisplayName(item.data) || item.data.username)
+                            : item.data.name}
                         </Text>
                         {item.type === 'user' && item.data.email && (
                           <Text style={dynamicStyles.mentionEmail}>{item.data.email}</Text>
@@ -2980,16 +3003,18 @@ export default function UserChatScreen() {
                       style={dynamicStyles.mentionItem}
                       onPress={() => handleSelectRecipient(item)}
                     >
-                      <View style={dynamicStyles.mentionAvatar}>
-                        <Ionicons
-                          name={item.type === 'workspace' ? 'people' : 'person'}
-                          size={20}
-                          color="#007AFF"
-                        />
-                      </View>
+                      {item.type === 'user' ? (
+                        <UserAvatar person={item.data} size={40} style={{ marginRight: 12 }} />
+                      ) : (
+                        <View style={dynamicStyles.mentionAvatar}>
+                          <Ionicons name="people" size={20} color="#007AFF" />
+                        </View>
+                      )}
                       <View style={{ flex: 1 }}>
                         <Text style={dynamicStyles.mentionName}>
-                          {item.type === 'user' ? item.data.username : item.data.name}
+                          {item.type === 'user'
+                            ? (getReachParticipantDisplayName(item.data) || item.data.username)
+                            : item.data.name}
                         </Text>
                         {item.type === 'user' && item.data.email && (
                           <Text style={dynamicStyles.mentionEmail}>{item.data.email}</Text>
@@ -3091,6 +3116,13 @@ export default function UserChatScreen() {
             </View>
           </TouchableWithoutFeedback>
         </Modal>
+        <MessageReceiptsSheet
+          visible={receiptSheetMessageId != null}
+          chatId={selectedChat?.id ?? null}
+          messageId={receiptSheetMessageId}
+          refreshToken={receiptSheetRefreshToken}
+          onClose={() => setReceiptSheetMessageId(null)}
+        />
       </SafeAreaView>
     );
   }
@@ -3219,13 +3251,11 @@ export default function UserChatScreen() {
                     }
                   }}
                 >
-                  <View style={dynamicStyles.chatAvatar}>
-                    <Ionicons 
-                      name={item.type === 'workspace' ? 'people' : 'person'} 
-                      size={24} 
-                      color="#007AFF" 
-                    />
-                  </View>
+                  <UserAvatar
+                    person={chatAvatarPerson(item, userProfile?.id)}
+                    size={48}
+                    style={{ marginRight: 12 }}
+                  />
                   <View style={dynamicStyles.chatContent}>
                     <View style={dynamicStyles.chatItemHeader}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>

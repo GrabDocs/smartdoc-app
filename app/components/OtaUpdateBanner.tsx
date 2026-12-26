@@ -23,6 +23,12 @@ export default function OtaUpdateBanner() {
 
 const styles = StyleSheet.create({
   banner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 1100,
+    elevation: 1100,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

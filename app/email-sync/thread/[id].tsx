@@ -76,6 +76,8 @@ import {
 } from '../../../services/emailSyncApi';
 import { AttachmentNamesRow, type AttachPreview } from '../_components/AttachmentNamesRow';
 import { formatEmailWhen, senderDisplayName } from '../_components/emailFormat';
+import UserAvatar from '../../../components/UserAvatar';
+import { personFromEmailHeader } from '../../../utils/userAvatar';
 import { EmailHtmlBody } from '../_components/EmailHtmlBody';
 import TextFindBar, { countTextMatches } from '../../../components/findInText/TextFindBar';
 import {
@@ -1649,6 +1651,10 @@ export default function EmailThreadScreen() {
       return;
     }
     if (att.id != null && att.id > 0) {
+      const pending = ((att.risk_verdict || 'unscanned').toLowerCase() === 'unscanned');
+      if (pending) {
+        Alert.alert('Attachment', 'This attachment is pending security review.');
+      }
       setAttOpening(true);
       try {
         const downloaded = await downloadMessageAttachment(att.id, name);
@@ -1658,8 +1664,15 @@ export default function EmailThreadScreen() {
           name: downloaded.filename || name,
           mime: downloaded.mime,
         });
-      } catch {
-        Alert.alert('Attachment', 'Could not open attachment');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '';
+        const stillPending = pending
+          || /pending security|security check in progress|security verification/i.test(message);
+        if (!stillPending) {
+          Alert.alert('Attachment', message || 'Could not open attachment');
+        } else if (!pending) {
+          Alert.alert('Attachment', 'This attachment is pending security review.');
+        }
       } finally {
         setAttOpening(false);
       }
@@ -1774,6 +1787,7 @@ export default function EmailThreadScreen() {
       return (
         <View key={m.id} style={[styles.bubble, out && styles.outbound]}>
           <View style={styles.bubbleHead}>
+            <UserAvatar person={out ? { name: 'You' } : personFromEmailHeader(m.from_address)} size={28} style={{ marginRight: 8 }} />
             <View style={styles.bubbleHeadText}>
               <Text style={styles.from} numberOfLines={1}>
                 {fromName}
@@ -1806,6 +1820,7 @@ export default function EmailThreadScreen() {
     return (
       <View key={m.id} style={styles.messageRow}>
         <View style={styles.bubbleHead}>
+          <UserAvatar person={out ? { name: 'You' } : personFromEmailHeader(m.from_address)} size={32} style={{ marginRight: 8 }} />
           <TouchableOpacity
             style={styles.collapsedTitle}
             onPress={() => toggleMessageBody(m.id)}
@@ -1852,6 +1867,7 @@ export default function EmailThreadScreen() {
     const preview = messagePreviewText(m);
     return (
       <View key={m.id} style={styles.collapsedRow}>
+        <UserAvatar person={out ? { name: 'You' } : personFromEmailHeader(m.from_address)} size={32} style={{ marginRight: 8, marginTop: 2 }} />
         <TouchableOpacity
           style={styles.collapsedMain}
           onPress={() => toggleMessageBody(m.id)}
@@ -1927,12 +1943,21 @@ export default function EmailThreadScreen() {
       >
         {fullscreenMessage ? (
           <View style={[styles.header, { paddingTop: 6 }]}>
-            <View style={styles.headerBody}>
+            <View style={[styles.headerBody, { flexDirection: 'row', alignItems: 'center' }]}>
+              <UserAvatar
+                person={
+                  fullscreenMessage.direction === 'outbound'
+                    ? { name: 'You' }
+                    : personFromEmailHeader(fullscreenMessage.from_address)
+                }
+                size={28}
+                style={{ marginRight: 8 }}
+              />
               <View style={styles.bubbleHeadText}>
                 <Text style={styles.from} numberOfLines={1}>
                   {fullscreenMessage.direction === 'outbound'
                     ? 'You'
-                    : fullscreenMessage.from_address || 'Them'}
+                    : senderDisplayName(fullscreenMessage.from_address) || fullscreenMessage.from_address || 'Them'}
                 </Text>
                 <Text style={styles.meta} numberOfLines={1}>
                   {' · '}

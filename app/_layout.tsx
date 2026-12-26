@@ -751,13 +751,6 @@ function RootLayoutNav() {
           />
         )}
       <StatusBar style={isMeetingScreen ? "light" : isDark ? "light" : "dark"} />
-      {meetingStartedBanner && !isMeetingScreen && !isJoinMeetingScreen && (
-        <ReachMeetingStartedBanner
-          message={meetingStartedBanner.message}
-          onJoin={handleMeetingStartedJoin}
-          onDismiss={handleMeetingStartedDismiss}
-        />
-      )}
       {/* Skip to main content - WCAG 2.4.1 Bypass Blocks; visually hidden, first focusable for screen readers */}
       <Pressable
         onPress={handleSkipToContent}
@@ -865,6 +858,13 @@ Go to Settings → Security & 2FA to turn it on."
         onExpand={expandProgress}
         onClose={closeProgress}
       />
+      {meetingStartedBanner && !isMeetingScreen && !isJoinMeetingScreen && (
+        <ReachMeetingStartedBanner
+          message={meetingStartedBanner.message}
+          onJoin={handleMeetingStartedJoin}
+          onDismiss={handleMeetingStartedDismiss}
+        />
+      )}
     </>
   );
 }
@@ -967,7 +967,15 @@ function AuthWrapper() {
   }
 
   return (
-    <>
+    <View style={styles.bannerHost}>
+      <View style={styles.bannerHost}>
+      <ShareIntentProvider options={{ resetOnBackground: false, disabled: Platform.OS === 'web' }}>
+      <LimitErrorProvider>
+        <IncomingShareBridge />
+        <RootLayoutNav />
+      </LimitErrorProvider>
+      </ShareIntentProvider>
+      </View>
       {updateReady && <OtaUpdateBanner />}
       {!updateReady && softStoreUpdate && (
         <SoftStoreUpdateBanner
@@ -978,13 +986,7 @@ function AuthWrapper() {
           onDismiss={() => setSoftStoreUpdate(null)}
         />
       )}
-      <ShareIntentProvider options={{ resetOnBackground: false, disabled: Platform.OS === 'web' }}>
-      <LimitErrorProvider>
-        <IncomingShareBridge />
-        <RootLayoutNav />
-      </LimitErrorProvider>
-      </ShareIntentProvider>
-    </>
+    </View>
   );
 }
 
@@ -1095,6 +1097,9 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
+  bannerHost: {
+    flex: 1,
+  },
   skipLink: {
     position: 'absolute',
     left: -10000,

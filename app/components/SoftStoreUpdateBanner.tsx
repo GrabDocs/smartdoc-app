@@ -64,6 +64,12 @@ export default function SoftStoreUpdateBanner({
 
 const styles = StyleSheet.create({
   banner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 1100,
+    elevation: 1100,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 10,

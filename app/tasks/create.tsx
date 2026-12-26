@@ -5,6 +5,7 @@ import { Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
+import UserAvatar from '../../components/UserAvatar';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { listClients, type Client } from '../../services/clientsApi';
 import { apiClient } from '../../services/api';
@@ -431,9 +432,15 @@ export default function CreateTaskScreen() {
                 <TouchableOpacity
                   key={person.id}
                   onPress={() => setAssigneeIds((current) => selected ? current.filter((id) => id !== person.id) : [...current, person.id])}
-                  style={{ paddingVertical: 6 }}
+                  style={{ paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}
                 >
-                  <Text style={{ color: selected ? '#7C3AED' : colors.text }}>{person.name}</Text>
+                  <UserAvatar person={person} size={36} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: selected ? '#7C3AED' : colors.text, fontWeight: '600' }}>{person.name}</Text>
+                    {person.email ? (
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>{person.email}</Text>
+                    ) : null}
+                  </View>
                 </TouchableOpacity>
               );
             })}

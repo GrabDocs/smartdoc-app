@@ -18,6 +18,7 @@ export type TaskItemType =
 export interface TaskPerson {
   id: number;
   name: string;
+  email?: string | null;
 }
 
 export interface TaskBoardSummary {
