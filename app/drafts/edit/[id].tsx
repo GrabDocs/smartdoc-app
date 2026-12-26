@@ -2503,7 +2503,7 @@ export default function DraftEditScreen() {
                 <View style={{ marginRight: 8, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <ClientsButton itemType="file" itemId={draftId} compact />
                   <CreateTaskLink
-                    label="Task"
+                    label="Tasks"
                     title={filename ? `Follow up: ${filename}` : undefined}
                     source_type="file"
                     source_id={draftId}

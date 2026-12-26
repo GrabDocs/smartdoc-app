@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -30,8 +31,11 @@ import {
   getAssistScheduleSettings,
   getAssistStatus,
   groupArchiveCursorsByMailbox,
+  purchaseAssistNumber,
   resumeAssistArchive,
+  retryAssistNumberSetup,
   saveAssistScheduleSettings,
+  searchAssistNumbers,
   setupAssistCalls,
   startAssistTestCall,
   summarizeArchiveSync,
@@ -79,6 +83,17 @@ export default function AssistSettingsScreen() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [schedulingAlias, setSchedulingAlias] = useState<EmailInboxAlias | null>(null);
   const [aliasBusy, setAliasBusy] = useState(false);
+  const [detailsReady, setDetailsReady] = useState(false);
+  const [numberDialogOpen, setNumberDialogOpen] = useState(false);
+  const [areaCode, setAreaCode] = useState('');
+  const [availableNumbers, setAvailableNumbers] = useState<
+    { phone_number: string; friendly_name?: string; locality?: string; region?: string }[]
+  >([]);
+  const [selectedNumber, setSelectedNumber] = useState<string | null>(null);
+  const [numberSearchLoading, setNumberSearchLoading] = useState(false);
+  const [numberPurchaseLoading, setNumberPurchaseLoading] = useState(false);
+  const [numberDialogError, setNumberDialogError] = useState<string | null>(null);
+  const [setupRetryLoading, setSetupRetryLoading] = useState(false);
 
   const applyScheduleFromServer = useCallback((schedule: any, st?: any) => {
     if (schedule?.settings) {
@@ -128,7 +143,15 @@ export default function AssistSettingsScreen() {
     // Light status first so setup_completed survives flaky/offline detail fetches.
     try {
       const light = await getAssistStatus(undefined, { light: true });
-      setStatus((prev: any) => ({ ...(prev || {}), ...light }));
+      const {
+        capture_number: _lightCapture,
+        capture_phone: _lightPhone,
+        settings: _lightSettings,
+        workspace: _lightWorkspace,
+        usage: _lightUsage,
+        ...lightMeta
+      } = light || {};
+      setStatus((prev: any) => ({ ...(prev || {}), ...lightMeta }));
       setOffline(false);
     } catch (e: any) {
       if (isNetworkError(e)) setOffline(true);
@@ -144,6 +167,7 @@ export default function AssistSettingsScreen() {
         getAssistScheduleSettings().catch(() => null),
       ]);
       setStatus(st);
+      setDetailsReady(true);
       if (prog && gen === progressGen.current) setProgress(prog);
       setOffline(false);
       applyScheduleFromServer(schedule, st);
@@ -214,6 +238,80 @@ export default function AssistSettingsScreen() {
         'Calls setup failed',
         e?.response?.data?.message || e?.response?.data?.error || 'Failed',
       );
+    }
+  };
+
+  const openNumberDialog = () => {
+    setNumberDialogError(null);
+    setAvailableNumbers([]);
+    setSelectedNumber(null);
+    setNumberDialogOpen(true);
+  };
+
+  const searchNumbers = async () => {
+    if (numberSearchLoading) return;
+    if (areaCode && areaCode.length !== 3) {
+      setNumberDialogError('Enter a 3-digit US area code.');
+      return;
+    }
+    setNumberSearchLoading(true);
+    setNumberDialogError(null);
+    setSelectedNumber(null);
+    try {
+      const res = await searchAssistNumbers(areaCode || undefined);
+      const rows = res?.numbers || [];
+      setAvailableNumbers(rows);
+      if (!rows.length) {
+        setNumberDialogError('No numbers were found. Try another area code.');
+      }
+    } catch (e: any) {
+      setAvailableNumbers([]);
+      setNumberDialogError(e?.response?.data?.error || 'Could not search for available numbers.');
+    } finally {
+      setNumberSearchLoading(false);
+    }
+  };
+
+  const confirmNumber = async () => {
+    if (!selectedNumber || numberPurchaseLoading) return;
+    setNumberPurchaseLoading(true);
+    setNumberDialogError(null);
+    try {
+      const res = await purchaseAssistNumber(selectedNumber);
+      setNumberDialogOpen(false);
+      Alert.alert(
+        'Number assigned',
+        res?.setup_pending
+          ? 'Your GrabDocs number is assigned. GrabDocs is finishing setup for this number.'
+          : 'Your GrabDocs number is assigned. Follow the forwarding steps next.',
+      );
+      const st = await getAssistStatus();
+      setStatus(st);
+      setScheduleCapture(st?.capture_number || null);
+    } catch (e: any) {
+      const data = e?.response?.data || {};
+      if (data.code === 'number_unavailable') {
+        setNumberDialogError(data.error || 'That number is no longer available. Pick another number.');
+        setAvailableNumbers((rows) => rows.filter((row) => row.phone_number !== selectedNumber));
+        setSelectedNumber(null);
+        return;
+      }
+      setNumberDialogError(data.error || 'Could not assign that number.');
+    } finally {
+      setNumberPurchaseLoading(false);
+    }
+  };
+
+  const retryNumberSetup = async () => {
+    if (setupRetryLoading) return;
+    setSetupRetryLoading(true);
+    try {
+      await retryAssistNumberSetup();
+      setStatus(await getAssistStatus());
+    } catch (e: any) {
+      Alert.alert('Setup retry', e?.response?.data?.error || 'Could not finish number setup');
+    } finally {
+      setSetupRetryLoading(false);
     }
   };
 
@@ -727,8 +825,39 @@ export default function AssistSettingsScreen() {
                 <Text style={{ color: '#0284C7', fontWeight: '700' }}>Setup instructions</Text>
               </TouchableOpacity>
             </View>
-            {captureNumber ? (
+            {!detailsReady ? (
+              <Text style={{ color: colors.textSecondary, fontSize: 13 }}>Loading Calls details…</Text>
+            ) : captureNumber ? (
               <>
+                <View style={{ marginTop: 4, marginBottom: 8 }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                    Capture number:{' '}
+                    <Text style={{ color: colors.text, fontFamily: 'monospace', fontWeight: '700' }}>
+                      {captureNumber}
+                    </Text>
+                  </Text>
+                  {status?.capture_phone?.status === 'setup_pending' ? (
+                    <View style={{ marginTop: 8, gap: 6 }}>
+                      <Text style={{ color: '#B45309', fontSize: 13 }}>
+                        GrabDocs is finishing setup for this number.
+                      </Text>
+                      <TouchableOpacity disabled={setupRetryLoading} onPress={() => void retryNumberSetup()}>
+                        <Text style={{ color: '#0284C7', fontWeight: '700', opacity: setupRetryLoading ? 0.5 : 1 }}>
+                          {setupRetryLoading ? 'Retrying setup…' : 'Retry setup'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                  {status?.capture_phone?.status === 'grace' ? (
+                    <Text style={{ color: '#B45309', fontSize: 13, marginTop: 8 }}>
+                      Assist access ended. This number is held
+                      {status.capture_phone.grace_ends_at
+                        ? ` until ${new Date(status.capture_phone.grace_ends_at).toLocaleDateString()}`
+                        : ' for 30 days'}
+                      .
+                    </Text>
+                  ) : null}
+                </View>
                 <View style={{ marginTop: 12, marginBottom: 8 }}>
                   <Text style={[styles.h, { color: colors.text, marginTop: 0, marginBottom: 2 }]}>
                     Ring number
@@ -780,7 +909,16 @@ export default function AssistSettingsScreen() {
                   <Text style={{ color: '#fff', fontWeight: '700' }}>Re-test ring path</Text>
                 </TouchableOpacity>
               </>
-            ) : null}
+            ) : (
+              <View style={{ gap: 8 }}>
+                <Text style={{ color: '#B45309', fontSize: 13 }}>
+                  Choose your included GrabDocs capture number.
+                </Text>
+                <TouchableOpacity style={styles.btn} onPress={openNumberDialog}>
+                  <Text style={{ color: '#fff', fontWeight: '700' }}>Choose a number</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </>
         ) : null}
 
@@ -847,6 +985,94 @@ export default function AssistSettingsScreen() {
           </TouchableOpacity>
         </View>
       ) : null}
+
+      <Modal
+        visible={numberDialogOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setNumberDialogOpen(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
+          <View style={styles.header}>
+            <View style={{ width: 40 }} />
+            <AppHeaderTitle>Choose a number</AppHeaderTitle>
+            <TouchableOpacity
+              onPress={() => setNumberDialogOpen(false)}
+              style={{ width: 40, alignItems: 'flex-end', padding: 8 }}
+              accessibilityLabel="Close"
+            >
+              <Ionicons name="close" size={24} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 12 }}>
+              Search US numbers with voice and text. Your first number is included. Search does not
+              reserve a number.
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                { color: colors.text, borderColor: colors.border, backgroundColor: colors.card },
+              ]}
+              placeholder="Area code"
+              placeholderTextColor={colors.textSecondary}
+              keyboardType="number-pad"
+              maxLength={3}
+              value={areaCode}
+              onChangeText={(value) => setAreaCode(value.replace(/\D/g, '').slice(0, 3))}
+            />
+            <TouchableOpacity
+              style={[styles.btn, numberSearchLoading ? { opacity: 0.5 } : null]}
+              disabled={numberSearchLoading}
+              onPress={() => void searchNumbers()}
+            >
+              <Text style={{ color: '#fff', fontWeight: '700' }}>
+                {numberSearchLoading ? 'Searching…' : 'Search'}
+              </Text>
+            </TouchableOpacity>
+            {numberDialogError ? (
+              <Text style={{ color: '#B45309', fontSize: 13, marginBottom: 8 }}>{numberDialogError}</Text>
+            ) : null}
+            {availableNumbers.map((row) => {
+              const selected = selectedNumber === row.phone_number;
+              const place = [row.locality, row.region].filter(Boolean).join(', ');
+              return (
+                <TouchableOpacity
+                  key={row.phone_number}
+                  onPress={() => setSelectedNumber(row.phone_number)}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: selected ? '#0284C7' : colors.border,
+                    backgroundColor: selected ? (colors.isDark ? '#0C4A6E' : '#E0F2FE') : colors.card,
+                    borderRadius: 10,
+                    padding: 12,
+                    marginBottom: 8,
+                  }}
+                >
+                  <Text style={{ color: colors.text, fontFamily: 'monospace', fontWeight: '700' }}>
+                    {row.friendly_name || row.phone_number}
+                  </Text>
+                  {place ? (
+                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>{place}</Text>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              style={[styles.btn, !selectedNumber || numberPurchaseLoading ? { opacity: 0.5 } : null]}
+              disabled={!selectedNumber || numberPurchaseLoading}
+              onPress={() => void confirmNumber()}
+            >
+              <Text style={{ color: '#fff', fontWeight: '700' }}>
+                {numberPurchaseLoading ? 'Assigning…' : 'Confirm number'}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
 
       <Modal
         visible={setupOpen}

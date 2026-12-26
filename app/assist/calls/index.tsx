@@ -239,9 +239,19 @@ export default function AssistCallsScreen() {
               </View>
             </>
           ) : health.status !== 'Disabled' ? (
-            <Text style={{ color: bannerMuted, marginTop: 4, fontSize: 12 }}>
-              No capture number yet. An admin must assign one before you can forward calls.
-            </Text>
+            <>
+              <Text style={{ color: bannerMuted, marginTop: 4, fontSize: 12 }}>
+                No capture number yet. Choose one in Assist settings before you can forward calls.
+              </Text>
+              {!ownerId ? (
+                <TouchableOpacity
+                  onPress={() => router.push('/assist/settings' as any)}
+                  style={{ marginTop: 8 }}
+                >
+                  <Text style={{ color: '#0284C7', fontWeight: '700' }}>Choose a number</Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
           ) : null}
           {healthy ? (
             <Text style={{ color: colors.isDark ? '#6EE7B7' : '#047857', marginTop: 8, fontSize: 13 }}>

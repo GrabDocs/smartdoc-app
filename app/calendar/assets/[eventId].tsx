@@ -324,7 +324,7 @@ export default function CalendarEventAssetsScreen() {
                 }
                 renderActionItemExtra={(text) => (
                   <CreateTaskLink
-                    label="Task"
+                    label="Tasks"
                     title={text.slice(0, 300)}
                     source_type={videoCallId != null ? 'meeting' : 'calendar_event'}
                     source_id={videoCallId ?? eventId}

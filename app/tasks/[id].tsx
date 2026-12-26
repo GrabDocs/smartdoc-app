@@ -1,6 +1,6 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
@@ -10,12 +10,22 @@ import {
   addComment,
   addCondition,
   checkCondition,
+  searchConditionItems,
+  type ConditionMatchItem,
   chooseConditionClient,
   confirmCondition,
   deleteCondition,
+  dueIsoFromDate,
+  formatDueInTimezone,
+  pickerDateFromIso,
   getTask,
   listPeople,
   listTaskActivity,
+  loadPreferredTaskTimezone,
+  originChipLabel,
+  preferredTaskTimezone,
+  reorderSubtasks,
+  reorderTaskLinks,
   taskIsDone,
   updateCondition,
   updateTask,
@@ -49,7 +59,9 @@ export default function TaskDetailScreen() {
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>('manual');
   const [label, setLabel] = useState('');
   const [email, setEmail] = useState('');
-  const [itemId, setItemId] = useState('');
+  const [itemQuery, setItemQuery] = useState('');
+  const [itemResults, setItemResults] = useState<ConditionMatchItem[]>([]);
+  const [selectedItem, setSelectedItem] = useState<ConditionMatchItem | null>(null);
   const [required, setRequired] = useState(true);
   const [completion, setCompletion] = useState<'auto' | 'confirm' | 'manual'>('confirm');
   const [editing, setEditing] = useState<TaskCondition | null>(null);
@@ -61,6 +73,7 @@ export default function TaskDetailScreen() {
   const [description, setDescription] = useState('');
   const [title, setTitle] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
+  const [timeZone, setTimeZone] = useState(() => preferredTaskTimezone());
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -71,6 +84,7 @@ export default function TaskDetailScreen() {
     setActivity(rows.length ? rows : detail.activity || []);
     if (detail.board_id) listPeople(detail.board_id).then(setPeople).catch(() => setPeople([]));
     listClients({ status: 'active', limit: 100 }).then((res) => setClients(res.clients || [])).catch(() => setClients([]));
+    loadPreferredTaskTimezone().then(setTimeZone).catch(() => undefined);
   }, [id]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
@@ -91,26 +105,56 @@ export default function TaskDetailScreen() {
 
   const saveDue = async (date: Date | null) => {
     if (!task) return;
-    const due = date
-      ? new Date(date.getFullYear(), date.getMonth(), date.getDate(), 17, 0, 0).toISOString()
-      : null;
+    const due = date ? dueIsoFromDate(date, timeZone) : null;
     setTask(await updateTask(task.id, { due_at: due }));
   };
 
   const openDuePicker = () => {
     if (!task?.can_edit) return;
-    const current = task.due_at ? new Date(task.due_at) : new Date();
+    const current = pickerDateFromIso(task.due_at, timeZone);
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({
         value: current,
         mode: 'date',
         onChange: (event, date) => {
-          if (event?.type === 'set' && date) void saveDue(date);
+          if (event?.type !== 'set' || !date) return;
+          const withDate = new Date(current);
+          withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+          DateTimePickerAndroid.open({
+            value: withDate,
+            mode: 'time',
+            onChange: (timeEvent, time) => {
+              if (timeEvent?.type !== 'set' || !time) return;
+              const next = new Date(withDate);
+              next.setHours(time.getHours(), time.getMinutes(), 0, 0);
+              void saveDue(next);
+            },
+          });
         },
       });
       return;
     }
     setShowDuePicker(true);
+  };
+
+  const moveItem = async (kind: 'subtask' | 'link', index: number, delta: number) => {
+    if (!task) return;
+    const nextIndex = index + delta;
+    if (kind === 'subtask') {
+      const rows = [...(task.subtasks || [])];
+      if (nextIndex < 0 || nextIndex >= rows.length) return;
+      const [item] = rows.splice(index, 1);
+      rows.splice(nextIndex, 0, item);
+      const subtasks = await reorderSubtasks(task.id, rows.map((row) => row.id));
+      setTask({ ...task, subtasks });
+      return;
+    }
+    const rows = [...(task.links || [])];
+    if (nextIndex < 0 || nextIndex >= rows.length) return;
+    const [item] = rows.splice(index, 1);
+    rows.splice(nextIndex, 0, item);
+    const links = await reorderTaskLinks(task.id, rows.map((row) => row.id));
+    setTask({ ...task, links });
   };
 
   const saveCondition = async () => {
@@ -120,9 +164,10 @@ export default function TaskDetailScreen() {
       label: label.trim() || undefined,
       required,
       completion: kind === 'manual' ? 'manual' : completion,
-      match_client_id: kind === 'manual' || email.trim() || itemId.trim() ? null : task.client_id,
-      match_email: kind === 'manual' ? undefined : email.trim() || undefined,
-      match_item_id: kind === 'manual' || !itemId.trim() ? undefined : Number(itemId),
+      match_client_id: kind === 'manual' || email.trim() || selectedItem ? null : task.client_id,
+      match_email: kind === 'manual' || selectedItem ? undefined : email.trim() || undefined,
+      match_item_id: kind === 'manual' || !selectedItem ? undefined : selectedItem.item_id,
+      match_item_type: kind === 'manual' || !selectedItem ? undefined : selectedItem.item_type,
     };
     const updated = editing
       ? await updateCondition(editing.id, { ...body, version: editing.version })
@@ -131,8 +176,19 @@ export default function TaskDetailScreen() {
     setEditing(null);
     setLabel('');
     setEmail('');
-    setItemId('');
+    setItemQuery('');
+    setSelectedItem(null);
   };
+
+  useEffect(() => {
+    if (!task || kind === 'manual') return;
+    const handle = setTimeout(() => {
+      searchConditionItems({ taskId: task.id, kind, q: itemQuery })
+        .then(setItemResults)
+        .catch(() => setItemResults([]));
+    }, 200);
+    return () => clearTimeout(handle);
+  }, [task, kind, itemQuery]);
 
   if (!task) {
     return (
@@ -166,7 +222,7 @@ export default function TaskDetailScreen() {
           />
         ) : null}
         <Text style={{ color: task.is_overdue ? '#DC2626' : colors.textSecondary }}>
-          {task.due_at ? new Date(task.due_at).toLocaleString() : 'No due date'}
+          {task.due_at ? formatDueInTimezone(task.due_at, timeZone) : 'No due date'}
           {task.waiting_on_client ? ' · Waiting on client' : ''}
         </Text>
         {task.can_edit && (
@@ -190,8 +246,22 @@ export default function TaskDetailScreen() {
         </View>
         <TouchableOpacity onPress={openDuePicker} disabled={!task.can_edit} style={{ marginBottom: 8 }}>
           <Text style={{ color: colors.text, fontWeight: '700' }}>Due date</Text>
-          <Text style={{ color: '#7C3AED', marginTop: 4 }}>{task.due_at ? new Date(task.due_at).toLocaleDateString() : 'Set due date'}</Text>
+          <Text style={{ color: '#7C3AED', marginTop: 4 }}>{task.due_at ? formatDueInTimezone(task.due_at, timeZone) : 'Set due date and time'}</Text>
         </TouchableOpacity>
+        {originChipLabel(task.origin_type || task.source_type) ? (
+          <TouchableOpacity
+            onPress={() => {
+              if (task.source_available === false) {
+                Alert.alert('Source unavailable', 'That source is no longer available.');
+              }
+            }}
+          >
+            <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
+              {originChipLabel(task.origin_type || task.source_type)}
+              {task.source_available === false ? ' · Source unavailable' : ''}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         {task.can_edit && task.due_at ? (
           <TouchableOpacity onPress={() => void saveDue(null)} style={{ marginBottom: 8 }}>
             <Text style={{ color: colors.textSecondary }}>Clear due date</Text>
@@ -199,8 +269,8 @@ export default function TaskDetailScreen() {
         ) : null}
         {showDuePicker && Platform.OS === 'ios' ? (
           <DateTimePicker
-            value={task.due_at ? new Date(task.due_at) : new Date()}
-            mode="date"
+            value={pickerDateFromIso(task.due_at, timeZone)}
+            mode="datetime"
             onChange={(_e, date) => {
               setShowDuePicker(false);
               if (date) void saveDue(date);
@@ -289,17 +359,51 @@ export default function TaskDetailScreen() {
         ) : null}
         <Text style={{ color: colors.text, fontWeight: '700', marginTop: 8 }}>Links</Text>
         {(task.links || []).length === 0 ? <Text style={{ color: colors.textSecondary, marginTop: 4 }}>No linked items.</Text> : null}
-        {(task.links || []).map((link) => {
-          const href = taskLinkHref(link.item_type, link.item_id, link.meta);
-          const label = link.label || `${link.item_type} #${link.item_id}`;
-          return href ? (
-            <TouchableOpacity key={link.id} onPress={() => router.push(href as any)} style={{ marginTop: 4 }}>
-              <Text style={{ color: '#7C3AED' }}>{label}</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text key={link.id} style={{ color: colors.textSecondary, marginTop: 4 }}>{label}</Text>
+        {(task.links || []).map((link, index) => {
+          const href = link.available === false ? null : taskLinkHref(link.item_type, link.item_id, link.meta);
+          const itemLabel = link.available === false ? 'Source unavailable' : (link.label || `${link.item_type} #${link.item_id}`);
+          return (
+            <View key={link.id} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 8 }}>
+              {href ? (
+                <TouchableOpacity onPress={() => router.push(href as any)} style={{ flex: 1 }}>
+                  <Text style={{ color: '#7C3AED' }}>{itemLabel}</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => {
+                    if (link.available === false) Alert.alert('Source unavailable', 'That source is no longer available.');
+                  }}
+                  style={{ flex: 1 }}
+                >
+                  <Text style={{ color: colors.textSecondary }}>{itemLabel}</Text>
+                </TouchableOpacity>
+              )}
+              {task.can_edit ? (
+                <>
+                  <TouchableOpacity onPress={() => void moveItem('link', index, -1)}><Text style={{ color: '#7C3AED' }}>Up</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => void moveItem('link', index, 1)}><Text style={{ color: '#7C3AED' }}>Down</Text></TouchableOpacity>
+                </>
+              ) : null}
+            </View>
           );
         })}
+        <Text style={{ color: colors.text, fontWeight: '700', marginTop: 16 }}>Subtasks</Text>
+        {(task.subtasks || []).map((sub, index) => (
+          <View key={sub.id} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 8 }}>
+            <TouchableOpacity onPress={() => router.push(`/tasks/${sub.id}` as any)} style={{ flex: 1 }}>
+              <Text style={{ color: colors.text }}>{sub.title}</Text>
+              {originChipLabel(sub.origin_type || sub.source_type) ? (
+                <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{originChipLabel(sub.origin_type || sub.source_type)}</Text>
+              ) : null}
+            </TouchableOpacity>
+            {task.can_edit ? (
+              <>
+                <TouchableOpacity onPress={() => void moveItem('subtask', index, -1)}><Text style={{ color: '#7C3AED' }}>Up</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => void moveItem('subtask', index, 1)}><Text style={{ color: '#7C3AED' }}>Down</Text></TouchableOpacity>
+              </>
+            ) : null}
+          </View>
+        ))}
         <Text style={{ color: colors.text, fontWeight: '700', marginTop: 16 }}>Updates</Text>
         {activity.filter((row) => row.kind === 'comment' && !row.deleted).map((row) => (
           <Text key={row.id} style={{ color: colors.text, marginTop: 6 }}>{row.user?.name ? `${row.user.name}: ` : ''}{row.body}</Text>
@@ -376,7 +480,7 @@ export default function TaskDetailScreen() {
                   setKind((condition.kind as typeof kind) || 'manual');
                   setLabel(condition.label || '');
                   setEmail(condition.match_email || '');
-                  setItemId(condition.match_item_id ? String(condition.match_item_id) : '');
+                  setSelectedItem(condition.match_item_id ? { item_type: condition.match_item_type || '', item_id: condition.match_item_id, label: condition.label || `Item ${condition.match_item_id}` } : null);
                   setRequired(condition.required);
                   setCompletion((condition.completion as typeof completion) || 'confirm');
                 }}>
@@ -401,7 +505,22 @@ export default function TaskDetailScreen() {
             {kind !== 'manual' && (
               <>
                 <TextInput value={email} onChangeText={setEmail} placeholder="Email (optional)" placeholderTextColor={colors.textSecondary} style={field} />
-                <TextInput value={itemId} onChangeText={setItemId} placeholder="Item id (optional)" placeholderTextColor={colors.textSecondary} style={field} />
+                {selectedItem ? (
+                  <TouchableOpacity onPress={() => setSelectedItem(null)} style={{ marginBottom: 10 }}>
+                    <Text style={{ color: colors.text }}>{selectedItem.label}</Text>
+                    <Text style={{ color: '#7C3AED' }}>Change item</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <>
+                    <TextInput value={itemQuery} onChangeText={setItemQuery} placeholder="Search item by title or name" placeholderTextColor={colors.textSecondary} style={field} />
+                    {itemResults.map((item) => (
+                      <TouchableOpacity key={`${item.item_type}-${item.item_id}`} onPress={() => setSelectedItem(item)} style={{ paddingVertical: 6 }}>
+                        <Text style={{ color: colors.text }}>{item.label}</Text>
+                        {item.subtitle ? <Text style={{ color: colors.textSecondary }}>{item.subtitle}</Text> : null}
+                      </TouchableOpacity>
+                    ))}
+                  </>
+                )}
                 <View style={{ flexDirection: 'row', gap: 12, marginBottom: 10 }}>
                   {(['auto', 'confirm', 'manual'] as const).map((policy) => (
                     <TouchableOpacity key={policy} onPress={() => setCompletion(policy)}>
@@ -429,7 +548,7 @@ export default function TaskDetailScreen() {
           <Text key={row.id} style={{ color: colors.textSecondary, marginTop: 4 }}>{row.body || row.kind}</Text>
         ))}
         <TouchableOpacity onPress={() => router.push('/tasks/create' as any)} style={{ marginTop: 16 }}>
-          <Text style={{ color: '#7C3AED' }}>Create another task</Text>
+          <Text style={{ color: '#7C3AED' }}>Tasks</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>

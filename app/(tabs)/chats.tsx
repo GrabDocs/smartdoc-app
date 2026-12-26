@@ -63,6 +63,7 @@ import { parseGrabDocsFileViewUrl } from '../../utils/chatFileLinks';
 import { documentNameFromCitations } from '../../utils/chatLinkLabels';
 import { isSermonFile } from '../../utils/isSermonFile';
 import { localizeUtcDatesInAssistantText } from '../../utils/chatUtcDisplay';
+import { parseUtcMs } from '../../utils/timeFormatting';
 import { truncateAskClientName, truncateChatHeaderTitle } from '../../utils/chatTitleDisplay';
 import { removeFileExtension } from '../../utils/fileUtils';
 import {
@@ -2488,7 +2489,8 @@ export default function ChatsScreen() {
     const list = messages || [];
     const byLabel = new Map<string, ChatMessage[]>();
     for (const msg of list) {
-      const ts = new Date(msg.created_at || 0).getTime();
+      const parsed = parseUtcMs(msg.created_at);
+      const ts = Number.isFinite(parsed) ? parsed : 0;
       const label = getDateSectionLabel(ts);
       if (!byLabel.has(label)) byLabel.set(label, []);
       byLabel.get(label)!.push(msg);
@@ -2498,8 +2500,14 @@ export default function ChatsScreen() {
     restLabels.sort((a, b) => {
       const dataA = byLabel.get(a)!;
       const dataB = byLabel.get(b)!;
-      const maxTsA = Math.max(...dataA.map(m => new Date(m.created_at).getTime()));
-      const maxTsB = Math.max(...dataB.map(m => new Date(m.created_at).getTime()));
+      const maxTsA = Math.max(...dataA.map(m => {
+        const t = parseUtcMs(m.created_at);
+        return Number.isFinite(t) ? t : 0;
+      }));
+      const maxTsB = Math.max(...dataB.map(m => {
+        const t = parseUtcMs(m.created_at);
+        return Number.isFinite(t) ? t : 0;
+      }));
       return maxTsA - maxTsB; // oldest first
     });
     restLabels.forEach(title => sections.push({ title, data: byLabel.get(title)! }));
@@ -2517,7 +2525,8 @@ export default function ChatsScreen() {
     if (list.length === 0) return flat;
     const byLabel = new Map<string, ChatMessage[]>();
     for (const msg of list) {
-      const ts = new Date(msg.created_at || 0).getTime();
+      const parsed = parseUtcMs(msg.created_at);
+      const ts = Number.isFinite(parsed) ? parsed : 0;
       const label = getDateSectionLabel(ts);
       if (!byLabel.has(label)) byLabel.set(label, []);
       byLabel.get(label)!.push(msg);
@@ -2526,8 +2535,14 @@ export default function ChatsScreen() {
     restLabels.sort((a, b) => {
       const dataA = byLabel.get(a)!;
       const dataB = byLabel.get(b)!;
-      const maxTsA = Math.max(...dataA.map(m => new Date(m.created_at).getTime()));
-      const maxTsB = Math.max(...dataB.map(m => new Date(m.created_at).getTime()));
+      const maxTsA = Math.max(...dataA.map(m => {
+        const t = parseUtcMs(m.created_at);
+        return Number.isFinite(t) ? t : 0;
+      }));
+      const maxTsB = Math.max(...dataB.map(m => {
+        const t = parseUtcMs(m.created_at);
+        return Number.isFinite(t) ? t : 0;
+      }));
       return maxTsA - maxTsB;
     });
     const orderedLabels = [...restLabels];

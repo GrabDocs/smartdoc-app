@@ -174,6 +174,23 @@ export async function setupAssistCalls(body: Record<string, unknown>) {
   return res.data;
 }
 
+export async function searchAssistNumbers(areaCode?: string) {
+  const res = await client().get(`${BASE}/numbers/available`, {
+    params: areaCode ? { area_code: areaCode } : undefined,
+  });
+  return res.data;
+}
+
+export async function purchaseAssistNumber(phoneNumber: string) {
+  const res = await client().post(`${BASE}/numbers/purchase`, { phone_number: phoneNumber });
+  return res.data;
+}
+
+export async function retryAssistNumberSetup() {
+  const res = await client().post(`${BASE}/numbers/setup-retry`);
+  return res.data;
+}
+
 export async function startAssistTestCall() {
   const res = await client().post(`${BASE}/calls/test`);
   return res.data;

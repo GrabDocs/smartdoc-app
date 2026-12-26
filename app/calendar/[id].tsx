@@ -846,7 +846,7 @@ export default function CalendarEventDetailScreen() {
           />
           {Number.isFinite(eventId) ? (
             <CreateTaskLink
-              label="Create task"
+              label="Tasks"
               title={event.title ? `Prepare: ${event.title}` : undefined}
               source_type="calendar_event"
               source_id={eventId}
@@ -1180,7 +1180,7 @@ export default function CalendarEventDetailScreen() {
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <ClientsButton itemType="note" itemId={Number(n.id)} compact />
                         <CreateTaskLink
-                          label="Task"
+                          label="Tasks"
                           title={n.title ? `Follow up: ${n.title}` : undefined}
                           source_type="note"
                           source_id={Number(n.id)}

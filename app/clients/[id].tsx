@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -111,6 +111,9 @@ export default function ClientDetailScreen() {
   const [nameDraft, setNameDraft] = useState('');
   const [phoneDraft, setPhoneDraft] = useState('');
   const [addressDraft, setAddressDraft] = useState('');
+  const [editingContact, setEditingContact] = useState(false);
+  const editingContactRef = useRef(false);
+  editingContactRef.current = editingContact;
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [idType, setIdType] = useState<IdentifierType>('email');
   const [idValue, setIdValue] = useState('');
@@ -121,8 +124,10 @@ export default function ClientDetailScreen() {
     const ov = await getClientOverview(clientId);
     setOverview(ov);
     setNameDraft(ov.client.display_name);
-    setPhoneDraft(ov.client.phone || '');
-    setAddressDraft(ov.client.address || '');
+    if (!editingContactRef.current) {
+      setPhoneDraft(ov.client.phone || '');
+      setAddressDraft(ov.client.address || '');
+    }
   }, [clientId]);
 
   const refresh = useCallback(async () => {
@@ -175,10 +180,27 @@ export default function ClientDetailScreen() {
         phone: phoneDraft.trim() || null,
         address: addressDraft.trim() || null,
       });
+      editingContactRef.current = false;
+      setEditingContact(false);
       await loadOverview();
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to update contact details');
     }
+  };
+
+  const startEditContact = () => {
+    setPhoneDraft(client?.phone || '');
+    setAddressDraft(client?.address || '');
+    editingContactRef.current = true;
+    setEditingContact(true);
+    setTab('overview');
+  };
+
+  const cancelEditContact = () => {
+    setPhoneDraft(client?.phone || '');
+    setAddressDraft(client?.address || '');
+    editingContactRef.current = false;
+    setEditingContact(false);
   };
 
   const saveName = async () => {
@@ -502,24 +524,15 @@ export default function ClientDetailScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-            <TextInput
-              style={[styles.nameInput, { color: colors.text, borderColor: colors.border, marginTop: 8 }]}
-              placeholder="Phone"
-              placeholderTextColor={colors.textSecondary}
-              value={phoneDraft}
-              onChangeText={setPhoneDraft}
-              keyboardType="phone-pad"
-            />
-            <TextInput
-              style={[styles.nameInput, { color: colors.text, borderColor: colors.border, marginTop: 8 }]}
-              placeholder="Address"
-              placeholderTextColor={colors.textSecondary}
-              value={addressDraft}
-              onChangeText={setAddressDraft}
-            />
-            <TouchableOpacity onPress={() => void saveContact()} style={{ marginTop: 8 }}>
-              <Text style={{ color: '#0D9488', fontWeight: '600' }}>Save phone and address</Text>
-            </TouchableOpacity>
+            {primaryEmail(client) ? (
+              <Text style={{ color: colors.textSecondary, marginTop: 6 }}>{primaryEmail(client)}</Text>
+            ) : null}
+            {client?.phone ? (
+              <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{client.phone}</Text>
+            ) : null}
+            {client?.address ? (
+              <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{client.address}</Text>
+            ) : null}
             <View style={styles.pills}>
               <Text style={styles.pill}>{attentionStatusLabel(overview?.attention?.status)}</Text>
               <TouchableOpacity onPress={() => void toggleVisibility()}>
@@ -573,7 +586,7 @@ export default function ClientDetailScreen() {
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Tasks</Text>
                     <CreateTaskLink
-                      label="Add task"
+                      label="Tasks"
                       client_id={clientId}
                       source_type="client"
                       source_id={clientId}
@@ -640,6 +653,56 @@ export default function ClientDetailScreen() {
                     <Text style={{ color: '#0D9488', fontWeight: '600' }}>Create</Text>
                   </TouchableOpacity>
                 </View>
+
+                <View style={{ marginTop: 20, marginBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Contact</Text>
+                  {!editingContact ? (
+                    <TouchableOpacity onPress={startEditContact} accessibilityLabel="Edit contact">
+                      <Text style={{ color: '#0D9488', fontWeight: '600' }}>Edit</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                {editingContact ? (
+                  <View style={{ marginBottom: 16 }}>
+                    <TextInput
+                      style={[styles.nameInput, { color: colors.text, borderColor: colors.border }]}
+                      placeholder="Phone"
+                      placeholderTextColor={colors.textSecondary}
+                      value={phoneDraft}
+                      onChangeText={setPhoneDraft}
+                      keyboardType="phone-pad"
+                    />
+                    <TextInput
+                      style={[styles.nameInput, { color: colors.text, borderColor: colors.border, marginTop: 8, minHeight: 72, textAlignVertical: 'top' }]}
+                      placeholder="Address"
+                      placeholderTextColor={colors.textSecondary}
+                      value={addressDraft}
+                      onChangeText={setAddressDraft}
+                      multiline
+                    />
+                    <View style={{ flexDirection: 'row', gap: 16, marginTop: 8 }}>
+                      <TouchableOpacity onPress={() => void saveContact()}>
+                        <Text style={{ color: '#0D9488', fontWeight: '600' }}>Save</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={cancelEditContact}>
+                        <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>Cancel</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : client?.phone || client?.address ? (
+                  <View style={{ marginBottom: 16 }}>
+                    {client.phone ? (
+                      <Text style={{ color: colors.text, marginBottom: 4 }}>{client.phone}</Text>
+                    ) : null}
+                    {client.address ? (
+                      <Text style={{ color: colors.text }}>{client.address}</Text>
+                    ) : null}
+                  </View>
+                ) : (
+                  <TouchableOpacity onPress={startEditContact} style={{ marginBottom: 16 }}>
+                    <Text style={{ color: '#0D9488', fontWeight: '600' }}>Add phone or address</Text>
+                  </TouchableOpacity>
+                )}
 
                 <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 20 }]}>
                   Identifiers

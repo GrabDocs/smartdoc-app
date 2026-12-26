@@ -2523,7 +2523,7 @@ export default function UserChatScreen() {
                   if (!item.id || item.id < 1) return;
                   if (!isHomeAppVisible('tasks')) return;
                   router.push(
-                    `/tasks/create?title=${encodeURIComponent(item.content.replace(/\s+/g, ' ').trim().slice(0, 200))}&source_type=chat_message&source_id=${item.id}` as any,
+                    `/tasks/create?title=${encodeURIComponent(item.content.replace(/\s+/g, ' ').trim().slice(0, 80))}&source_type=chat_message&source_id=${item.id}` as any,
                   );
                 }}
               >

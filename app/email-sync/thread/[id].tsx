@@ -1978,7 +1978,7 @@ export default function EmailThreadScreen() {
               {Number.isFinite(threadId) && threadId > 0 ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, minWidth: 0 }}>
                   <ClientsButton itemType="email_thread" itemId={threadId} compact allowCreate />
-                  <CreateTaskLink label="Create task" source_type="email_thread" source_id={threadId} />
+                  <CreateTaskLink label="Tasks" source_type="email_thread" source_id={threadId} />
                 </View>
               ) : null}
             </View>

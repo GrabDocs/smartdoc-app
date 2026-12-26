@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import { useThemeColors } from '../../../hooks/useThemeColors';
-import { getBoard, listBoardTasks, taskIsDone, updateTask, type Task, type TaskBoard } from '../../../services/tasksApi';
+import { formatDueInTimezone, getBoard, listBoardTasks, loadPreferredTaskTimezone, localDayKeyFromIso, originChipLabel, preferredTaskTimezone, taskIsDone, updateTask, type Task, type TaskBoard } from '../../../services/tasksApi';
 
 type ViewMode = 'table' | 'kanban' | 'calendar';
 
@@ -30,6 +30,7 @@ export default function TaskBoardScreen() {
   const [loading, setLoading] = useState(true);
   const [month, setMonth] = useState(() => new Date());
   const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [timeZone, setTimeZone] = useState(() => preferredTaskTimezone());
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -44,6 +45,7 @@ export default function TaskBoardScreen() {
   }, [id]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => { void loadPreferredTaskTimezone().then(setTimeZone); }, []));
 
   const groups = useMemo(() => {
     if (!board) return [];
@@ -93,8 +95,9 @@ export default function TaskBoardScreen() {
                   <Text style={{ color: taskIsDone(task) ? colors.textSecondary : colors.text, fontWeight: '600' }}>{task.title}</Text>
                   <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
                     {task.status?.label || 'No status'}
-                    {task.due_at ? ` · ${new Date(task.due_at).toLocaleDateString()}` : ''}
+                    {task.due_at ? ` · ${formatDueInTimezone(task.due_at, timeZone)}` : ''}
                     {task.client?.display_name ? ` · ${task.client.display_name}` : ''}
+                    {originChipLabel(task.origin_type || task.source_type) ? ` · ${originChipLabel(task.origin_type || task.source_type)}` : ''}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -160,8 +163,8 @@ export default function TaskBoardScreen() {
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
             {monthCells(month).map((day) => {
-              const key = day.toDateString();
-              const dayTasks = tasks.filter((task) => task.due_at && new Date(task.due_at).toDateString() === key);
+              const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
+              const dayTasks = tasks.filter((task) => task.due_at && localDayKeyFromIso(task.due_at, timeZone) === key);
               const inMonth = day.getMonth() === month.getMonth();
               return (
                 <View key={key} style={{ width: '14.28%', minHeight: 64, padding: 2, opacity: inMonth ? 1 : 0.4 }}>

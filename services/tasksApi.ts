@@ -58,6 +58,8 @@ export interface TaskLink {
   item_id: number;
   label: string | null;
   meta?: Record<string, unknown> | null;
+  position?: number;
+  available?: boolean;
 }
 
 export interface TaskActivity {
@@ -73,6 +75,12 @@ export interface Task {
   id: number;
   title: string;
   due_at: string | null;
+  due_inherited?: boolean;
+  parent_task_id?: number | null;
+  source_type?: string | null;
+  source_id?: number | null;
+  origin_type?: string | null;
+  source_available?: boolean;
   completed_at: string | null;
   completion_state?: string;
   is_overdue?: boolean;
@@ -104,6 +112,7 @@ export interface TaskCondition {
   match_reason?: string | null;
   match_email?: string | null;
   match_item_id?: number | null;
+  match_item_type?: string | null;
   version?: number;
   task_title?: string;
 }
@@ -186,6 +195,67 @@ export async function getSourcePreview(sourceType: string, sourceId: number): Pr
   return (await client().get(`${BASE}/source-preview`, { params: { source_type: sourceType, source_id: sourceId } })).data;
 }
 
+export async function addTaskLink(taskId: number, body: { item_type: string; item_id: number; label?: string }): Promise<TaskLink> {
+  return (await client().post(`${BASE}/${taskId}/links`, body)).data;
+}
+
+export async function reorderTaskLinks(taskId: number, ids: number[]): Promise<TaskLink[]> {
+  const res = await client().put(`${BASE}/${taskId}/links/order`, { ids });
+  return res.data.links || [];
+}
+
+export async function reorderSubtasks(taskId: number, ids: number[]): Promise<Task[]> {
+  const res = await client().put(`${BASE}/${taskId}/subtasks/order`, { ids });
+  return res.data.subtasks || [];
+}
+
+export async function reorderBoardTasks(boardId: number, groupId: number | null, ids: number[]): Promise<Task[]> {
+  const res = await client().put(`${BASE}/boards/${boardId}/tasks/order`, { group_id: groupId, ids });
+  return res.data.tasks || [];
+}
+
+export function originChipLabel(type?: string | null): string | null {
+  if (!type) return null;
+  const labels: Record<string, string> = {
+    email_thread: 'Email',
+    chat: 'Chat',
+    chat_message: 'Chat',
+    assist_brief_item: 'Assist',
+    assist_call: 'Assist',
+    meeting: 'Meeting',
+    file: 'File',
+    calendar_event: 'Calendar',
+    client: 'Client',
+  };
+  return labels[type] || 'Other';
+}
+
+export interface ConditionMatchItem {
+  item_type: string;
+  item_id: number;
+  label: string;
+  subtitle?: string | null;
+}
+
+export async function searchConditionItems(params: {
+  taskId: number;
+  kind: string;
+  q?: string;
+  itemType?: string | null;
+  itemId?: number | null;
+}): Promise<ConditionMatchItem[]> {
+  const res = await client().get(`${BASE}/items/search`, {
+    params: {
+      task_id: params.taskId,
+      kind: params.kind,
+      q: params.q || undefined,
+      item_type: params.itemType || undefined,
+      item_id: params.itemId || undefined,
+    },
+  });
+  return res.data.items || [];
+}
+
 export async function addCondition(taskId: number, body: Record<string, unknown>): Promise<TaskDetail> {
   return (await client().post(`${BASE}/${taskId}/conditions`, body)).data;
 }
@@ -216,4 +286,103 @@ export async function getTaskQueues(): Promise<{ client_choice: TaskCondition[];
 
 export function taskIsDone(task: { completion_state?: string | null; completed_at?: string | null }): boolean {
   return task.completion_state === 'completed' || Boolean(task.completed_at);
+}
+
+export function preferredTaskTimezone(accountTimezone?: string | null): string {
+  const account = (accountTimezone || '').trim();
+  if (account) return account;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+function timezoneFromMobileUser(payload: any): string | null {
+  return payload?.data?.timezone || payload?.timezone || payload?.user?.timezone || payload?.data?.user?.timezone || null;
+}
+
+export async function loadPreferredTaskTimezone(): Promise<string> {
+  try {
+    const res = await client().get('/api/v1/mobile/user');
+    return preferredTaskTimezone(timezoneFromMobileUser(res.data));
+  } catch {
+    return preferredTaskTimezone();
+  }
+}
+
+export function formatDueInTimezone(iso: string | null | undefined, timeZone?: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleString(undefined, { timeZone: preferredTaskTimezone(timeZone) });
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
+function zonedParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+    second: get('second'),
+  };
+}
+
+function isoFromZonedParts(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): string {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const shown = zonedParts(new Date(utcGuess), timeZone);
+  const shownAsUtc = Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute, shown.second);
+  return new Date(utcGuess - (shownAsUtc - utcGuess)).toISOString();
+}
+
+/** Interpret a DateTimePicker Date's device-local wall clock in the preferred zone. */
+export function dueIsoFromDate(date: Date, timeZone?: string | null): string {
+  const tz = preferredTaskTimezone(timeZone);
+  return isoFromZonedParts(
+    date.getFullYear(),
+    date.getMonth() + 1,
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+    tz,
+  );
+}
+
+/** Date whose device-local components match the stored instant in the preferred zone. */
+export function pickerDateFromIso(iso: string | Date | null | undefined, timeZone?: string | null): Date {
+  const instant = iso instanceof Date ? iso : iso ? new Date(iso) : new Date();
+  const safe = Number.isNaN(instant.getTime()) ? new Date() : instant;
+  const parts = zonedParts(safe, preferredTaskTimezone(timeZone));
+  return new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0, 0);
+}
+
+export function localDayKeyFromIso(iso: string | null | undefined, timeZone?: string | null): string {
+  if (!iso) return '';
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return '';
+  const parts = zonedParts(instant, preferredTaskTimezone(timeZone));
+  return `${parts.year}-${parts.month - 1}-${parts.day}`;
 }

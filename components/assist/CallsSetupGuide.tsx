@@ -41,7 +41,7 @@ export default function CallsSetupGuide({ captureNumber }: { captureNumber: stri
     return (
       <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}>
         <Text style={{ color: '#92400E', fontSize: 13 }}>
-          Waiting for an admin to assign your GrabDocs capture number. After that, this section shows
+          Choose your included GrabDocs capture number in Assist settings. After that, this section shows
           the number to forward to and eSIM setup steps.
         </Text>
       </View>

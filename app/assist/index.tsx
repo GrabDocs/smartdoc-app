@@ -569,8 +569,8 @@ export default function AssistTodayScreen() {
         key={item.id}
         style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
       >
-        <View style={styles.cardTop}>
-          <View style={styles.cardLeft}>
+        <View>
+          <View>
             <View style={styles.chipRow}>
               <View style={[styles.chip, { backgroundColor: chip.bg }]}>
                 <Text style={[styles.chipText, { color: chip.fg }]}>{typeLabel(item.item_type)}</Text>
@@ -584,7 +584,7 @@ export default function AssistTodayScreen() {
               <Text style={[styles.detail, { color: colors.textSecondary }]}>{item.detail}</Text>
             )}
           </View>
-          <View style={styles.actionCol}>
+          <View style={styles.actionRow}>
             {item.status === 'open' ? (
               <>
                 <TouchableOpacity onPress={() => void markDone(item)}>
@@ -1223,15 +1223,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     overflow: 'hidden',
   },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  cardLeft: { flex: 1, minWidth: 0, overflow: 'hidden' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 4 },
   chip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
   chipText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
   due: { fontSize: 12 },
   title: { fontSize: 16, fontWeight: '600', flexShrink: 1, width: '100%' },
   detail: { fontSize: 13, marginTop: 4, flexShrink: 1, width: '100%' },
-  actionCol: { alignItems: 'flex-end', gap: 8, flexShrink: 0, maxWidth: '42%' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   emptyTitle: { fontSize: 20, fontWeight: '700', marginBottom: 8 },
   primaryBtn: {

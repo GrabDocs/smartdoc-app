@@ -103,7 +103,7 @@ export default function AssistCallDetailScreen() {
         <AppBackButton />
         <AppHeaderTitle>Call detail</AppHeaderTitle>
         {call && !owner_user_id ? (
-          <CreateTaskLink label="Create follow-up task" source_type="assist_call" source_id={call.id} />
+          <CreateTaskLink label="Tasks" source_type="assist_call" source_id={call.id} />
         ) : (
           <View style={{ width: 40 }} />
         )}
@@ -156,7 +156,7 @@ export default function AssistCallDetailScreen() {
             initialTab={summaryContent ? 'recap' : 'transcript'}
             renderActionItemExtra={(text) => (
               <CreateTaskLink
-                label="Task"
+                label="Tasks"
                 title={text.slice(0, 300)}
                 source_type={owner_user_id ? undefined : 'assist_call'}
                 source_id={owner_user_id || !call ? undefined : call.id}

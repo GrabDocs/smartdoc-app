@@ -3134,7 +3134,7 @@ export default function MeetingDetailsScreen() {
                 const meetingDbId = recapClientLink?.itemType === 'video_call' ? recapClientLink.itemId : parseNumericId(meetingId);
                 return (
                   <CreateTaskLink
-                    label="Task"
+                    label="Tasks"
                     title={text.slice(0, 300)}
                     source_type={meetingDbId != null ? 'meeting' : undefined}
                     source_id={meetingDbId ?? undefined}

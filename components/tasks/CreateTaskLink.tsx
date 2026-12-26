@@ -1,11 +1,12 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 import { createTaskHref } from '../../utils/createTaskHref';
 
 export default function CreateTaskLink({
-  label = 'Create task',
+  label = 'Tasks',
   title,
   description,
   due_at,
@@ -36,7 +37,10 @@ export default function CreateTaskLink({
         )
       }
     >
-      <Text style={{ color, fontWeight: '600' }}>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Ionicons name="list-outline" size={16} color={color} />
+        <Text style={{ color, fontWeight: '600' }}>{label}</Text>
+      </View>
     </TouchableOpacity>
   );
 }
