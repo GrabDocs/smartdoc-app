@@ -1,16 +1,20 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import AppBackButton from '../../../components/AppBackButton';
+import AppHeaderIcon, { appHeaderButtonStyle } from '../../../components/AppHeaderIcon';
+import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import {
-  ActivityIndicator,
-  FlatList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useThemeColors } from '../../../hooks/useThemeColors';
+  Badge,
+  Card,
+  EmptyState,
+  kitStyles,
+  ListRow,
+  Notice,
+  Segmented,
+  useScreenPalette,
+} from '../../../components/ui/screenKit';
 import { meetingPollList } from '../../../services/meetingPollApi';
 import { persistentBottomNavContentPad } from '../../../utils/persistentBottomNavInset';
 
@@ -26,197 +30,143 @@ type PollRow = {
 
 type ListView = 'active' | 'archive';
 
-function pollLabel(poll: PollRow) {
-  if (poll.status === 'confirmed') return 'Scheduled';
-  if (poll.status === 'cancelled') return 'Cancelled';
-  if (poll.phase === 'awaiting_host_decision') return 'Waiting for you';
-  return 'Voting open';
+function pollStatus(poll: PollRow): { label: string; tone: 'muted' | 'accent' | 'success' | 'warning' } {
+  if (poll.status === 'confirmed') return { label: 'Scheduled', tone: 'success' };
+  if (poll.status === 'cancelled') return { label: 'Canceled', tone: 'muted' };
+  if (poll.phase === 'awaiting_host_decision') return { label: 'Choose a time', tone: 'warning' };
+  return { label: 'Voting open', tone: 'accent' };
+}
+
+function plural(count: number, one: string): string {
+  return `${count} ${one}${count === 1 ? '' : 's'}`;
 }
 
 export default function MeetingPollListScreen() {
-  const colors = useThemeColors();
+  const palette = useScreenPalette();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [view, setView] = useState<ListView>('active');
-  const [rows, setRows] = useState<PollRow[]>([]);
-  const [activeCount, setActiveCount] = useState(0);
-  const [archiveCount, setArchiveCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<PollRow[] | null>(null);
+  const [counts, setCounts] = useState<{ active: number; archive: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const requestRef = useRef(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const request = ++requestRef.current;
     try {
       const data = await meetingPollList(view);
+      if (request !== requestRef.current) return;
       setRows(data.polls || []);
-      setActiveCount(data.active_count || 0);
-      setArchiveCount(data.archive_count || 0);
+      setCounts({ active: data.active_count || 0, archive: data.archive_count || 0 });
+      setFailed(false);
     } catch {
-      setRows([]);
-    } finally {
-      setLoading(false);
+      if (request === requestRef.current) setFailed(true);
     }
   }, [view]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+
+  const changeView = (next: ListView) => {
+    if (next === view) return;
+    setRows(null);
+    setFailed(false);
+    setView(next);
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  const createPoll = () => router.push('/calendar/meeting-poll/create');
+  const noPolls = counts !== null && counts.active === 0 && counts.archive === 0;
+
+  const renderList = () => {
+    if (!rows) {
+      return failed ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Polls didn't load"
+          body="Check your connection and try again."
+          actionLabel="Try again"
+          onAction={() => { setFailed(false); void load(); }}
+          palette={palette}
+        />
+      ) : <ActivityIndicator style={kitStyles.loading} color={palette.accent} />;
+    }
+    return (
+      <>
+        {failed ? <Notice text="Couldn't refresh your polls." actionLabel="Try again" onAction={() => void refresh()} palette={palette} /> : null}
+        {rows.length > 0 ? (
+          <Card palette={palette}>
+            {rows.map((poll, index) => {
+              const status = pollStatus(poll);
+              return (
+                <ListRow
+                  key={poll.id}
+                  first={index === 0}
+                  title={poll.title}
+                  detail={`${plural(poll.option_count, 'time')} · ${plural(poll.ballot_count, 'response')}`}
+                  onPress={() => router.push(`/calendar/meeting-poll/${poll.id}`)}
+                  trailing={<Badge label={status.label} tone={status.tone} palette={palette} />}
+                  palette={palette}
+                />
+              );
+            })}
+          </Card>
+        ) : view === 'archive' ? (
+          <EmptyState icon="archive-outline" title="No finished polls" body="A poll moves here once you schedule or cancel it." palette={palette} />
+        ) : (
+          <EmptyState
+            icon="people-outline"
+            title={noPolls ? 'No polls yet' : 'No open polls'}
+            body={noPolls ? 'Suggest a few times and find one that works for everyone.' : 'Scheduled and canceled polls are in Archive.'}
+            actionLabel="Create a poll"
+            onAction={createPoll}
+            palette={palette}
+          />
+        )}
+      </>
+    );
+  };
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: colors.text }]}>Meeting polls</Text>
-        <TouchableOpacity onPress={() => router.push('/calendar/meeting-poll/create')}>
-          <Ionicons name="add" size={28} color={colors.primary} />
+    <SafeAreaView edges={['top', 'left', 'right']} style={[kitStyles.flex, { backgroundColor: palette.screen }]}>
+      <View style={kitStyles.header}>
+        <AppBackButton />
+        <AppHeaderTitle>Meeting polls</AppHeaderTitle>
+        <TouchableOpacity style={appHeaderButtonStyle} onPress={createPoll} accessibilityRole="button" accessibilityLabel="Create a poll">
+          <AppHeaderIcon name="add" color={palette.accent} />
         </TouchableOpacity>
       </View>
-      <View style={styles.tabs} accessibilityRole="tablist">
-        {([
-          { id: 'active' as const, label: 'Active', count: activeCount },
-          { id: 'archive' as const, label: 'Archive', count: archiveCount },
-        ]).map((tab) => {
-          const selected = view === tab.id;
-          return (
-            <TouchableOpacity
-              key={tab.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              style={[
-                styles.tab,
-                {
-                  backgroundColor: selected ? colors.primary : colors.card || colors.background,
-                  borderColor: selected ? colors.primary : colors.border,
-                },
-              ]}
-              onPress={() => setView(tab.id)}
-            >
-              <Text style={{ color: selected ? '#fff' : colors.text, fontSize: 14, fontWeight: '600' }}>
-                {tab.label} {tab.count}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-      {loading ? (
-        <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
-      ) : rows.length === 0 ? (
-        <View style={[styles.empty, { paddingBottom: listBottomPad }]}>
-          <View style={[styles.emptyIcon, { backgroundColor: `${colors.primary}14` }]}>
-            <Ionicons name={view === 'archive' ? 'archive-outline' : 'people-outline'} size={36} color={colors.primary} />
-          </View>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>
-            {view === 'archive' ? 'No finished polls' : 'No open polls'}
-          </Text>
-          <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
-            {view === 'archive'
-              ? 'A poll moves here when you schedule it or cancel it.'
-              : activeCount === 0 && archiveCount === 0
-                ? 'Propose times and find one that works for everyone.'
-                : 'Scheduled and cancelled polls are in Archive.'}
-          </Text>
-          {view === 'active' && activeCount === 0 && archiveCount === 0 ? (
-            <TouchableOpacity
-              style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
-              onPress={() => router.push('/calendar/meeting-poll/create')}
-              accessibilityRole="button"
-              accessibilityLabel="Create your first poll"
-            >
-              <Ionicons name="add" size={22} color="#fff" />
-              <Text style={styles.emptyBtnText}>Create your first poll</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      ) : (
-        <FlatList
-          data={rows}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card || colors.background }]}
-              onPress={() => router.push(`/calendar/meeting-poll/${item.id}`)}
-            >
-              <Text style={[styles.cardTitle, { color: colors.text }]}>{item.title}</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
-                {pollLabel(item)} · {item.option_count} times · {item.ballot_count} ballots
-              </Text>
-            </TouchableOpacity>
-          )}
+      <View style={styles.tabs}>
+        <Segmented
+          options={[
+            { key: 'active' as const, label: counts ? `Active (${counts.active})` : 'Active' },
+            { key: 'archive' as const, label: counts ? `Archive (${counts.archive})` : 'Archive' },
+          ]}
+          value={view}
+          onChange={changeView}
+          palette={palette}
         />
-      )}
-    </View>
+      </View>
+      <ScrollView
+        style={kitStyles.flex}
+        contentContainerStyle={[kitStyles.content, { paddingBottom: persistentBottomNavContentPad(insets.bottom) }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[palette.fill]} />}
+      >
+        {renderList()}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  title: { fontSize: 18, fontWeight: '700' },
-  tabs: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingBottom: 4,
-  },
-  tab: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  card: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-  },
-  cardTitle: { fontSize: 16, fontWeight: '600' },
-  empty: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  emptyIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  emptyBody: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  emptyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderRadius: 12,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-  },
-  emptyBtnText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  tabs: { paddingHorizontal: 16, paddingBottom: 8 },
 });

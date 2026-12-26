@@ -4,21 +4,34 @@ import { useNetworkState } from 'expo-network';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
-  Modal,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import CallsSetupGuide from '../../components/assist/CallsSetupGuide';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import {
+  Card,
+  dividerStyle,
+  fieldStyle,
+  kitStyles,
+  ListRow,
+  Notice,
+  PrimaryButton,
+  SecondaryButton,
+  SectionHeader,
+  Sheet,
+  SheetOption,
+  SwitchRow,
+  TextAction,
+  useScreenPalette,
+} from '../../components/ui/screenKit';
 import {
   archiveCursorsActive,
   archiveCursorsResumable,
@@ -50,6 +63,15 @@ import { isNetworkError } from '../../utils/networkErrors';
 
 const RESUMABLE_ARCHIVE = new Set(['paused_credits', 'paused_quota', 'cancelled', 'paused_disconnected']);
 
+const SAVE_POLICIES = [
+  { value: 'auto_when_complete', label: 'Add it right away', detail: 'As soon as your text or email has enough detail.' },
+  { value: 'confirm_always', label: 'Ask me first', detail: 'Assist sends a summary and waits for you to reply YES.' },
+] as const;
+
+function errorText(e: any): string {
+  return e?.response?.data?.message || e?.response?.data?.error || 'Check your connection and try again.';
+}
+
 type ScheduleDraft = {
   schedulePolicy: 'auto_when_complete' | 'confirm_always';
   scheduleSms: boolean;
@@ -58,7 +80,7 @@ type ScheduleDraft = {
 
 export default function AssistSettingsScreen() {
   const router = useRouter();
-  const colors = useThemeColors();
+  const palette = useScreenPalette();
   const insets = useSafeAreaInsets();
   const network = useNetworkState();
   const [status, setStatus] = useState<any>(null);
@@ -94,6 +116,10 @@ export default function AssistSettingsScreen() {
   const [numberPurchaseLoading, setNumberPurchaseLoading] = useState(false);
   const [numberDialogError, setNumberDialogError] = useState<string | null>(null);
   const [setupRetryLoading, setSetupRetryLoading] = useState(false);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [callsSaving, setCallsSaving] = useState(false);
+  const [testCallBusy, setTestCallBusy] = useState(false);
 
   const applyScheduleFromServer = useCallback((schedule: any, st?: any) => {
     if (schedule?.settings) {
@@ -226,18 +252,18 @@ export default function AssistSettingsScreen() {
   }, [setupCompleted, syncActive, syncResumable]);
 
   const saveCalls = async () => {
+    setCallsSaving(true);
     try {
       await setupAssistCalls({ forwarding_configured: true });
       Alert.alert(
-        'Calls setup saved',
-        'Forward your personal number to the GrabDocs capture number, then place a test call. Call 911 from your normal dialer — Assist is not an emergency service.',
+        'Forwarding saved',
+        'Place a test call to check it. For emergencies, call 911 from your normal dialer. Assist is not an emergency service.',
       );
       setStatus(await getAssistStatus());
     } catch (e: any) {
-      Alert.alert(
-        'Calls setup failed',
-        e?.response?.data?.message || e?.response?.data?.error || 'Failed',
-      );
+      Alert.alert('Not saved', errorText(e));
+    } finally {
+      setCallsSaving(false);
     }
   };
 
@@ -279,12 +305,12 @@ export default function AssistSettingsScreen() {
     try {
       const res = await purchaseAssistNumber(selectedNumber);
       setNumberDialogOpen(false);
-      Alert.alert(
-        'Number assigned',
+      setTimeout(() => Alert.alert(
+        'Number added',
         res?.setup_pending
-          ? 'Your GrabDocs number is assigned. GrabDocs is finishing setup for this number.'
-          : 'Your GrabDocs number is assigned. Follow the forwarding steps next.',
-      );
+          ? 'GrabDocs is finishing setup for this number.'
+          : 'Next, forward your calls to it. The steps are under Instructions.',
+      ), 350);
       const st = await getAssistStatus();
       setStatus(st);
       setScheduleCapture(st?.capture_number || null);
@@ -351,789 +377,446 @@ export default function AssistSettingsScreen() {
   const ringDisplay = status?.verified_phone || status?.settings?.ring_number || null;
   const hasVerifiedPhone = Boolean(status?.has_verified_phone && ringDisplay);
   const captureNumber = status?.capture_number || null;
+  const capturePhone = status?.capture_phone;
   const setupDisabled = offline && !setupCompleted;
+  const needsAttention = connectionPills.some((pill) => pill.tone === 'warn');
+  const schedulePhoneReady = Boolean(scheduleOwnerPhone && schedulePhoneVerified);
 
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <View style={styles.header}>
-        <AppBackButton />
-        <AppHeaderTitle>Assist settings</AppHeaderTitle>
-        <TouchableOpacity
-          onPress={() => router.push('/assist/setup' as any)}
-          disabled={setupDisabled}
-          style={{ paddingVertical: 8, paddingLeft: 8, opacity: setupDisabled ? 0.4 : 1 }}
-          accessibilityLabel="Edit settings"
-        >
-          <Text style={{ color: '#0284C7', fontWeight: '700', fontSize: 15 }}>Edit settings</Text>
-        </TouchableOpacity>
+  const saveSchedule = async () => {
+    setScheduleSaving(true);
+    try {
+      const res = await saveAssistScheduleSettings({
+        schedule_write_policy: schedulePolicy,
+        schedule_sms_enabled: smsSchedulingReady && scheduleSms,
+        schedule_email_enabled: scheduleEmail,
+      });
+      applyScheduleFromServer(res, status);
+    } catch (e: any) {
+      Alert.alert('Changes not saved', errorText(e));
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  /** Turn the texting phone off, or back on with the verified account phone. */
+  const updateSchedulePhone = async (enable: boolean) => {
+    setPhoneBusy(true);
+    try {
+      const res: any = await saveAssistScheduleSettings(enable ? { schedule_sms_enabled: true } : { schedule_owner_phone: '' });
+      const saved = res?.settings || {};
+      setScheduleOwnerPhone(saved.schedule_owner_phone || null);
+      setSchedulePhoneVerified(Boolean(saved.schedule_owner_phone_verified_at));
+      const sms =
+        Boolean(scheduleCapture && saved.schedule_owner_phone && saved.schedule_owner_phone_verified_at) &&
+        saved.schedule_sms_enabled === true;
+      setScheduleSms(sms);
+      setSavedSchedule((prev) => ({ ...prev, scheduleSms: sms }));
+    } catch (e: any) {
+      Alert.alert(
+        enable ? "Couldn't use your phone" : "Couldn't remove the phone",
+        e?.response?.data?.message || e?.response?.data?.error
+          || (enable ? 'Verify your account phone in Settings first.' : 'Check your connection and try again.'),
+      );
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const confirmRemoveSchedulePhone = () => {
+    Alert.alert('Stop scheduling by text?', 'Assist will ignore texts from this phone until you turn it back on. Scheduling by email is not affected.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Stop', style: 'destructive', onPress: () => void updateSchedulePhone(false) },
+    ]);
+  };
+
+  const stopImport = () => {
+    Alert.alert('Stop importing mail?', 'Older mail and new mail both stop until you resume. Mail already imported stays in Assist.', [
+      { text: 'Keep importing', style: 'cancel' },
+      {
+        text: 'Stop',
+        style: 'destructive',
+        onPress: () => {
+          progressGen.current += 1;
+          const gen = progressGen.current;
+          setProgress((prev: any) => ({
+            ...(prev || {}),
+            cursors: (prev?.cursors || status?.cursors || []).map((c: any) =>
+              archiveCursorStoppable(c) ? { ...c, status: 'cancelled' } : c,
+            ),
+          }));
+          void cancelAssistArchive()
+            .then(() => getArchiveProgress().catch(() => null))
+            .then((prog) => {
+              if (prog && gen === progressGen.current) setProgress(prog);
+            })
+            .catch(() => {
+              Alert.alert('Import not stopped', 'Check your connection and try again.');
+              void getArchiveProgress()
+                .then((prog) => { if (gen === progressGen.current) setProgress(prog); })
+                .catch(() => undefined);
+            });
+        },
+      },
+    ]);
+  };
+
+  const resumeImport = () => {
+    progressGen.current += 1;
+    const gen = progressGen.current;
+    void resumeAssistArchive()
+      .then(() => getArchiveProgress())
+      .then((prog) => {
+        if (gen === progressGen.current) setProgress(prog);
+      })
+      .catch(() => Alert.alert('Import not resumed', 'Check your connection and try again.'));
+  };
+
+  const testCall = async () => {
+    setTestCallBusy(true);
+    try {
+      await startAssistTestCall();
+      Alert.alert('Calling you now', 'Answer the call on your ring number to finish the test.');
+    } catch (e: any) {
+      Alert.alert("Couldn't place the test call", e?.response?.data?.reason || 'Check your connection and try again.');
+    } finally {
+      setTestCallBusy(false);
+    }
+  };
+
+  const copyAlias = async (address: string) => {
+    await Clipboard.setStringAsync(address);
+    Alert.alert('Copied', address);
+  };
+
+  const openPhoneSettings = () => router.push({
+    pathname: '/(tabs)/settings',
+    params: { openPhone: '1', section: 'profile' },
+  } as any);
+
+  const renderMail = () => (
+    <View style={kitStyles.section}>
+      <SectionHeader label="Mail" palette={palette} />
+      <Card palette={palette}>
+        <ListRow
+          first
+          icon={needsAttention ? 'alert-circle-outline' : 'checkmark-circle-outline'}
+          title={connectionPills.map((pill) => pill.label).join(' · ')}
+          detail={syncSummary || 'Your mailbox is connected. Mail is imported in the background.'}
+          detailLines={4}
+          palette={palette}
+        />
+        {mailboxGroups.map((group) => (
+          <ListRow
+            key={group.label}
+            icon="mail-outline"
+            title={group.label}
+            detail={group.cursors
+              .map((c) => formatArchiveCursorLine({ ...c, mailbox_label: undefined, account_name: undefined }))
+              .join('\n')}
+            detailLines={4}
+            palette={palette}
+          />
+        ))}
+        {cursors.some((c: any) => RESUMABLE_ARCHIVE.has(c.status)) ? (
+          <ListRow icon="play-outline" title="Resume importing" color={palette.accent} onPress={resumeImport} palette={palette} />
+        ) : null}
+        {cursors.some((c: any) => archiveCursorStoppable(c)) ? (
+          <ListRow icon="stop-circle-outline" title="Stop importing" color={palette.danger} onPress={stopImport} palette={palette} />
+        ) : null}
+      </Card>
+    </View>
+  );
+
+  const renderSchedule = () => (
+    <>
+      <View style={kitStyles.section}>
+        <SectionHeader label="Schedule by text" palette={palette} />
+        <Card palette={palette}>
+          <SwitchRow
+            first
+            title="Text to schedule"
+            detail={smsSchedulingReady
+              ? `Text ${scheduleCapture} from your phone to add an event.`
+              : !scheduleCapture ? 'Choose a GrabDocs number for calls first.' : 'Add your verified phone below first.'}
+            value={smsSchedulingReady && scheduleSms}
+            onChange={(next) => { if (smsSchedulingReady) setScheduleSms(next); }}
+            disabled={!smsSchedulingReady}
+            palette={palette}
+          />
+          <ListRow
+            icon="call-outline"
+            title={schedulePhoneReady ? scheduleOwnerPhone! : 'No phone set'}
+            detail="Only texts from this phone are accepted"
+            trailing={(
+              <TextAction
+                label={phoneBusy ? 'Saving…' : schedulePhoneReady ? 'Remove' : 'Use my phone'}
+                disabled={phoneBusy || offline}
+                onPress={schedulePhoneReady ? confirmRemoveSchedulePhone : () => void updateSchedulePhone(true)}
+                palette={palette}
+              />
+            )}
+            palette={palette}
+          />
+        </Card>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: scheduleDirty ? 88 : 16 }}>
-        {offline ? (
-          <View
-            style={{
-              marginBottom: 12,
-              padding: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: colors.isDark ? '#92400E' : '#FCD34D',
-              backgroundColor: colors.isDark ? '#451A03' : '#FFFBEB',
-            }}
-          >
-            <Text
-              style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontWeight: '700', marginBottom: 4 }}
-            >
-              You’re offline
-            </Text>
-            <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontSize: 13 }}>
-              {setupCompleted
-                ? 'Showing the last known Assist setup. Archive progress may be out of date until you reconnect.'
-                : 'Connect to the internet to load Assist settings.'}
-            </Text>
-            <TouchableOpacity style={{ marginTop: 8 }} onPress={() => void loadSettings()}>
-              <Text style={{ color: '#0284C7', fontWeight: '700' }}>Try again</Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
-
-        {!metaReady ? (
-          <Text style={{ color: colors.textSecondary, marginBottom: 12 }}>Loading setup…</Text>
-        ) : !setupCompleted ? (
-          <TouchableOpacity
-            style={styles.link}
-            onPress={() => router.push('/assist/setup' as any)}
-            disabled={offline}
-          >
-            <Text style={{ color: offline ? colors.textSecondary : '#0284C7', fontWeight: '700' }}>
-              {offline ? 'Setup unavailable offline' : 'Finish Assist setup'}
-            </Text>
-          </TouchableOpacity>
-        ) : null}
-
-        {setupCompleted && connectionPills.length > 0 ? (
-          <View
-            style={{
-              marginBottom: 12,
-              padding: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: connectionPills.some((p) => p.tone === 'warn')
-                ? colors.isDark
-                  ? '#92400E'
-                  : '#FDE68A'
-                : colors.isDark
-                  ? '#065F46'
-                  : '#A7F3D0',
-              backgroundColor: connectionPills.some((p) => p.tone === 'warn')
-                ? colors.isDark
-                  ? '#451A03'
-                  : '#FFFBEB'
-                : colors.isDark
-                  ? '#022C22'
-                  : '#ECFDF5',
-            }}
-          >
-            <View style={styles.statusRow}>
-              {connectionPills.map((p) => (
-                <View key={p.key} style={styles.statusOn}>
-                  <Ionicons
-                    name={p.tone === 'ok' ? 'checkmark-circle' : 'warning'}
-                    size={14}
-                    color={
-                      p.tone === 'ok'
-                        ? colors.isDark
-                          ? '#4ADE80'
-                          : '#16a34a'
-                        : colors.isDark
-                          ? '#FBBF24'
-                          : '#D97706'
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.statusOnText,
-                      {
-                        color:
-                          p.tone === 'warn'
-                            ? colors.isDark
-                              ? '#FBBF24'
-                              : '#D97706'
-                            : colors.isDark
-                              ? '#4ADE80'
-                              : '#16a34a',
-                      },
-                    ]}
-                  >
-                    {p.label}
-                  </Text>
-                </View>
-              ))}
-            </View>
-            {syncSummary ? (
-              <Text
-                style={{
-                  color: connectionPills.some((p) => p.tone === 'warn')
-                    ? colors.isDark
-                      ? '#FDE68A'
-                      : '#92400E'
-                    : colors.isDark
-                      ? '#A7F3D0'
-                      : colors.textSecondary,
-                  fontSize: 13,
-                  marginTop: 8,
-                }}
-              >
-                {syncSummary}
-              </Text>
-            ) : (
-              <Text
-                style={{
-                  color: connectionPills.some((p) => p.tone === 'warn')
-                    ? colors.isDark
-                      ? '#FDE68A'
-                      : '#92400E'
-                    : colors.isDark
-                      ? '#A7F3D0'
-                      : colors.textSecondary,
-                  fontSize: 13,
-                  marginTop: 8,
-                }}
-              >
-                Mailbox is bound to Assist. Archive import and live sync run in the background.
-              </Text>
-            )}
-          </View>
-        ) : null}
-
-        {mailboxGroups.length > 0 ? (
-          <>
-            <Text style={[styles.h, { color: colors.text }]}>Archive progress</Text>
-            {mailboxGroups.map((group) => (
-              <View key={group.label} style={{ marginBottom: 10 }}>
-                <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 4 }}>
-                  {group.label}
-                </Text>
-                {group.cursors.map((c: any, i: number) => (
-                    <Text
-                      key={c.id || `${group.label}-${i}`}
-                      style={{ color: colors.textSecondary, marginBottom: 2, marginLeft: 4 }}
-                    >
-                      {formatArchiveCursorLine(c)}
-                    </Text>
-                ))}
-              </View>
-            ))}
-            {cursors.some((c: any) => archiveCursorStoppable(c)) ? (
-              <TouchableOpacity
-                style={[styles.btn, { backgroundColor: '#64748B', marginTop: 8 }]}
-                onPress={() =>
-                  Alert.alert(
-                    'Stop archive until resume?',
-                    'Historical import and new-mail sync stop until you tap Resume. Mail already imported stays in Assist.',
-                    [
-                      { text: 'Keep running', style: 'cancel' },
-                      {
-                        text: 'Stop until resume',
-                        style: 'destructive',
-                        onPress: () => {
-                          progressGen.current += 1;
-                          const gen = progressGen.current;
-                          setProgress((prev: any) => ({
-                            ...(prev || {}),
-                            cursors: (prev?.cursors || status?.cursors || []).map((c: any) =>
-                              archiveCursorStoppable(c) ? { ...c, status: 'cancelled' } : c,
-                            ),
-                          }));
-                          void cancelAssistArchive()
-                            .then(() => {
-                              Alert.alert('Archive', 'Archive stopped until you resume.');
-                              return getArchiveProgress().catch(() => null);
-                            })
-                            .then((prog) => {
-                              if (prog && gen === progressGen.current) setProgress(prog);
-                            })
-                            .catch(() => Alert.alert('Archive', 'Could not stop archive'));
-                        },
-                      },
-                    ],
-                  )
-                }
-              >
-                <Text style={{ color: '#fff', fontWeight: '700' }}>Stop archive until resume</Text>
-              </TouchableOpacity>
-            ) : null}
-            {cursors.some((c: any) => RESUMABLE_ARCHIVE.has(c.status)) ? (
-              <TouchableOpacity
-                style={[styles.btn, { backgroundColor: '#0369A1', marginTop: 8 }]}
-                onPress={() => {
-                  progressGen.current += 1;
-                  const gen = progressGen.current;
-                  void resumeAssistArchive()
-                    .then(() => getArchiveProgress())
-                    .then((prog) => {
-                      if (gen === progressGen.current) setProgress(prog);
-                      Alert.alert('Archive', 'Resume requested.');
-                    })
-                    .catch(() => Alert.alert('Archive', 'Could not resume'));
-                }}
-              >
-                <Text style={{ color: '#fff', fontWeight: '700' }}>Resume archive</Text>
-              </TouchableOpacity>
-            ) : null}
-          </>
-        ) : null}
-
-        <Text style={[styles.h, { color: colors.text }]}>Schedule by text / email</Text>
-        {scheduleCapture ? (
-          <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
-            Text {scheduleCapture} from your verified account phone to schedule.
-          </Text>
-        ) : (
-          <Text style={{ color: '#B45309', marginBottom: 8 }}>
-            Capture number required for SMS scheduling.
-          </Text>
-        )}
-
-        <Text style={{ color: colors.textSecondary, marginBottom: 4, fontSize: 13 }}>
-          Scheduling email address
-        </Text>
-        {schedulingAlias?.alias_address ? (
-          <View style={{ marginBottom: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <Text
-                style={{ flex: 1, color: '#0369A1', fontFamily: 'monospace', fontSize: 13 }}
-                selectable
-              >
-                {schedulingAlias.alias_address}
-              </Text>
-              <TouchableOpacity
-                onPress={() =>
-                  void Clipboard.setStringAsync(schedulingAlias.alias_address).then(() =>
-                    Alert.alert('Copied', schedulingAlias.alias_address),
-                  )
-                }
-                accessibilityRole="button"
-                accessibilityLabel="Copy scheduling email address"
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                style={{ padding: 4 }}
-              >
-                <Ionicons name="copy-outline" size={18} color={colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-              Forward appointment emails here from your verified account email. Assist uses your note
-              above the forward as the instruction.
-            </Text>
-            <TouchableOpacity
-              style={[styles.btn, { backgroundColor: '#64748B', paddingVertical: 8, paddingHorizontal: 12, alignSelf: 'flex-start' }]}
-              onPress={() => router.push(`/email-sync/alias/${schedulingAlias.id}` as any)}
-            >
-              <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Open alias</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={{ marginBottom: 10 }}>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-              Create a scheduling address to forward appointments for Assist. This is separate from
-              document-import aliases.
-            </Text>
-            <TouchableOpacity
-              style={[styles.btn, { backgroundColor: '#0369A1', paddingVertical: 8, paddingHorizontal: 12, opacity: aliasBusy ? 0.6 : 1 }]}
-              disabled={aliasBusy || offline}
-              onPress={() => void createSchedulingAddress()}
-            >
-              <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>
-                {aliasBusy ? 'Creating…' : 'Create scheduling address'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <Text style={{ color: colors.textSecondary, marginBottom: 4 }}>
-          Only your verified account phone can text Assist to schedule. Change that number in Settings
-          → Profile → Phone.
-        </Text>
-        {scheduleOwnerPhone && schedulePhoneVerified ? (
-          <Text style={{ color: colors.text, marginBottom: 8, fontFamily: 'monospace' }}>
-            {scheduleOwnerPhone}
-          </Text>
-        ) : (
-          <Text style={{ color: '#B45309', marginBottom: 8 }}>No verified schedule phone yet</Text>
-        )}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          <TouchableOpacity
-            style={[styles.btn, { backgroundColor: '#64748B', paddingVertical: 8, paddingHorizontal: 12 }]}
-            onPress={() =>
-              Alert.alert(
-                'Clear schedule phone?',
-                'Turns off text scheduling until you restore your verified account phone. Email scheduling stays on.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Clear',
-                    style: 'destructive',
-                    onPress: () =>
-                      void saveAssistScheduleSettings({ schedule_owner_phone: '' })
-                        .then((res: any) => {
-                          const saved = res?.settings || {};
-                          setScheduleOwnerPhone(saved.schedule_owner_phone || null);
-                          setSchedulePhoneVerified(Boolean(saved.schedule_owner_phone_verified_at));
-                          const sms =
-                            Boolean(scheduleCapture && saved.schedule_owner_phone && saved.schedule_owner_phone_verified_at) &&
-                            saved.schedule_sms_enabled === true;
-                          setScheduleSms(sms);
-                          setSavedSchedule((prev) => ({ ...prev, scheduleSms: sms }));
-                          Alert.alert(
-                            'Schedule phone cleared',
-                            'SMS scheduling is off. Email scheduling is unchanged.',
-                          );
-                        })
-                        .catch((e: any) =>
-                          Alert.alert(
-                            'Clear failed',
-                            e?.response?.data?.message || e?.response?.data?.error || 'Failed',
-                          ),
-                        ),
-                  },
-                ],
-              )
-            }
-          >
-            <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Clear schedule phone</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.btn, { backgroundColor: '#0369A1', paddingVertical: 8, paddingHorizontal: 12 }]}
-            onPress={() =>
-              void saveAssistScheduleSettings({ schedule_sms_enabled: true })
-                .then((res: any) => {
-                  const saved = res?.settings || {};
-                  setScheduleOwnerPhone(saved.schedule_owner_phone || null);
-                  setSchedulePhoneVerified(Boolean(saved.schedule_owner_phone_verified_at));
-                  const sms =
-                    Boolean(scheduleCapture && saved.schedule_owner_phone && saved.schedule_owner_phone_verified_at) &&
-                    saved.schedule_sms_enabled === true;
-                  setScheduleSms(sms);
-                  setSavedSchedule((prev) => ({ ...prev, scheduleSms: sms }));
-                  Alert.alert('Schedule phone', 'Restored verified account phone for SMS.');
-                })
-                .catch((e: any) =>
-                  Alert.alert(
-                    'Restore failed',
-                    e?.response?.data?.message ||
-                      e?.response?.data?.error ||
-                      'Verify your account phone in Settings first',
-                  ),
-                )
-            }
-          >
-            <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Use verified account phone</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={[styles.rowBetween, { marginBottom: 10 }]}>
-          <Text style={{ color: colors.text, flex: 1, paddingRight: 12 }}>SMS scheduling</Text>
-          <Switch
-            value={smsSchedulingReady && scheduleSms}
-            onValueChange={(next) => {
-              if (smsSchedulingReady) setScheduleSms(next);
-            }}
-            disabled={!smsSchedulingReady}
-            trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
-            ios_backgroundColor={colors.switchTrackOff}
-            thumbColor={colors.switchThumbAndroid(smsSchedulingReady && scheduleSms)}
-          />
-        </View>
-        <View style={[styles.rowBetween, { marginBottom: 12 }]}>
-          <Text style={{ color: colors.text, flex: 1, paddingRight: 12 }}>Email scheduling</Text>
-          <Switch
+      <View style={kitStyles.section}>
+        <SectionHeader label="Schedule by email" palette={palette} />
+        <Card palette={palette}>
+          <SwitchRow
+            first
+            title="Email to schedule"
+            detail="Forward an appointment from your account email and Assist adds it."
             value={scheduleEmail}
-            onValueChange={setScheduleEmail}
-            trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
-            ios_backgroundColor={colors.switchTrackOff}
-            thumbColor={colors.switchThumbAndroid(scheduleEmail)}
+            onChange={setScheduleEmail}
+            palette={palette}
           />
-        </View>
+          {schedulingAlias?.alias_address ? (
+            <>
+              <ListRow
+                icon="copy-outline"
+                title={schedulingAlias.alias_address}
+                detail="Tap to copy. Add a note above the forwarded email to tell Assist what to do."
+                detailLines={3}
+                onPress={() => void copyAlias(schedulingAlias.alias_address)}
+                trailing={null}
+                palette={palette}
+              />
+              <ListRow
+                icon="settings-outline"
+                title="Address settings"
+                onPress={() => router.push(`/email-sync/alias/${schedulingAlias.id}` as any)}
+                palette={palette}
+              />
+            </>
+          ) : (
+            <ListRow
+              icon="add-circle-outline"
+              title="Create a scheduling address"
+              detail="The address you forward appointments to"
+              busy={aliasBusy}
+              disabled={offline}
+              onPress={() => void createSchedulingAddress()}
+              palette={palette}
+            />
+          )}
+        </Card>
+      </View>
 
-        <Text style={{ color: colors.textSecondary, marginBottom: 6, fontSize: 13 }}>
-          When to save events
-        </Text>
-        <TouchableOpacity
-          onPress={() =>
-            setSchedulePolicy((p) =>
-              p === 'auto_when_complete' ? 'confirm_always' : 'auto_when_complete',
-            )
-          }
-          style={[
-            styles.optionBtn,
-            { borderColor: colors.border, backgroundColor: colors.background },
-          ]}
-        >
-          <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>
-            {schedulePolicy === 'auto_when_complete' ? 'Create when complete' : 'Always confirm'}
-          </Text>
-          <Ionicons name="swap-horizontal" size={18} color={colors.textSecondary} />
-        </TouchableOpacity>
-        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12, marginTop: 6 }}>
-          {schedulePolicy === 'auto_when_complete'
-            ? 'Saves the event as soon as the text or email has what it needs.'
-            : 'Sends a summary and waits for you to reply YES before saving.'}
-        </Text>
+      <View style={kitStyles.section}>
+        <SectionHeader label="Before adding an event" palette={palette} />
+        <Card palette={palette}>
+          {SAVE_POLICIES.map((option, index) => {
+            const on = schedulePolicy === option.value;
+            return (
+              <ListRow
+                key={option.value}
+                first={index === 0}
+                title={option.label}
+                detail={option.detail}
+                onPress={() => setSchedulePolicy(option.value)}
+                trailing={(
+                  <Ionicons
+                    name={on ? 'radio-button-on' : 'radio-button-off'}
+                    size={22}
+                    color={on ? palette.accent : palette.muted}
+                    accessibilityLabel={on ? 'Selected' : 'Not selected'}
+                  />
+                )}
+                palette={palette}
+              />
+            );
+          })}
+        </Card>
+      </View>
+    </>
+  );
 
-        <TouchableOpacity
-          style={[
-            styles.btn,
-            { backgroundColor: scheduleDirty ? '#0369A1' : '#94A3B8', marginBottom: 16 },
-          ]}
-          disabled={!scheduleDirty}
-          onPress={() =>
-            void saveAssistScheduleSettings({
-              schedule_write_policy: schedulePolicy,
-              schedule_sms_enabled: smsSchedulingReady && scheduleSms,
-              schedule_email_enabled: scheduleEmail,
-            })
-              .then((res: any) => {
-                applyScheduleFromServer(res, status);
-                Alert.alert('Saved', 'Schedule settings updated.');
-              })
-              .catch((e: any) =>
-                Alert.alert(
-                  'Save failed',
-                  e?.response?.data?.message || e?.response?.data?.error || 'Failed',
-                ),
-              )
-          }
-        >
-          <Text style={{ color: '#fff', fontWeight: '700' }}>Save schedule settings</Text>
-        </TouchableOpacity>
+  const renderCalls = () => {
+    if (!detailsReady) return <ActivityIndicator style={styles.callsLoading} color={palette.accent} />;
+    if (!captureNumber) {
+      return (
+        <Card palette={palette}>
+          <ListRow
+            first
+            icon="call-outline"
+            title="Choose your GrabDocs number"
+            detail="Your first number is included. Calls you forward to it are answered by Assist."
+            onPress={openNumberDialog}
+            palette={palette}
+          />
+        </Card>
+      );
+    }
+    return (
+      <>
+        {capturePhone?.status === 'setup_pending' ? (
+          <Notice
+            text="Your number is still being set up"
+            actionLabel={setupRetryLoading ? 'Trying again…' : 'Try again'}
+            onAction={() => void retryNumberSetup()}
+            palette={palette}
+          />
+        ) : null}
+        {capturePhone?.status === 'grace' ? (
+          <Notice
+            text="Your Assist access has ended"
+            detail={`This number is held for you ${capturePhone.grace_ends_at
+              ? `until ${new Date(capturePhone.grace_ends_at).toLocaleDateString()}`
+              : 'for 30 days'}.`}
+            palette={palette}
+          />
+        ) : null}
+        <Card palette={palette}>
+          <ListRow first icon="call-outline" title={captureNumber} detail="Your GrabDocs number. Forward your calls here." palette={palette} />
+          <ListRow
+            icon="phone-portrait-outline"
+            title={hasVerifiedPhone ? ringDisplay : 'No verified phone yet'}
+            detail="The phone Assist rings. Tap to change it in Settings."
+            onPress={openPhoneSettings}
+            palette={palette}
+          />
+          <ListRow
+            icon="checkmark-done-outline"
+            title="I've set up forwarding"
+            busy={callsSaving}
+            disabled={!hasVerifiedPhone}
+            onPress={() => void saveCalls()}
+            trailing={null}
+            palette={palette}
+          />
+          <ListRow icon="pulse-outline" title="Place a test call" busy={testCallBusy} onPress={() => void testCall()} trailing={null} palette={palette} />
+        </Card>
+      </>
+    );
+  };
 
-        {status?.calls_enabled ? (
-          <>
-            <View
-              style={{
-                marginTop: 18,
-                marginBottom: 6,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-              }}
-            >
-              <Text style={[styles.h, { color: colors.text, marginTop: 0, marginBottom: 0 }]}>
-                Calls setup
-              </Text>
-              <TouchableOpacity onPress={() => setSetupOpen(true)}>
-                <Text style={{ color: '#0284C7', fontWeight: '700' }}>Setup instructions</Text>
-              </TouchableOpacity>
-            </View>
-            {!detailsReady ? (
-              <Text style={{ color: colors.textSecondary, fontSize: 13 }}>Loading Calls details…</Text>
-            ) : captureNumber ? (
-              <>
-                <View style={{ marginTop: 4, marginBottom: 8 }}>
-                  <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
-                    Capture number:{' '}
-                    <Text style={{ color: colors.text, fontFamily: 'monospace', fontWeight: '700' }}>
-                      {captureNumber}
-                    </Text>
-                  </Text>
-                  {status?.capture_phone?.status === 'setup_pending' ? (
-                    <View style={{ marginTop: 8, gap: 6 }}>
-                      <Text style={{ color: '#B45309', fontSize: 13 }}>
-                        GrabDocs is finishing setup for this number.
-                      </Text>
-                      <TouchableOpacity disabled={setupRetryLoading} onPress={() => void retryNumberSetup()}>
-                        <Text style={{ color: '#0284C7', fontWeight: '700', opacity: setupRetryLoading ? 0.5 : 1 }}>
-                          {setupRetryLoading ? 'Retrying setup…' : 'Retry setup'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  ) : null}
-                  {status?.capture_phone?.status === 'grace' ? (
-                    <Text style={{ color: '#B45309', fontSize: 13, marginTop: 8 }}>
-                      Assist access ended. This number is held
-                      {status.capture_phone.grace_ends_at
-                        ? ` until ${new Date(status.capture_phone.grace_ends_at).toLocaleDateString()}`
-                        : ' for 30 days'}
-                      .
-                    </Text>
-                  ) : null}
-                </View>
-                <View style={{ marginTop: 12, marginBottom: 8 }}>
-                  <Text style={[styles.h, { color: colors.text, marginTop: 0, marginBottom: 2 }]}>
-                    Ring number
-                  </Text>
-                  <Text style={{ color: colors.textSecondary, fontSize: 11, marginBottom: 6 }}>
-                    Uses your verified phone from Settings
-                  </Text>
-                  {hasVerifiedPhone ? (
-                    <Text style={{ color: colors.text, fontFamily: 'monospace', fontSize: 14 }}>
-                      {ringDisplay}
-                    </Text>
-                  ) : (
-                    <Text style={{ color: '#B45309', fontSize: 13 }}>No verified phone yet.</Text>
-                  )}
-                  <TouchableOpacity
-                    onPress={() =>
-                      router.push({
-                        pathname: '/(tabs)/settings',
-                        params: { openPhone: '1', section: 'profile' },
-                      } as any)
-                    }
-                    style={{ marginTop: 8 }}
-                  >
-                    <Text style={{ color: '#0284C7', fontWeight: '700' }}>Change in Settings →</Text>
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity
-                  style={[styles.btn, !hasVerifiedPhone ? { opacity: 0.5 } : null]}
-                  disabled={!hasVerifiedPhone}
-                  onPress={() => void saveCalls()}
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>Save Calls setup</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.btn, { backgroundColor: '#0369A1', marginTop: 8 }]}
-                  onPress={() =>
-                    void startAssistTestCall()
-                      .then(() =>
-                        Alert.alert(
-                          'Test call',
-                          'GrabDocs is calling your ring number. Calls stays Needs attention until that call completes.',
-                        ),
-                      )
-                      .catch((e) =>
-                        Alert.alert('Test call', e?.response?.data?.reason || 'Could not place the test call'),
-                      )
-                  }
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>Re-test ring path</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <View style={{ gap: 8 }}>
-                <Text style={{ color: '#B45309', fontSize: 13 }}>
-                  Choose your included GrabDocs capture number.
-                </Text>
-                <TouchableOpacity style={styles.btn} onPress={openNumberDialog}>
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>Choose a number</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </>
+  return (
+    <SafeAreaView style={[kitStyles.flex, { backgroundColor: palette.screen }]} edges={['top', 'left', 'right']}>
+      <View style={kitStyles.header}>
+        <AppBackButton />
+        <AppHeaderTitle>Assist settings</AppHeaderTitle>
+        {setupCompleted ? (
+          <TextAction label="Edit setup" onPress={() => router.push('/assist/setup' as any)} palette={palette} />
+        ) : null}
+      </View>
+
+      <ScrollView style={kitStyles.flex} contentContainerStyle={[kitStyles.content, { paddingBottom: scheduleDirty ? 24 : insets.bottom + 24 }]}>
+        {offline ? (
+          <Notice
+            text="You're offline"
+            detail={setupCompleted
+              ? 'These are your last known settings. Import progress may be out of date.'
+              : 'Connect to the internet to load Assist settings.'}
+            actionLabel="Try again"
+            onAction={() => void loadSettings()}
+            palette={palette}
+          />
         ) : null}
 
-        <Text style={[styles.h, { color: colors.text }]}>Retention</Text>
-        <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
-          Disconnecting the mailbox stops sync for Email Replies and Assist but keeps previously archived
-          Assist mail. Account deletion removes Assist-owned data via a cleanup job; linked independent
-          Files are left alone.
-        </Text>
+        {!metaReady ? <ActivityIndicator style={kitStyles.loading} color={palette.accent} /> : (
+          <>
+            {!setupCompleted ? (
+              <View style={kitStyles.section}>
+                <Card palette={palette}>
+                  <ListRow
+                    first
+                    icon="construct-outline"
+                    title="Finish Assist setup"
+                    detail={setupDisabled ? 'Not available offline' : 'A few steps left before Assist can help.'}
+                    disabled={setupDisabled}
+                    onPress={() => router.push('/assist/setup' as any)}
+                    palette={palette}
+                  />
+                </Card>
+              </View>
+            ) : renderMail()}
+
+            {renderSchedule()}
+
+            {status?.calls_enabled ? (
+              <View style={kitStyles.section}>
+                <SectionHeader label="Calls" palette={palette}>
+                  <TextAction label="Instructions" onPress={() => setSetupOpen(true)} palette={palette} />
+                </SectionHeader>
+                {renderCalls()}
+              </View>
+            ) : null}
+
+            <SectionHeader label="What happens to your data" palette={palette} />
+            <Text style={[kitStyles.note, { color: palette.muted }]}>
+              If you disconnect your mailbox, new mail stops coming in and mail already imported stays in Assist. If you delete
+              your account, Assist data is deleted too. Files you saved separately are kept.
+            </Text>
+          </>
+        )}
       </ScrollView>
 
       {scheduleDirty ? (
-        <View
-          style={{
-            position: 'absolute',
-            left: 16,
-            right: 16,
-            bottom: Math.max(insets.bottom, 12),
-            paddingVertical: 12,
-            paddingHorizontal: 14,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: colors.isDark ? '#92400E' : '#FCD34D',
-            backgroundColor: colors.isDark ? '#451A03' : '#FFFBEB',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
-          <Text
-            style={{
-              color: colors.isDark ? '#FEF3C7' : '#92400E',
-              fontWeight: '700',
-              fontSize: 13,
-              flex: 1,
-            }}
-          >
-            Unsaved schedule changes
-          </Text>
-          <TouchableOpacity onPress={discardScheduleDraft} hitSlop={8}>
-            <Text style={{ color: '#92400E', fontWeight: '600', fontSize: 13 }}>Discard</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() =>
-              void saveAssistScheduleSettings({
-                schedule_write_policy: schedulePolicy,
-                schedule_sms_enabled: smsSchedulingReady && scheduleSms,
-                schedule_email_enabled: scheduleEmail,
-              })
-                .then((res: any) => {
-                  applyScheduleFromServer(res, status);
-                  Alert.alert('Saved', 'Schedule settings updated.');
-                })
-                .catch((e: any) =>
-                  Alert.alert(
-                    'Save failed',
-                    e?.response?.data?.message || e?.response?.data?.error || 'Failed',
-                  ),
-                )
-            }
-            hitSlop={8}
-          >
-            <Text style={{ color: '#0284C7', fontWeight: '700', fontSize: 13 }}>Save</Text>
-          </TouchableOpacity>
+        <View style={[styles.footer, dividerStyle(palette), { backgroundColor: palette.card, paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <View style={kitStyles.flex}>
+            <SecondaryButton label="Discard" disabled={scheduleSaving} onPress={discardScheduleDraft} palette={palette} />
+          </View>
+          <View style={kitStyles.flex}>
+            <PrimaryButton label="Save changes" busy={scheduleSaving} onPress={() => void saveSchedule()} palette={palette} />
+          </View>
         </View>
       ) : null}
 
-      <Modal
+      <Sheet
         visible={numberDialogOpen}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setNumberDialogOpen(false)}
+        title="Choose a number"
+        onClose={() => setNumberDialogOpen(false)}
+        footer={(
+          <PrimaryButton
+            label="Use this number"
+            busy={numberPurchaseLoading}
+            disabled={!selectedNumber}
+            onPress={() => void confirmNumber()}
+            palette={palette}
+          />
+        )}
+        palette={palette}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
-          <View style={styles.header}>
-            <View style={{ width: 40 }} />
-            <AppHeaderTitle>Choose a number</AppHeaderTitle>
-            <TouchableOpacity
-              onPress={() => setNumberDialogOpen(false)}
-              style={{ width: 40, alignItems: 'flex-end', padding: 8 }}
-              accessibilityLabel="Close"
-            >
-              <Ionicons name="close" size={24} color={colors.text} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView
-            contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            <Text style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 12 }}>
-              Search US numbers with voice and text. Your first number is included. Search does not
-              reserve a number.
-            </Text>
-            <TextInput
-              style={[
-                styles.input,
-                { color: colors.text, borderColor: colors.border, backgroundColor: colors.card },
-              ]}
-              placeholder="Area code"
-              placeholderTextColor={colors.textSecondary}
-              keyboardType="number-pad"
-              maxLength={3}
-              value={areaCode}
-              onChangeText={(value) => setAreaCode(value.replace(/\D/g, '').slice(0, 3))}
-            />
-            <TouchableOpacity
-              style={[styles.btn, numberSearchLoading ? { opacity: 0.5 } : null]}
-              disabled={numberSearchLoading}
-              onPress={() => void searchNumbers()}
-            >
-              <Text style={{ color: '#fff', fontWeight: '700' }}>
-                {numberSearchLoading ? 'Searching…' : 'Search'}
-              </Text>
-            </TouchableOpacity>
-            {numberDialogError ? (
-              <Text style={{ color: '#B45309', fontSize: 13, marginBottom: 8 }}>{numberDialogError}</Text>
-            ) : null}
-            {availableNumbers.map((row) => {
-              const selected = selectedNumber === row.phone_number;
-              const place = [row.locality, row.region].filter(Boolean).join(', ');
-              return (
-                <TouchableOpacity
-                  key={row.phone_number}
-                  onPress={() => setSelectedNumber(row.phone_number)}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: selected ? '#0284C7' : colors.border,
-                    backgroundColor: selected ? (colors.isDark ? '#0C4A6E' : '#E0F2FE') : colors.card,
-                    borderRadius: 10,
-                    padding: 12,
-                    marginBottom: 8,
-                  }}
-                >
-                  <Text style={{ color: colors.text, fontFamily: 'monospace', fontWeight: '700' }}>
-                    {row.friendly_name || row.phone_number}
-                  </Text>
-                  {place ? (
-                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>{place}</Text>
-                  ) : null}
-                </TouchableOpacity>
-              );
-            })}
-            <TouchableOpacity
-              style={[styles.btn, !selectedNumber || numberPurchaseLoading ? { opacity: 0.5 } : null]}
-              disabled={!selectedNumber || numberPurchaseLoading}
-              onPress={() => void confirmNumber()}
-            >
-              <Text style={{ color: '#fff', fontWeight: '700' }}>
-                {numberPurchaseLoading ? 'Assigning…' : 'Confirm number'}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
+        <Text style={[styles.sheetText, { color: palette.muted }]}>
+          US numbers with calls and texts. Your first number is included. A number isn&apos;t held for you until you choose it.
+        </Text>
+        <View style={styles.search}>
+          <TextInput
+            style={[fieldStyle(palette), kitStyles.flex]}
+            placeholder="Area code"
+            placeholderTextColor={palette.muted}
+            accessibilityLabel="Area code"
+            keyboardType="number-pad"
+            maxLength={3}
+            value={areaCode}
+            onChangeText={(value) => setAreaCode(value.replace(/\D/g, '').slice(0, 3))}
+          />
+          <SecondaryButton label="Search" busy={numberSearchLoading} onPress={() => void searchNumbers()} palette={palette} />
+        </View>
+        {numberDialogError ? <Text style={[kitStyles.help, { color: palette.danger }]}>{numberDialogError}</Text> : null}
+        {availableNumbers.map((row) => (
+          <SheetOption
+            key={row.phone_number}
+            label={row.friendly_name || row.phone_number}
+            detail={[row.locality, row.region].filter(Boolean).join(', ')}
+            selected={selectedNumber === row.phone_number}
+            onPress={() => setSelectedNumber(row.phone_number)}
+            palette={palette}
+          />
+        ))}
+      </Sheet>
 
-      <Modal
-        visible={setupOpen}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSetupOpen(false)}
-      >
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
-          <View style={styles.header}>
-            <View style={{ width: 40 }} />
-            <AppHeaderTitle>Setup instructions</AppHeaderTitle>
-            <TouchableOpacity
-              onPress={() => setSetupOpen(false)}
-              style={{ width: 40, alignItems: 'flex-end', padding: 8 }}
-              accessibilityLabel="Close"
-            >
-              <Ionicons name="close" size={24} color={colors.text} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
-            <CallsSetupGuide captureNumber={captureNumber} />
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
+      <Sheet visible={setupOpen} title="Set up calls" onClose={() => setSetupOpen(false)} palette={palette}>
+        <CallsSetupGuide captureNumber={captureNumber} />
+      </Sheet>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-  },
-  h: { fontWeight: '700', marginTop: 18, marginBottom: 6 },
-  link: { marginBottom: 8 },
-  input: { borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 8 },
-  btn: {
-    backgroundColor: '#0284C7',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  statusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
-  statusOn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  statusOnText: { fontSize: 12, fontWeight: '600', color: '#16a34a' },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  optionBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  callsLoading: { marginVertical: 24 },
+  footer: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  sheetText: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  search: { flexDirection: 'row', gap: 8, marginBottom: 8 },
 });

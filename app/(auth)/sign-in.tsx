@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
 import {
     Alert,
     KeyboardAvoidingView,
@@ -34,6 +34,7 @@ export default function SignInScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ email?: string; username?: string }>();
   const themeColorsHook = useThemeColors();
+  const styles = useMemo(() => createStyles(themeColorsHook), [themeColorsHook]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [rememberDevice, setRememberDevice] = useState(false);
@@ -575,7 +576,7 @@ export default function SignInScreen() {
           {/* Username Input */}
           <View style={styles.inputContainer}>
             <View style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+              <Ionicons name="person-outline" size={20} color={themeColorsHook.textSecondary} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 placeholder="Username"
@@ -584,11 +585,11 @@ export default function SignInScreen() {
                 autoCapitalize="none"
                 textContentType="username"
                 autoComplete="username"
-                placeholderTextColor="#999"
+                placeholderTextColor={themeColorsHook.textSecondary}
               />
               {username.length > 0 && (
                 <TouchableOpacity onPress={() => setUsername('')}>
-                  <Ionicons name="close-circle" size={20} color="#ccc" />
+                  <Ionicons name="close-circle" size={20} color={themeColorsHook.textSecondary} />
                 </TouchableOpacity>
               )}
             </View>
@@ -597,7 +598,7 @@ export default function SignInScreen() {
           {/* Password Input */}
           <View style={styles.inputContainer}>
             <View style={styles.inputWrapper}>
-              <Ionicons name="lock-closed-outline" size={20} color="#666" style={styles.inputIcon} />
+              <Ionicons name="lock-closed-outline" size={20} color={themeColorsHook.textSecondary} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 placeholder="Password"
@@ -607,13 +608,13 @@ export default function SignInScreen() {
                 autoCorrect={false}
                 autoCapitalize="none"
                 textContentType="password"
-                placeholderTextColor="#999"
+                placeholderTextColor={themeColorsHook.textSecondary}
               />
               <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
                 <Ionicons 
                   name={showPassword ? "eye-off-outline" : "eye-outline"} 
                   size={20} 
-                  color="#666" 
+                  color={themeColorsHook.textSecondary} 
                 />
               </TouchableOpacity>
             </View>
@@ -639,7 +640,7 @@ export default function SignInScreen() {
                 onPress={handleBiometricLogin}
                 disabled={loading}
                 loading={loading}
-                spinnerColor="#007AFF"
+                spinnerColor={themeColorsHook.isDark ? '#60A5FA' : '#2563EB'}
                 replaceWithSpinner={false}
               >
                 <Ionicons 
@@ -650,7 +651,7 @@ export default function SignInScreen() {
                     'finger-print'
                   } 
                   size={20} 
-                  color="#007AFF" 
+                  color={themeColorsHook.isDark ? '#60A5FA' : '#2563EB'} 
                 />
                 <Text style={styles.faceIdText}>{biometricType}</Text>
               </FeedbackTouchable>
@@ -679,7 +680,7 @@ export default function SignInScreen() {
           <Link href="/forgot-password" asChild>
             <TouchableOpacity style={styles.forgotPasswordContainer}>
               <Text style={styles.forgotPasswordText}>Forgot username or password?</Text>
-              <Ionicons name="open-outline" size={16} color="#007AFF" />
+              <Ionicons name="open-outline" size={16} color={themeColorsHook.isDark ? '#60A5FA' : '#2563EB'} />
             </TouchableOpacity>
           </Link>
 
@@ -697,7 +698,7 @@ export default function SignInScreen() {
               onPress={handleGoogleSignIn}
               disabled={loading}
               loading={loading}
-              spinnerColor="#007AFF"
+              spinnerColor={themeColorsHook.isDark ? '#60A5FA' : '#2563EB'}
               replaceWithSpinner={false}
             >
               <GoogleLogo size={20} />
@@ -737,10 +738,10 @@ export default function SignInScreen() {
 
 const isAndroid = Platform.OS === 'android';
 
-const styles = StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useThemeColors>) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
   },
   content: {
     flex: 1,
@@ -771,13 +772,13 @@ const styles = StyleSheet.create({
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     minHeight: 48,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
   },
   inputIcon: {
     marginRight: 10,
@@ -785,7 +786,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontSize: 16,
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     minHeight: 24,
     paddingVertical: 4,
   },
@@ -804,7 +805,7 @@ const styles = StyleSheet.create({
   },
   rememberMeLabel: {
     fontSize: isAndroid ? 14 : 16,
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   faceIdContainer: {
     flexDirection: 'row',
@@ -812,12 +813,12 @@ const styles = StyleSheet.create({
   },
   faceIdText: {
     fontSize: isAndroid ? 14 : 16,
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     marginLeft: 6,
     fontWeight: '500',
   },
   errorContainer: {
-    backgroundColor: '#ffebee',
+    backgroundColor: c.isDark ? '#450A0A' : '#ffebee',
     padding: isAndroid ? 8 : 12,
     borderRadius: 8,
     marginBottom: isAndroid ? 10 : 16,
@@ -825,11 +826,11 @@ const styles = StyleSheet.create({
     borderLeftColor: '#f44336',
   },
   errorText: {
-    color: '#c62828',
+    color: c.isDark ? '#FECACA' : '#c62828',
     fontSize: 14,
   },
   signInButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#2563EB',
     paddingVertical: isAndroid ? 12 : 16,
     borderRadius: isAndroid ? 8 : 12,
     alignItems: 'center',
@@ -850,7 +851,7 @@ const styles = StyleSheet.create({
     marginBottom: isAndroid ? 10 : 16,
   },
   forgotPasswordText: {
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontSize: isAndroid ? 14 : 16,
     marginRight: 6,
   },
@@ -862,11 +863,11 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#e0e0e0',
+    backgroundColor: c.isDark ? c.border : '#e0e0e0',
   },
   dividerText: {
     marginHorizontal: isAndroid ? 8 : 10,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     fontSize: 14,
   },
   socialContainer: {
@@ -883,17 +884,19 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   googleButton: {
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
   },
   appleButton: {
     backgroundColor: '#000',
+    borderWidth: c.isDark ? 1 : 0,
+    borderColor: c.border,
   },
   socialButtonText: {
     fontSize: 18,
     fontWeight: '500',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   appleButtonText: {
     color: '#fff',
@@ -906,11 +909,11 @@ const styles = StyleSheet.create({
   },
   signUpText: {
     fontSize: isAndroid ? 14 : 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
   },
   signUpLink: {
     fontSize: isAndroid ? 14 : 16,
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontWeight: '500',
   },
 }); 

@@ -8407,6 +8407,7 @@ export default function ChatsScreen() {
           ) : (
             <FlatList
               data={filteredChats}
+              ListEmptyComponent={renderEmptyChats()}
               keyExtractor={(item, index) => item ? `history-${item.type}-${item.id}-${index}` : `history-${index}`}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 88 }}
@@ -8598,6 +8599,7 @@ export default function ChatsScreen() {
       ) : (
         <FlatList
           data={filteredChats}
+          ListEmptyComponent={renderEmptyChats()}
           renderItem={renderChatItem}
           keyExtractor={(item, index) => item ? `${item.type}-${item.id}-${index}` : `${index}-${Math.random()}`}
           refreshControl={
@@ -8627,6 +8629,21 @@ export default function ChatsScreen() {
       )}
       </TapToToggleHeaderView>
     </SafeAreaView>
+    );
+  };
+
+  const renderEmptyChats = () => {
+    const query = searchQuery.trim();
+    return (
+      <View style={{ alignItems: 'center', paddingVertical: 48, paddingHorizontal: 24 }}>
+        <Ionicons name={query ? 'search-outline' : 'chatbubbles-outline'} size={36} color={colors.textSecondary} />
+        <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600', marginTop: 12, textAlign: 'center' }}>
+          {query ? 'No chats found' : 'No chats yet'}
+        </Text>
+        <Text style={{ color: colors.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 4, textAlign: 'center' }}>
+          {query ? `Nothing matches “${query}”.` : 'Chats you start will show up here.'}
+        </Text>
+      </View>
     );
   };
 

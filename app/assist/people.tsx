@@ -1,36 +1,49 @@
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import {
-  FlatList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import {
+  Card,
+  EmptyState,
+  kitStyles,
+  ListRow,
+  Notice,
+  SectionHeader,
+  TextAction,
+  useScreenPalette,
+} from '../../components/ui/screenKit';
 import { listAssistPeople } from '../../services/assistApi';
+
+type Person = { user_id: number; email?: string | null; username?: string | null; role?: string | null };
+type SharedAccount = { owner_user_id: number; workspace_id: number; owner_email?: string | null; role?: string | null };
+type People = { members: Person[]; shared: SharedAccount[]; workspaceId: number | null };
+
+function roleLabel(role?: string | null): string | null {
+  const text = (role || '').trim().replace(/_/g, ' ');
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : null;
+}
 
 export default function AssistPeopleScreen() {
   const router = useRouter();
-  const colors = useThemeColors();
-  const [members, setMembers] = useState<any[]>([]);
-  const [shared, setShared] = useState<any[]>([]);
-  const [workspaceId, setWorkspaceId] = useState<number | null>(null);
-  const [message, setMessage] = useState('');
+  const palette = useScreenPalette();
+  const insets = useSafeAreaInsets();
+  const [people, setPeople] = useState<People | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await listAssistPeople();
-      setMembers(res?.members || []);
-      setShared(res?.accounts_i_can_view || []);
-      setWorkspaceId(res?.workspace_id || null);
-      setMessage(res?.message || '');
+      setPeople({
+        members: res?.members || [],
+        shared: res?.accounts_i_can_view || [],
+        workspaceId: res?.workspace_id || null,
+      });
+      setFailed(false);
     } catch {
-      /* ignore */
+      setFailed(true);
     }
   }, []);
 
@@ -40,92 +53,94 @@ export default function AssistPeopleScreen() {
     }, [load]),
   );
 
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  const renderPeople = (data: People) => (
+    <>
+      {failed ? <Notice text="Couldn't refresh this list." actionLabel="Try again" onAction={() => void refresh()} palette={palette} /> : null}
+      <View style={kitStyles.section}>
+        <SectionHeader label="Can see your Assist" palette={palette}>
+          {data.workspaceId ? (
+            <TextAction label="Manage" onPress={() => router.push('/workspaces' as any)} palette={palette} />
+          ) : null}
+        </SectionHeader>
+        {data.members.length > 0 ? (
+          <Card palette={palette}>
+            {data.members.map((person, index) => (
+              <ListRow
+                key={person.user_id}
+                first={index === 0}
+                icon="person-outline"
+                title={person.email || person.username || 'GrabDocs user'}
+                detail={roleLabel(person.role)}
+                palette={palette}
+              />
+            ))}
+          </Card>
+        ) : (
+          <Text style={[kitStyles.note, { color: palette.muted }]}>
+            {data.workspaceId ? 'No one else has access.' : 'Finish setting up Assist before you invite anyone.'}
+          </Text>
+        )}
+        {data.workspaceId ? (
+          <Text style={[kitStyles.note, kitStyles.help, { color: palette.muted }]}>
+            To add a helper, invite them to your Assist workspace. Only people you invite can see your calls, messages and email.
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={kitStyles.section}>
+        <SectionHeader label="Shared with you" palette={palette} />
+        {data.shared.length > 0 ? (
+          <Card palette={palette}>
+            {data.shared.map((account, index) => (
+              <ListRow
+                key={`${account.owner_user_id}-${account.workspace_id}`}
+                first={index === 0}
+                icon="people-outline"
+                title={account.owner_email || 'GrabDocs user'}
+                detail={roleLabel(account.role)}
+                onPress={() => router.push({
+                  pathname: '/assist',
+                  params: { owner_user_id: String(account.owner_user_id) },
+                } as any)}
+                palette={palette}
+              />
+            ))}
+          </Card>
+        ) : (
+          <Text style={[kitStyles.note, { color: palette.muted }]}>When someone gives you access to their Assist, it shows up here.</Text>
+        )}
+      </View>
+    </>
+  );
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <View style={styles.header}>
+    <SafeAreaView style={[kitStyles.flex, { backgroundColor: palette.screen }]} edges={['top', 'left', 'right']}>
+      <View style={kitStyles.header}>
         <AppBackButton />
         <AppHeaderTitle>People</AppHeaderTitle>
-        <View style={{ width: 40 }} />
       </View>
-      <View style={{ padding: 16 }}>
-        <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
-          {message ||
-            'Invite helpers with the standard workspace invite for your Assist workspace. Only invited people can see Assist data.'}
-        </Text>
-        {workspaceId ? (
-          <TouchableOpacity
-            style={styles.btn}
-            onPress={() => router.push(`/workspaces` as any)}
-          >
-            <Text style={{ color: '#fff', fontWeight: '700' }}>Open workspace members</Text>
-          </TouchableOpacity>
-        ) : (
-          <Text style={{ color: colors.textSecondary }}>Finish Assist setup to create the Assist workspace.</Text>
-        )}
-      </View>
-      <FlatList
-        data={members}
-        keyExtractor={(item) => String(item.user_id)}
-        contentContainerStyle={{ paddingHorizontal: 16 }}
-        ListHeaderComponent={
-          <Text style={[styles.section, { color: colors.text }]}>People on your Assist workspace</Text>
-        }
-        renderItem={({ item }) => (
-          <View style={[styles.card, { borderColor: colors.border }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>
-                {item.email || item.username || `User #${item.user_id}`}
-              </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{item.role}</Text>
-            </View>
-          </View>
-        )}
-        ListFooterComponent={
-          <View style={{ marginTop: 24 }}>
-            <Text style={[styles.section, { color: colors.text }]}>Accounts I can view</Text>
-            {shared.length === 0 ? (
-              <Text style={{ color: colors.textSecondary }}>None yet.</Text>
-            ) : (
-              shared.map((h) => (
-                <TouchableOpacity
-                  key={`${h.owner_user_id}-${h.workspace_id}`}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/assist',
-                      params: { owner_user_id: String(h.owner_user_id) },
-                    } as any)
-                  }
-                >
-                  <Text style={{ color: '#0284C7', marginBottom: 8, fontWeight: '600' }}>
-                    {h.owner_email || `Owner #${h.owner_user_id}`} · {h.role}
-                  </Text>
-                </TouchableOpacity>
-              ))
-            )}
-          </View>
-        }
-      />
+      <ScrollView
+        style={kitStyles.flex}
+        contentContainerStyle={[kitStyles.content, { paddingBottom: insets.bottom + 24 }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[palette.fill]} />}
+      >
+        {people ? renderPeople(people) : failed ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="People didn't load"
+            body="Check your connection and try again."
+            actionLabel="Try again"
+            onAction={() => { setFailed(false); void load(); }}
+            palette={palette}
+          />
+        ) : <ActivityIndicator style={kitStyles.loading} color={palette.accent} />}
+      </ScrollView>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-  },
-  btn: { backgroundColor: '#0284C7', paddingHorizontal: 14, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
-  section: { fontWeight: '700', marginBottom: 8 },
-  card: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-});

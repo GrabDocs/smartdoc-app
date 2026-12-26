@@ -6,9 +6,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     ActivityIndicator,
     Alert,
+    BackHandler,
     Keyboard,
     Linking,
-    Modal,
     Platform,
     ScrollView,
     StyleSheet,
@@ -18,22 +18,41 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import AdaptiveListPickerModal from '../../components/AdaptiveListPickerModal';
 import AppBackButton from '../../components/AppBackButton';
+import AppHeaderIcon, { appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import GuestPreviewCalendar from '../../components/scheduling/GuestPreviewCalendar';
 import RescheduleReminderField from '../../components/scheduling/RescheduleReminderField';
 import ClientsButton from '../../components/clients/ClientsButton';
-import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
 import { createBookingShareAdapter } from '../../components/share/resourceAdapters';
 import ShareAccessSheet from '../../components/share/ShareAccessSheet';
 import {
     pickDocumentsLikeFilesScreen,
     pickGalleryImagesLikeFilesScreen,
 } from '../../components/signatures/DocumentSourcePicker';
+import {
+    Badge,
+    Card,
+    DetailRow,
+    dividerStyle,
+    EmptyState,
+    fieldStyle,
+    kitStyles,
+    ListRow,
+    Notice,
+    PrimaryButton,
+    SecondaryButton,
+    SectionHeader,
+    Segmented,
+    Sheet,
+    SheetAction,
+    SheetOption,
+    SwitchRow,
+    TextAction,
+    useScreenPalette,
+} from '../../components/ui/screenKit';
 import { FRONTEND_URL } from '../../constants/Config';
 import { useMinimizableSheet } from '../../hooks/useMinimizableSheet';
-import { useThemeColors } from '../../hooks/useThemeColors';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { apiService } from '../../services/api';
 import {
@@ -69,7 +88,25 @@ const DAY_LABELS: Record<(typeof DAYS)[number], string> = {
   sat: 'Sat',
   sun: 'Sun',
 };
+const DAY_NAMES: Record<(typeof DAYS)[number], string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
 const INTERVALS = [15, 30, 45, 60];
+/** iOS can't open a sheet while another one is still closing. */
+const SHEET_SWAP_MS = 350;
+const TABS = [{ key: 'events', label: 'Event types' }, { key: 'hours', label: 'Hours' }] as const;
+const KINDS = [{ key: 'one_on_one', label: 'One person' }, { key: 'group', label: 'A group' }] as const;
+const AVAILABILITY_MODES = [
+  { value: 'weekly', label: 'Every week', help: 'The same hours repeat each week.' },
+  { value: 'weekly_with_overrides', label: 'Every week, with changes', help: 'Weekly hours, plus dates you close or give different hours.' },
+  { value: 'specific_dates', label: 'Only certain dates', help: 'Guests can book only the dates you add. Weekly hours are not used.' },
+] as const;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_GUEST_FILES = 5;
 
@@ -309,7 +346,27 @@ function kindLabel(kind: string) {
 type TimeTarget =
   | { kind: 'weekly'; day: (typeof DAYS)[number]; index: number; field: 'start' | 'end' }
   | { kind: 'date'; dateKey: string; index: number; field: 'start' | 'end' };
-type BoundDateField = 'availabilityStartDate' | 'availabilityEndDate' | 'newDateKey';
+type BoundDateField = 'availabilityStartDate' | 'availabilityEndDate' | 'newDate';
+
+function formatIsoDate(value: string): string {
+  const parts = parseIsoDateParts(value);
+  if (!parts) return value;
+  return new Date(parts.y, parts.m - 1, parts.d).toLocaleDateString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+  });
+}
+
+function formatWhen(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+}
+
+function formatMinutes(total: number): string {
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return [hours ? `${hours} hr` : null, minutes || !hours ? `${minutes} min` : null].filter(Boolean).join(' ');
+}
 
 function parseTime(value: string): Date {
   const date = new Date();
@@ -346,7 +403,8 @@ function answerLines(response: Record<string, unknown> | null | undefined) {
 }
 
 export default function CalendarSchedulingScreen() {
-  const colors = useThemeColors();
+  const palette = useScreenPalette();
+  const inputStyle = [fieldStyle(palette), { backgroundColor: palette.card }];
   const insets = useSafeAreaInsets();
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const router = useRouter();
@@ -357,9 +415,6 @@ export default function CalendarSchedulingScreen() {
   const [dateHours, setDateHours] = useState<DateHours>({});
   const [availabilityStartDate, setAvailabilityStartDate] = useState('');
   const [availabilityEndDate, setAvailabilityEndDate] = useState('');
-  const [savedAvailabilityStartDate, setSavedAvailabilityStartDate] = useState('');
-  const [savedAvailabilityEndDate, setSavedAvailabilityEndDate] = useState('');
-  const [newDateKey, setNewDateKey] = useState('');
   const [timezone, setTimezone] = useState('UTC');
   const [interval, setInterval] = useState('30');
   const [notice, setNotice] = useState('0');
@@ -378,12 +433,13 @@ export default function CalendarSchedulingScreen() {
   const [formPickerOpen, setFormPickerOpen] = useState(false);
   const [timeTarget, setTimeTarget] = useState<TimeTarget | null>(null);
   const [boundDateField, setBoundDateField] = useState<BoundDateField | null>(null);
-  const [timePickerNonce, setTimePickerNonce] = useState(0);
-  const [datePickerNonce, setDatePickerNonce] = useState(0);
   const [pickerDate, setPickerDate] = useState(() => new Date());
   const [selectedType, setSelectedType] = useState<number | null>(null);
   const [accessTypeId, setAccessTypeId] = useState<number | null>(null);
   const [signups, setSignups] = useState<Signup[]>([]);
+  const [signupsState, setSignupsState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [menuTypeId, setMenuTypeId] = useState<number | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [requestRescheduleTarget, setRequestRescheduleTarget] = useState<{
     typeId: number;
     bookingId: number;
@@ -400,7 +456,6 @@ export default function CalendarSchedulingScreen() {
     Alert.alert(title, body);
   }, []);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [slotHealth, setSlotHealth] = useState<AvailabilityConflict[]>([]);
   const [slotHealthLoading, setSlotHealthLoading] = useState(false);
   const [slotHealthInfo, setSlotHealthInfo] = useState<{
     window_last_date?: string | null;
@@ -419,9 +474,10 @@ export default function CalendarSchedulingScreen() {
   const uploadSheet = useMinimizableSheet();
   const draftCountRef = useRef(0);
   const resumeFilesRef = useRef(false);
+  const signupsForRef = useRef<number | null>(null);
   draftCountRef.current = draftFiles.length;
   const [tab, setTab] = useState<'events' | 'hours'>('events');
-  const [eventsView, setEventsView] = useState<'list' | 'detail'>('list');
+  const [eventsView, setEventsView] = useState<'list' | 'detail' | 'create'>('list');
   const [kbInset, setKbInset] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
   const scrollHostRef = useRef<View>(null);
@@ -430,16 +486,12 @@ export default function CalendarSchedulingScreen() {
   const kbInsetRef = useRef(0);
   kbInsetRef.current = kbInset;
 
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const refreshSlotHealth = useCallback(async () => {
     setSlotHealthLoading(true);
     try {
       const res = await bookingSlotHealth();
-      setSlotHealth(Array.isArray(res?.conflicts) ? res.conflicts : []);
       setSlotHealthInfo(res || null);
     } catch {
-      setSlotHealth([]);
       setSlotHealthInfo(null);
     } finally {
       setSlotHealthLoading(false);
@@ -465,8 +517,6 @@ export default function CalendarSchedulingScreen() {
     const endBound = saved.availability_end_date || '';
     setAvailabilityStartDate(startBound);
     setAvailabilityEndDate(endBound);
-    setSavedAvailabilityStartDate(startBound);
-    setSavedAvailabilityEndDate(endBound);
     setInterval(String(saved.slot_interval_minutes ?? 30));
     setNotice(String(saved.minimum_notice_minutes ?? 0));
     setWindowDays(String(saved.booking_window_days ?? 60));
@@ -476,9 +526,14 @@ export default function CalendarSchedulingScreen() {
     setForms(formList.forms || []);
   }, [refreshSlotHealth]);
 
-  React.useEffect(() => {
-    load().catch(() => notify('Scheduling', 'Could not load scheduling.'));
-  }, [load, notify]);
+  const initialLoad = useCallback(() => {
+    setLoadState('loading');
+    load().then(() => setLoadState('ready')).catch(() => setLoadState('failed'));
+  }, [load]);
+
+  useEffect(() => {
+    initialLoad();
+  }, [initialLoad]);
 
   const revealFocusedField = useCallback(() => {
     const delay = kbInsetRef.current > 0 ? 40 : 280;
@@ -576,7 +631,6 @@ export default function CalendarSchedulingScreen() {
     }
     setPickerDate(parseTime(value));
     setTimeTarget(target);
-    setTimePickerNonce((nonce) => nonce + 1);
   };
 
   const openTimePicker = (day: (typeof DAYS)[number], index: number, field: 'start' | 'end', value: string) => {
@@ -593,11 +647,18 @@ export default function CalendarSchedulingScreen() {
     return new Date(parts.y, parts.m - 1, parts.d);
   };
 
+  const addDate = (iso: string) => {
+    setDateHours((current) => (current[iso] !== undefined ? current : {
+      ...current,
+      [iso]: availabilityMode === 'weekly_with_overrides' ? [] : [{ start: '09:00', end: '17:00' }],
+    }));
+  };
+
   const applyBoundDate = (field: BoundDateField, date: Date) => {
     const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     if (field === 'availabilityStartDate') setAvailabilityStartDate(iso);
     else if (field === 'availabilityEndDate') setAvailabilityEndDate(iso);
-    else setNewDateKey(iso);
+    else addDate(iso);
   };
 
   const openBoundDatePicker = (field: BoundDateField, value: string) => {
@@ -615,7 +676,6 @@ export default function CalendarSchedulingScreen() {
     }
     setPickerDate(current);
     setBoundDateField(field);
-    setDatePickerNonce((nonce) => nonce + 1);
   };
 
   const formTitle = forms.find((form) => form.id === formId)?.title || 'No form';
@@ -672,12 +732,16 @@ export default function CalendarSchedulingScreen() {
     bufferBefore,
     bufferAfter,
   ]);
-  const displayConflicts = saveTimeConflicts || [];
+  const displayConflicts = useMemo(() => saveTimeConflicts || [], [saveTimeConflicts]);
   /** One banner only — prefer a blocking conflict over warnings. */
   const primaryConflict = useMemo(
     () => displayConflicts.find((c) => c.blocking) || displayConflicts[0] || null,
     [displayConflicts],
   );
+  // Save sits in the footer, so bring the reason into view when a save reports a problem.
+  useEffect(() => {
+    if (primaryConflict) scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [primaryConflict]);
   const saveSuggestedWindowDays = displayConflicts.reduce<number | null>((max, c) => {
     if (c.suggested_booking_window_days == null) return max;
     const next = Number(c.suggested_booking_window_days);
@@ -816,8 +880,6 @@ export default function CalendarSchedulingScreen() {
       if (saved?.date_hours && typeof saved.date_hours === 'object') {
         setDateHours(saved.date_hours);
       }
-      setSavedAvailabilityStartDate(availabilityStartDate);
-      setSavedAvailabilityEndDate(availabilityEndDate);
       const savedParts: string[] = [];
       if (res?.window_adjusted) {
         savedParts.push(
@@ -828,17 +890,15 @@ export default function CalendarSchedulingScreen() {
       try {
         const health = await bookingSlotHealth();
         const healthConflicts = Array.isArray(health?.conflicts) ? health.conflicts : [];
-        setSlotHealth(healthConflicts);
         setSlotHealthInfo(health || null);
         postSaveConflicts = snapshotHoursConflicts(
-          healthConflicts.map((c) => ({
+          healthConflicts.map((c: AvailabilityConflict) => ({
             ...c,
             message: `${c.message} (Checked against your saved schedule; save to recheck.)`,
           })),
         );
         setSaveTimeConflicts(postSaveConflicts);
       } catch {
-        setSlotHealth([]);
         setSlotHealthInfo(null);
         postSaveConflicts = snapshotHoursConflicts();
         setSaveTimeConflicts(postSaveConflicts);
@@ -907,6 +967,10 @@ export default function CalendarSchedulingScreen() {
     } finally {
       setUploadingFiles(false);
     }
+  };
+
+  const reopenFiles = () => {
+    setTimeout(() => setFilesOpen(true), SHEET_SWAP_MS);
   };
 
   const openGuestUploadOptions = () => {
@@ -1032,6 +1096,7 @@ export default function CalendarSchedulingScreen() {
         createdType?.public_path && createdType.slug && createdType.slug !== requestedSlug
           ? `Your booking link is ${createdType.public_path}.`
           : undefined;
+      setEventsView('list');
       notify(
         'Event type created',
         failedNames.length
@@ -1051,7 +1116,7 @@ export default function CalendarSchedulingScreen() {
 
   const selected = types.find((item) => item.id === selectedType) || null;
   const showTabs = eventsView === 'list';
-  const title = eventsView === 'detail' ? (selected?.name || 'Event') : 'Scheduling';
+  const title = eventsView === 'create' ? 'New event type' : eventsView === 'detail' ? (selected?.name || 'Event type') : 'Scheduling';
   const listedTypes = useMemo(
     () => [...types].sort(compareEventTypes),
     [types],
@@ -1106,13 +1171,23 @@ export default function CalendarSchedulingScreen() {
     [load],
   );
 
+  const loadSignups = (typeId: number) => {
+    setSignups([]);
+    setSignupsState('loading');
+    signupsForRef.current = typeId;
+    bookingListSignups(typeId)
+      .then((data) => {
+        if (signupsForRef.current !== typeId) return;
+        setSignups(data.signups || []);
+        setSignupsState('ready');
+      })
+      .catch(() => { if (signupsForRef.current === typeId) setSignupsState('failed'); });
+  };
+
   const openDetail = (item: EventType) => {
     setSelectedType(item.id);
-    setSignups([]);
     setEventsView('detail');
-    bookingListSignups(item.id)
-      .then((data) => setSignups(data.signups || []))
-      .catch(() => Alert.alert('Scheduling', 'Could not load signups.'));
+    loadSignups(item.id);
   };
 
   const goBack = () => {
@@ -1123,802 +1198,703 @@ export default function CalendarSchedulingScreen() {
     router.back();
   };
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
-      <View style={styles.header}>
-        <AppBackButton onPress={goBack} />
-        <AppHeaderTitle>{title}</AppHeaderTitle>
-        <View style={{ width: 40 }} />
+  // Android's back button should leave the form or event before it leaves Scheduling.
+  useFocusEffect(
+    useCallback(() => {
+      if (eventsView === 'list') return undefined;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        setEventsView('list');
+        return true;
+      });
+      return () => sub.remove();
+    }, [eventsView]),
+  );
+
+  const menuType = types.find((item) => item.id === menuTypeId) || null;
+  const menuIndex = listedTypes.findIndex((item) => item.id === menuTypeId);
+  const canCreate = !!name.trim() && SLUG_RE.test(slug) && !creating && !uploadingFiles;
+  const showHours = tab === 'hours' && eventsView === 'list';
+
+  /** Close the event menu before showing anything else, since iOS drops overlapping sheets. */
+  const fromMenu = (action: () => void) => {
+    setMenuTypeId(null);
+    setTimeout(action, SHEET_SWAP_MS);
+  };
+
+  const copyBookingLink = async (item: EventType) => {
+    await Clipboard.setStringAsync(`${FRONTEND_URL.replace(/\/$/, '')}${item.public_path}`);
+    notify('Copied', 'Booking link copied.');
+  };
+
+  const sendRescheduleRequest = async () => {
+    if (!requestRescheduleTarget || requestRescheduleLoading) return;
+    if (requestRescheduleRemind && !requestRescheduleReminderAt) {
+      notify('Choose a time', 'Choose when to send the reminder.');
+      return;
+    }
+    setRequestRescheduleLoading(true);
+    try {
+      await bookingRequestReschedule(
+        requestRescheduleTarget.typeId,
+        requestRescheduleTarget.bookingId,
+        requestRescheduleReason.trim(),
+        requestRescheduleRemind && requestRescheduleReminderAt
+          ? requestRescheduleReminderAt.toISOString()
+          : null,
+      );
+      const data = await bookingListSignups(requestRescheduleTarget.typeId);
+      setSignups(data.signups || []);
+      setRequestRescheduleTarget(null);
+      setRequestRescheduleReason('');
+      setRequestRescheduleRemind(false);
+      setRequestRescheduleReminderAt(null);
+      notify(
+        'Request sent',
+        requestRescheduleRemind
+          ? 'The guest will get an email now, and a reminder if they have not rebooked.'
+          : 'The guest will get an email to choose another time.',
+      );
+    } catch (error: any) {
+      notify('Could not send', error?.response?.data?.error || 'Could not send the reschedule request.');
+    } finally {
+      setRequestRescheduleLoading(false);
+    }
+  };
+
+  const renderTime = (label: string, value: string, onPress: () => void) => (
+    <TouchableOpacity
+      style={[styles.time, { borderColor: palette.border }]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${formatTime12hr(value)}`}
+    >
+      <Text style={[styles.timeText, { color: palette.text }]}>{formatTime12hr(value)}</Text>
+    </TouchableOpacity>
+  );
+
+  const renderIntervals = (
+    label: string,
+    intervals: Interval[],
+    onPick: (index: number, field: 'start' | 'end', value: string) => void,
+    onChange: (next: Interval[]) => void,
+  ) => (
+    <View style={styles.intervals}>
+      {intervals.map((row, index) => (
+        <View key={index} style={styles.intervalRow}>
+          {renderTime(`${label} start`, row.start, () => onPick(index, 'start', row.start))}
+          <Text style={[styles.timeText, { color: palette.muted }]}>–</Text>
+          {renderTime(`${label} end`, row.end, () => onPick(index, 'end', row.end))}
+          <TouchableOpacity
+            onPress={() => onChange(intervals.filter((_, itemIndex) => itemIndex !== index))}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${label} hours`}
+            style={styles.removeTime}
+          >
+            <Ionicons name="close" size={20} color={palette.muted} />
+          </TouchableOpacity>
+        </View>
+      ))}
+      <View style={styles.addHours}>
+        <TextAction label="Add hours" onPress={() => onChange([...intervals, { start: '13:00', end: '17:00' }])} palette={palette} />
       </View>
-      {showTabs ? (
-        <View style={styles.tabs}>
-          {([
-            ['events', 'Events'],
-            ['hours', 'Hours'],
-          ] as const).map(([key, label]) => {
-            const on = tab === key;
+    </View>
+  );
+
+  const renderNumber = (label: string, unit: string, value: string, onChange: (value: string) => void, first = false) => (
+    <View style={[styles.numberRow, !first && dividerStyle(palette)]}>
+      <Text style={[styles.numberLabel, { color: palette.text }]}>{label}</Text>
+      <TextInput
+        style={[styles.numberInput, { borderColor: palette.border, color: palette.text }]}
+        value={value}
+        onChangeText={onChange}
+        keyboardType="number-pad"
+        accessibilityLabel={`${label}, ${unit}`}
+        onFocus={revealFocusedField}
+      />
+      <Text style={[styles.numberUnit, { color: palette.muted }]}>{unit}</Text>
+    </View>
+  );
+
+  const renderHours = () => (
+    <>
+      {primaryConflict ? (
+        <Notice
+          tone={primaryConflict.blocking ? 'danger' : 'warning'}
+          text={primaryConflict.message}
+          detail={[
+            ...(primaryConflict.details?.slice(0, 5) || []),
+            primaryConflict.dates?.length
+              ? `${primaryConflict.dates.slice(0, 8).map(formatIsoDate).join('\n')}${primaryConflict.dates.length > 8 ? '\n…' : ''}`
+              : null,
+          ].filter(Boolean).join('\n')}
+          palette={palette}
+        />
+      ) : null}
+
+      <View style={kitStyles.section}>
+        <SectionHeader label="When you're available" palette={palette} />
+        <Card palette={palette}>
+          {AVAILABILITY_MODES.map((option, index) => {
+            const on = availabilityMode === option.value;
             return (
-              <TouchableOpacity
-                key={key}
-                style={[styles.tab, on && styles.tabOn]}
-                onPress={() => setTab(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-              >
-                <Text style={[styles.tabText, on && styles.tabTextOn]}>{label}</Text>
-              </TouchableOpacity>
+              <ListRow
+                key={option.value}
+                first={index === 0}
+                title={option.label}
+                detail={option.help}
+                detailLines={3}
+                onPress={() => setAvailabilityMode(option.value)}
+                trailing={(
+                  <Ionicons
+                    name={on ? 'radio-button-on' : 'radio-button-off'}
+                    size={22}
+                    color={on ? palette.accent : palette.muted}
+                    accessibilityLabel={on ? 'Selected' : 'Not selected'}
+                  />
+                )}
+                palette={palette}
+              />
             );
           })}
-        </View>
-      ) : null}
-      <View ref={scrollHostRef} style={styles.scrollHost}>
-      <ScrollView
-        ref={scrollRef}
-        style={styles.scroll}
-        contentContainerStyle={[styles.body, { paddingBottom: Math.max(listBottomPad, 48 + kbInset) }]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        nestedScrollEnabled
-        scrollEventThrottle={16}
-        onScroll={(event) => {
-          scrollYRef.current = event.nativeEvent.contentOffset.y;
-        }}
-      >
-        {primaryConflict ? (
-          <View style={[styles.conflictBanner, primaryConflict.blocking && styles.conflictBannerBlocking, styles.topConflictBanner]}>
-            <Text style={[styles.conflictText, primaryConflict.blocking && styles.conflictTextBlocking]}>
-              {primaryConflict.message}
-            </Text>
-            {primaryConflict.details?.slice(0, 5).map((line) => (
-              <Text key={line} style={styles.conflictDates}>• {line}</Text>
-            ))}
-            {primaryConflict.dates?.length ? (
-              <Text style={styles.conflictDates}>
-                Dates: {primaryConflict.dates.slice(0, 8).join(', ')}
-                {primaryConflict.dates.length > 8 ? '…' : ''}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
+        </Card>
+      </View>
 
-        {tab === 'hours' && eventsView === 'list' ? (
-        <>
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Availability schedule</Text>
-          <View style={styles.modeRow}>
-            {(
-              [
-                { value: 'weekly' as const, label: 'Weekly', help: 'Offer appointments on a recurring weekly schedule.' },
-                { value: 'specific_dates' as const, label: 'Specific dates', help: 'Offer appointments only on the dates you select. These dates do not repeat weekly.' },
-                { value: 'weekly_with_overrides' as const, label: 'Weekly + overrides', help: 'Use your regular weekly hours, with the ability to open or close individual dates.' },
-              ] as const
-            ).map((option) => {
-              const on = availabilityMode === option.value;
+      {availabilityMode !== 'specific_dates' ? (
+        <View style={kitStyles.section}>
+          <SectionHeader label="Weekly hours" palette={palette} />
+          <Card palette={palette}>
+            {DAYS.map((day, dayIndex) => {
+              const intervals = hours[day] || [];
+              const open = intervals.length > 0;
               return (
-                <TouchableOpacity
-                  key={option.value}
-                  style={[styles.modeChip, on && styles.chipOn]}
-                  onPress={() => setAvailabilityMode(option.value)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={option.label}
-                  accessibilityHint={option.help}
-                >
-                  <Text style={[styles.modeChipText, on && styles.chipTextOn]} numberOfLines={2}>
-                    {option.label}
-                  </Text>
-                </TouchableOpacity>
+                <View key={day} style={dayIndex > 0 && dividerStyle(palette)}>
+                  <SwitchRow
+                    first
+                    title={DAY_NAMES[day]}
+                    detail={open ? null : 'Unavailable'}
+                    value={open}
+                    onChange={(next) => setDayIntervals(day, next ? [{ start: '09:00', end: '17:00' }] : [])}
+                    palette={palette}
+                  />
+                  {open ? renderIntervals(
+                    DAY_NAMES[day],
+                    intervals,
+                    (index, field, value) => openTimePicker(day, index, field, value),
+                    (next) => setDayIntervals(day, next),
+                  ) : null}
+                </View>
               );
             })}
-          </View>
+          </Card>
+        </View>
+      ) : null}
 
-          {availabilityMode !== 'specific_dates' ? (
-            <>
-              <Text style={[styles.label, { marginTop: 8 }]}>Weekly hours</Text>
-              {DAYS.map((day) => {
-                const intervals = hours[day] || [];
-                const open = intervals.length > 0;
+      {availabilityMode !== 'weekly' ? (
+        <View style={kitStyles.section}>
+          <SectionHeader label={availabilityMode === 'specific_dates' ? 'Dates' : 'Changed dates'} palette={palette}>
+            <TextAction label="Add date" onPress={() => openBoundDatePicker('newDate', '')} palette={palette} />
+          </SectionHeader>
+          {Object.keys(dateHours).length === 0 ? (
+            <Text style={[kitStyles.note, { color: palette.muted }]}>
+              {availabilityMode === 'specific_dates'
+                ? 'Add the dates guests can book. Your weekly hours are not used.'
+                : 'Add a date to close it or give it different hours.'}
+            </Text>
+          ) : (
+            <Card palette={palette}>
+              {Object.keys(dateHours).sort().map((dayKey, dateIndex) => {
+                const intervals = dateHours[dayKey] || [];
+                const closed = intervals.length === 0;
+                const label = formatIsoDate(dayKey);
                 return (
-                  <View key={day} style={styles.dayBlock}>
-                    <View style={styles.dayHeader}>
-                      <TouchableOpacity
-                        style={styles.dayToggle}
-                        onPress={() => {
-                          if (open) setDayIntervals(day, []);
-                          else setDayIntervals(day, [{ start: '09:00', end: '17:00' }]);
-                        }}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: open }}
-                        accessibilityLabel={`${DAY_LABELS[day]} available`}
-                      >
-                        <Ionicons
-                          name={open ? 'checkbox' : 'square-outline'}
-                          size={22}
-                          color={open ? '#2563eb' : colors.textSecondary}
-                        />
-                        <Text style={styles.dayLabel}>{DAY_LABELS[day]}</Text>
-                      </TouchableOpacity>
-                      {!open ? <Text style={styles.unavailable}>Unavailable</Text> : null}
-                    </View>
-                    {open ? (
-                      <View style={styles.intervalCol}>
-                        {intervals.map((row, index) => (
-                          <View key={`${day}-${index}`} style={styles.intervalRow}>
-                            <TouchableOpacity
-                              style={styles.time}
-                              onPress={() => openTimePicker(day, index, 'start', row.start)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${DAY_LABELS[day]} start`}
-                            >
-                              <Text style={styles.timeText}>{formatTime12hr(row.start)}</Text>
-                            </TouchableOpacity>
-                            <Text style={styles.dash}>–</Text>
-                            <TouchableOpacity
-                              style={styles.time}
-                              onPress={() => openTimePicker(day, index, 'end', row.end)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${DAY_LABELS[day]} end`}
-                            >
-                              <Text style={styles.timeText}>{formatTime12hr(row.end)}</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              onPress={() => setDayIntervals(day, intervals.filter((_, itemIndex) => itemIndex !== index))}
-                              hitSlop={8}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Remove ${DAY_LABELS[day]} hours`}
-                              style={styles.removeBtn}
-                            >
-                              <Ionicons name="close" size={20} color={colors.textSecondary} />
-                            </TouchableOpacity>
-                          </View>
-                        ))}
-                        <TouchableOpacity
-                          onPress={() => setDayIntervals(day, [...intervals, { start: '13:00', end: '17:00' }])}
-                        >
-                          <Text style={styles.link}>Add hours</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </>
-          ) : null}
-
-          {(availabilityMode === 'specific_dates' || availabilityMode === 'weekly_with_overrides') ? (
-            <View style={{ marginTop: 12 }}>
-              <Text style={styles.label}>
-                {availabilityMode === 'specific_dates' ? 'Specific dates' : 'Date overrides'}
-              </Text>
-              {availabilityMode === 'specific_dates' ? (
-                <Text style={styles.conflictHint}>
-                  Guests only see the dates listed here. Weekly hours are ignored — to offer Fridays, add each Friday date (or switch to Weekly).
-                </Text>
-              ) : null}
-              <TouchableOpacity style={styles.pickerField} onPress={() => openBoundDatePicker('newDateKey', newDateKey)}>
-                <Text style={styles.pickerValue}>{newDateKey || 'Pick a date'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{ marginTop: 8 }}
-                onPress={() => {
-                  if (!/^\d{4}-\d{2}-\d{2}$/.test(newDateKey)) {
-                    Alert.alert('Date', 'Pick a date first');
-                    return;
-                  }
-                  if (dateHours[newDateKey] !== undefined) {
-                    setNewDateKey('');
-                    return;
-                  }
-                  setDateHours({
-                    ...dateHours,
-                    [newDateKey]:
-                      availabilityMode === 'weekly_with_overrides'
-                        ? []
-                        : [{ start: '09:00', end: '17:00' }],
-                  });
-                  setNewDateKey('');
-                }}
-              >
-                <Text style={styles.link}>Add date</Text>
-              </TouchableOpacity>
-              {Object.keys(dateHours)
-                .sort()
-                .map((dayKey) => {
-                  const intervals = dateHours[dayKey] || [];
-                  const closed = intervals.length === 0;
-                  return (
-                    <View key={dayKey} style={styles.dateBlock}>
-                      <View style={styles.dateLabelRow}>
-                        <Text style={styles.dayLabel}>{dayKey}</Text>
-                        <TouchableOpacity
-                          onPress={() => {
-                            const next = { ...dateHours };
-                            delete next[dayKey];
-                            setDateHours(next);
-                          }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${dayKey} and all hours on that date`}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        >
-                          <Ionicons name="trash-outline" size={18} color="#dc2626" />
-                        </TouchableOpacity>
-                      </View>
-                      {availabilityMode === 'weekly_with_overrides' ? (
-                        <TouchableOpacity
-                          onPress={() =>
-                            setDateHours({
-                              ...dateHours,
-                              [dayKey]: closed ? [{ start: '09:00', end: '17:00' }] : [],
-                            })
-                          }
-                        >
-                          <Text style={styles.link}>{closed ? 'Mark available' : 'Mark unavailable'}</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {closed ? (
-                        <Text style={styles.unavailable}>Unavailable</Text>
-                      ) : (
-                        <View style={styles.intervalCol}>
-                          {intervals.map((row, index) => (
-                            <View key={`${dayKey}-${index}`} style={styles.intervalRow}>
-                              <TouchableOpacity
-                                style={styles.time}
-                                onPress={() => openDateHoursTimePicker(dayKey, index, 'start', row.start)}
-                              >
-                                <Text style={styles.timeText}>{formatTime12hr(row.start)}</Text>
-                              </TouchableOpacity>
-                              <Text style={styles.dash}>–</Text>
-                              <TouchableOpacity
-                                style={styles.time}
-                                onPress={() => openDateHoursTimePicker(dayKey, index, 'end', row.end)}
-                              >
-                                <Text style={styles.timeText}>{formatTime12hr(row.end)}</Text>
-                              </TouchableOpacity>
-                            </View>
-                          ))}
+                  <View key={dayKey} style={dateIndex > 0 && dividerStyle(palette)}>
+                    <ListRow
+                      first
+                      title={label}
+                      detail={closed ? 'Unavailable' : null}
+                      trailing={(
+                        <View style={styles.dateActions}>
+                          {closed || availabilityMode === 'weekly_with_overrides' ? (
+                            <TextAction
+                              label={closed ? 'Open' : 'Close'}
+                              onPress={() => setDateHours({ ...dateHours, [dayKey]: closed ? [{ start: '09:00', end: '17:00' }] : [] })}
+                              palette={palette}
+                            />
+                          ) : null}
                           <TouchableOpacity
-                            onPress={() =>
-                              setDateHours({
-                                ...dateHours,
-                                [dayKey]: [...intervals, { start: '13:00', end: '17:00' }],
-                              })
-                            }
+                            onPress={() => {
+                              const next = { ...dateHours };
+                              delete next[dayKey];
+                              setDateHours(next);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${label}`}
+                            hitSlop={10}
                           >
-                            <Text style={styles.link}>Add hours</Text>
+                            <Ionicons name="trash-outline" size={20} color={palette.muted} />
                           </TouchableOpacity>
                         </View>
                       )}
-                    </View>
-                  );
-                })}
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Booking rules</Text>
-          <View style={styles.grid}>
-            <View style={styles.field}>
-              <Text style={styles.label}>Timezone</Text>
-              <View style={[styles.pickerField, styles.inputDisabled]}>
-                <Text style={styles.pickerValue} numberOfLines={1}>{timezone}</Text>
-              </View>
-            </View>
-            <View style={[styles.field, { width: '100%' }]}>
-              <Text style={styles.label}>Offer starts every</Text>
-              <View style={styles.chipRow}>
-                {INTERVALS.map((minutes) => {
-                  const on = interval === String(minutes);
-                  return (
-                    <TouchableOpacity
-                      key={minutes}
-                      style={[styles.chip, on && styles.chipOn]}
-                      onPress={() => setInterval(String(minutes))}
-                    >
-                      <Text style={[styles.chipText, on && styles.chipTextOn]}>{minutes}m</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Min notice (min)</Text>
-              <TextInput style={styles.input} value={notice} onChangeText={setNotice} keyboardType="number-pad" onFocus={revealFocusedField} />
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Window (days)</Text>
-              <TextInput
-                style={styles.input}
-                value={windowDays}
-                onChangeText={setWindowDays}
-                keyboardType="number-pad"
-                onFocus={revealFocusedField}
-              />
-              {windowNeedsSync && saveSuggestedWindowDays != null ? (
-                <TouchableOpacity onPress={() => setWindowDays(String(saveSuggestedWindowDays))}>
-                  <Text style={styles.conflictHint}>
-                    Set window to {saveSuggestedWindowDays} days so guests can reach your dates (then Save schedule)
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Buffer before (min)</Text>
-              <TextInput style={styles.input} value={bufferBefore} onChangeText={setBufferBefore} keyboardType="number-pad" onFocus={revealFocusedField} />
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Buffer after (min)</Text>
-              <TextInput style={styles.input} value={bufferAfter} onChangeText={setBufferAfter} keyboardType="number-pad" onFocus={revealFocusedField} />
-            </View>
-            <View style={styles.pair}>
-              <View style={styles.pairField}>
-                <Text style={styles.label}>Available from</Text>
-                <TouchableOpacity
-                  style={styles.pickerField}
-                  onPress={() => openBoundDatePicker('availabilityStartDate', availabilityStartDate)}
-                >
-                  <Text style={styles.pickerValue}>{availabilityStartDate || 'Optional'}</Text>
-                </TouchableOpacity>
-                {availabilityStartDate ? (
-                  <TouchableOpacity onPress={() => setAvailabilityStartDate('')}>
-                    <Text style={styles.link}>Clear</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              <View style={styles.pairField}>
-                <Text style={styles.label}>Available until</Text>
-                <TouchableOpacity
-                  style={styles.pickerField}
-                  onPress={() => openBoundDatePicker('availabilityEndDate', availabilityEndDate)}
-                >
-                  <Text style={styles.pickerValue}>{availabilityEndDate || 'Optional'}</Text>
-                </TouchableOpacity>
-                {availabilityEndDate ? (
-                  <TouchableOpacity onPress={() => setAvailabilityEndDate('')}>
-                    <Text style={styles.link}>Clear</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            </View>
-          </View>
-          <View style={styles.healthRow}>
-            {slotHealthLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-            <Text style={styles.conflictDates}>
-              {slotHealthLoading
-                ? 'Checking your calendar for days guests would see as empty…'
-                : slotHealthInfo?.horizon_limited
-                  ? `Your window runs to ${slotHealthInfo.window_last_date}; days after the first ${slotHealthInfo.horizon_days} are not checked for calendar conflicts.`
-                  : ''}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.hoursActions}>
-            <TouchableOpacity style={[styles.button, styles.hoursAction]} onPress={() => void saveHours()} disabled={savingHours}>
-              <Text style={styles.buttonText} numberOfLines={1}>{savingHours ? 'Saving…' : 'Save schedule'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.secondaryButton, styles.hoursAction]} onPress={() => setPreviewOpen(true)}>
-              <Text style={styles.secondaryButtonText} numberOfLines={1}>Preview calendar</Text>
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.unavailable}>
-            Saves availability for all event types. Existing booking links pick this up on the next load.
-          </Text>
-        </View>
-        </>
-        ) : null}
-
-        {tab === 'events' && eventsView === 'list' ? (
-        <>
-        <View style={styles.card}>
-          <View style={styles.grid}>
-            <View style={styles.field}>
-              <Text style={styles.label}>Name</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Intro call"
-                placeholderTextColor={colors.textSecondary}
-                value={name}
-                onChangeText={(value) => {
-                  setName(value);
-                  if (!slugEdited) setSlug(slugFromName(value));
-                }}
-                onFocus={revealFocusedField}
-              />
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Link slug</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="intro-call"
-                placeholderTextColor={colors.textSecondary}
-                autoCapitalize="none"
-                value={slug}
-                onChangeText={(value) => {
-                  const next = value.toLowerCase();
-                  if (!next) {
-                    setSlugEdited(false);
-                    setSlug(slugFromName(name));
-                    return;
-                  }
-                  setSlugEdited(true);
-                  setSlug(next);
-                }}
-                onFocus={revealFocusedField}
-              />
-            </View>
-          </View>
-          <View style={styles.pair}>
-            <View style={styles.pairField}>
-              <Text style={styles.label}>Duration (min)</Text>
-              <TextInput style={styles.input} value={duration} onChangeText={setDuration} keyboardType="number-pad" onFocus={revealFocusedField} />
-            </View>
-            <View style={styles.pairField}>
-              <Text style={styles.label}>Kind</Text>
-              <View style={styles.chipRow}>
-                <TouchableOpacity
-                  style={[styles.chip, kind === 'one_on_one' && styles.chipOn]}
-                  onPress={() => setKind('one_on_one')}
-                >
-                  <Text style={[styles.chipText, kind === 'one_on_one' && styles.chipTextOn]}>1:1</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.chip, kind === 'group' && styles.chipOn]}
-                  onPress={() => setKind('group')}
-                >
-                  <Text style={[styles.chipText, kind === 'group' && styles.chipTextOn]}>Group</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-          <View style={styles.pair}>
-            {kind === 'group' ? (
-              <View style={styles.pairField}>
-                <Text style={styles.label}>Seats</Text>
-                <TextInput style={styles.input} value={seatLimit} onChangeText={setSeatLimit} keyboardType="number-pad" onFocus={revealFocusedField} />
-              </View>
-            ) : null}
-            <TouchableOpacity style={styles.pairField} onPress={() => setFormPickerOpen(true)}>
-              <Text style={styles.label}>Form</Text>
-              <View style={styles.pickerField}>
-                <Text style={styles.pickerValue} numberOfLines={1}>{formTitle}</Text>
-                <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
-              </View>
-            </TouchableOpacity>
-          </View>
-          {slugInvalid ? (
-            <Text style={styles.slugError}>Use lowercase letters, numbers, and hyphens, like intro-call.</Text>
-          ) : null}
-          <View style={styles.reachFilesRow}>
-            <TouchableOpacity
-              style={styles.checkRow}
-              onPress={() => setAddReach((value) => !value)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: addReach }}
-            >
-              <Ionicons
-                name={addReach ? 'checkbox' : 'square-outline'}
-                size={22}
-                color={addReach ? '#2563eb' : colors.textSecondary}
-              />
-              <Text style={[styles.checkLabel, styles.reachLabel]} numberOfLines={2}>
-                Add a Reach meeting link
-              </Text>
-            </TouchableOpacity>
-            <View style={styles.filesField}>
-              <Text style={styles.label}>Files for guests</Text>
-              <TouchableOpacity
-                style={styles.filesButton}
-                onPress={() => setFilesOpen(true)}
-                disabled={uploadingFiles}
-                accessibilityRole="button"
-                accessibilityLabel="Files for guests"
-              >
-                <Ionicons name="attach" size={18} color={colors.text} />
-                <Text style={styles.filesButtonText} numberOfLines={1}>
-                  {uploadingFiles
-                    ? 'Uploading…'
-                    : draftFiles.length
-                      ? `Add files (${draftFiles.length})`
-                      : 'Add files'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-          {!addReach ? (
-            <View style={styles.meetingField}>
-              <Text style={styles.label}>External meeting link</Text>
-              <TextInput
-                style={styles.input}
-                value={meetingLink}
-                onChangeText={setMeetingLink}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                placeholder="https://example.com/meeting"
-                placeholderTextColor={colors.textSecondary}
-                onFocus={revealFocusedField}
-              />
-              <Text style={styles.unavailable}>Optional. Leave blank to meet in person.</Text>
-            </View>
-          ) : null}
-          <TouchableOpacity
-            style={[styles.button, (!name.trim() || !SLUG_RE.test(slug) || creating || uploadingFiles) && styles.buttonDisabled]}
-            disabled={!name.trim() || !SLUG_RE.test(slug) || creating || uploadingFiles}
-            onPress={() => void createType()}
-          >
-            <Text style={styles.buttonText}>{creating ? 'Creating…' : 'Create event type'}</Text>
-          </TouchableOpacity>
-        </View>
-        <Text style={styles.listTitle}>Event types</Text>
-        {listedTypes.length === 0 ? (
-          <Text style={styles.empty}>No event types yet. Create one above to get a booking link.</Text>
-        ) : (
-          listedTypes.map((item, index) => {
-            return (
-              <View key={item.id} style={styles.card}>
-                <View style={styles.typeHead}>
-                  <Text style={styles.typeName} numberOfLines={1}>{item.name}</Text>
-                  <Text style={styles.badge}>{item.duration_minutes}m</Text>
-                  <Text style={styles.badge}>{kindLabel(item.kind)}</Text>
-                  {!item.active ? <Text style={styles.badgeMuted}>Inactive</Text> : null}
-                </View>
-                <Text style={styles.path} numberOfLines={1}>{item.public_path}</Text>
-                {item.form_problem ? (
-                  <Text style={[styles.conflictText, styles.conflictTextBlocking]}>
-                    Form {item.form_problem} — guests can't book
-                  </Text>
-                ) : null}
-                <View style={styles.actionRow}>
-                  {listedTypes.length > 1 ? (
-                    <>
-                      <TouchableOpacity
-                        style={[styles.action, (reordering || index === 0) && styles.buttonDisabled]}
-                        disabled={reordering || index === 0}
-                        onPress={() => void moveEventType(item.id, -1)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Move ${item.name} up`}
-                      >
-                        <Text style={styles.actionText}>Move up</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.action, (reordering || index === listedTypes.length - 1) && styles.buttonDisabled]}
-                        disabled={reordering || index === listedTypes.length - 1}
-                        onPress={() => void moveEventType(item.id, 1)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Move ${item.name} down`}
-                      >
-                        <Text style={styles.actionText}>Move down</Text>
-                      </TouchableOpacity>
-                    </>
-                  ) : null}
-                  <TouchableOpacity
-                    style={styles.action}
-                    onPress={async () => {
-                      const base = FRONTEND_URL.replace(/\/$/, '');
-                      await Clipboard.setStringAsync(`${base}${item.public_path}`);
-                      notify('Copied', 'Booking link copied.');
-                    }}
-                  >
-                    <Text style={styles.actionText}>Copy</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.action} onPress={() => setAccessTypeId(item.id)}>
-                    <Text style={styles.actionText}>Share</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.action} onPress={() => openDetail(item)}>
-                    <Text style={styles.actionText}>Signups</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.action} onPress={() => toggleEventActive(item)}>
-                    <Text style={item.active ? styles.actionDanger : styles.actionSuccess}>
-                      {item.active ? 'Deactivate' : 'Activate'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            );
-          })
-        )}
-        </>
-        ) : null}
-
-        {tab === 'events' && eventsView === 'detail' && selected ? (
-          <View style={styles.card}>
-            <View style={styles.typeHead}>
-              <Text style={styles.badge}>{selected.duration_minutes}m</Text>
-              <Text style={styles.badge}>{kindLabel(selected.kind)}</Text>
-              {!selected.active ? <Text style={styles.badgeMuted}>Inactive</Text> : null}
-            </View>
-            <Text style={styles.path}>{selected.public_path}</Text>
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={styles.action}
-                onPress={async () => {
-                  const base = FRONTEND_URL.replace(/\/$/, '');
-                  await Clipboard.setStringAsync(`${base}${selected.public_path}`);
-                  notify('Copied', 'Booking link copied.');
-                }}
-              >
-                <Text style={styles.actionText}>Copy link</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.action} onPress={() => setAccessTypeId(selected.id)}>
-                <Text style={styles.actionText}>Share</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.action}
-                onPress={() => toggleEventActive(selected, { leaveDetail: true })}
-              >
-                <Text style={selected.active ? styles.actionDanger : styles.actionSuccess}>
-                  {selected.active ? 'Deactivate' : 'Activate'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.sectionTitle}>Signups</Text>
-            {signups.length === 0 ? (
-              <Text style={styles.unavailable}>No signups yet.</Text>
-            ) : (
-              signups.map((row) => {
-                const answers = answerLines(row.form_response);
-                const calendarEventId =
-                  typeof row.calendar_event_id === 'number' && row.calendar_event_id > 0
-                    ? row.calendar_event_id
-                    : null;
-                return (
-                  <View key={row.id} style={styles.signup}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <Text style={[styles.signupName, { flex: 1 }]} numberOfLines={1}>
-                        {row.guest_name}
-                        <Text style={styles.signupMeta}> · {row.status}</Text>
-                      </Text>
-                      {calendarEventId != null ? (
-                        <ClientsButton itemType="calendar_event" itemId={calendarEventId} allowCreate compact />
-                      ) : null}
-                    </View>
-                    <Text style={styles.signupMeta} numberOfLines={1}>{row.guest_email}</Text>
-                    <Text style={styles.signupMeta}>{new Date(row.start_time).toLocaleString()}</Text>
-                    {row.host_reschedule_request_reason ? (
-                      <Text style={styles.signupMeta} numberOfLines={6}>
-                        Another time requested
-                        {row.host_reschedule_requested_at
-                          ? `\nRequest sent: ${new Date(row.host_reschedule_requested_at).toLocaleString()}`
-                          : ''}
-                        {row.host_reschedule_reminder_sent_at
-                          ? `\nReminder sent: ${new Date(row.host_reschedule_reminder_sent_at).toLocaleString()}`
-                          : row.host_reschedule_reminder_at
-                            ? `\nReminder if they haven't rebooked: ${new Date(row.host_reschedule_reminder_at).toLocaleString()}`
-                            : ''}
-                        {`\nReason: ${row.host_reschedule_request_reason}`}
-                      </Text>
-                    ) : null}
-                    {row.guest_change_reason ? (
-                      <Text style={styles.signupMeta} numberOfLines={4}>
-                        {row.host_reschedule_request_reason ? 'Guest: ' : 'Reason: '}
-                        {row.guest_change_reason}
-                      </Text>
-                    ) : null}
-                    {row.status === 'confirmed' && selected && Date.parse(row.start_time) > Date.now() ? (
-                      <TouchableOpacity
-                        onPress={() => {
-                          setRequestRescheduleTarget({
-                            typeId: selected.id,
-                            bookingId: row.id,
-                            guestName: row.guest_name,
-                            startTime: row.start_time,
-                          });
-                          setRequestRescheduleReason('');
-                          setRequestRescheduleRemind(false);
-                          setRequestRescheduleReminderAt(null);
-                        }}
-                      >
-                        <Text style={styles.link}>Request another time</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    {answers.map((answer) => (
-                      <Text key={answer.key} style={styles.signupMeta} numberOfLines={2}>
-                        {answer.key}: {answer.text}
-                      </Text>
-                    ))}
-                    {row.form_response_id && selected.form_id ? (
-                      <TouchableOpacity
-                        onPress={() =>
-                          Linking.openURL(`${FRONTEND_URL}/form-builder/${selected.form_id}?response=${row.form_response_id}`)
-                        }
-                      >
-                        <Text style={styles.link}>Form response</Text>
-                      </TouchableOpacity>
-                    ) : null}
+                      palette={palette}
+                    />
+                    {closed ? null : renderIntervals(
+                      label,
+                      intervals,
+                      (index, field, value) => openDateHoursTimePicker(dayKey, index, field, value),
+                      (next) => setDateHours({ ...dateHours, [dayKey]: next }),
+                    )}
                   </View>
                 );
-              })
-            )}
-          </View>
-        ) : null}
-      </ScrollView>
+              })}
+            </Card>
+          )}
+        </View>
+      ) : null}
+
+      <View style={kitStyles.section}>
+        <SectionHeader label="Start a booking every" palette={palette} />
+        <Segmented
+          options={INTERVALS.map((minutes) => ({ key: String(minutes), label: `${minutes} min` }))}
+          value={interval}
+          onChange={setInterval}
+          palette={palette}
+        />
       </View>
 
-      <Modal
-        visible={previewOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.previewModalCard}>
-            <View style={styles.previewModalHeader}>
-              <View style={styles.previewModalTitleWrap}>
-                <Text style={styles.sectionTitle}>Preview what guests see</Text>
-                <Text style={styles.sectionHint}>
-                  Pick an event type to see the times guests would get from your current schedule and calendar. This preview does not save anything.
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setPreviewOpen(false)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-              >
-                <Ionicons name="close" size={22} color={colors.textSecondary} />
-              </TouchableOpacity>
+      <View style={kitStyles.section}>
+        <SectionHeader label="Booking rules" palette={palette} />
+        <Card palette={palette}>
+          {renderNumber('Minimum notice', 'min', notice, setNotice, true)}
+          {renderNumber('Book up to', 'days ahead', windowDays, setWindowDays)}
+          {windowNeedsSync && saveSuggestedWindowDays != null ? (
+            <View style={styles.windowFix}>
+              <TextAction
+                label={`Use ${saveSuggestedWindowDays} days to reach all your dates`}
+                onPress={() => setWindowDays(String(saveSuggestedWindowDays))}
+                palette={palette}
+              />
             </View>
-            <ScrollView style={styles.previewModalBody} keyboardShouldPersistTaps="handled">
-              <GuestPreviewCalendar types={types} settings={previewSettings} />
-            </ScrollView>
+          ) : null}
+          {renderNumber('Break before', 'min', bufferBefore, setBufferBefore)}
+          {renderNumber('Break after', 'min', bufferAfter, setBufferAfter)}
+          <ListRow
+            title="Available from"
+            detail={availabilityStartDate ? formatIsoDate(availabilityStartDate) : 'Any date'}
+            onPress={() => openBoundDatePicker('availabilityStartDate', availabilityStartDate)}
+            trailing={availabilityStartDate ? <TextAction label="Clear" onPress={() => setAvailabilityStartDate('')} palette={palette} /> : undefined}
+            palette={palette}
+          />
+          <ListRow
+            title="Available until"
+            detail={availabilityEndDate ? formatIsoDate(availabilityEndDate) : 'No end date'}
+            onPress={() => openBoundDatePicker('availabilityEndDate', availabilityEndDate)}
+            trailing={availabilityEndDate ? <TextAction label="Clear" onPress={() => setAvailabilityEndDate('')} palette={palette} /> : undefined}
+            palette={palette}
+          />
+          <ListRow title="Time zone" detail={timezone.replace(/_/g, ' ')} palette={palette} />
+        </Card>
+        {slotHealthLoading ? (
+          <View style={styles.checking}>
+            <ActivityIndicator size="small" color={palette.muted} />
+            <Text style={[kitStyles.note, { color: palette.muted }]}>Checking your calendar for days with no free times…</Text>
           </View>
-        </View>
-      </Modal>
+        ) : slotHealthInfo?.horizon_limited ? (
+          <Text style={[kitStyles.note, styles.afterCard, { color: palette.muted }]}>
+            Only the first {slotHealthInfo.horizon_days} days are checked against your calendar. Guests can book through{' '}
+            {slotHealthInfo.window_last_date ? formatIsoDate(slotHealthInfo.window_last_date) : 'the end of your window'}.
+          </Text>
+        ) : null}
+      </View>
+    </>
+  );
 
-      <Modal
-        visible={filesOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setFilesOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.sectionTitle}>Files for guests</Text>
-            <Text style={styles.sectionHint}>Guests see these beside the calendar. Up to {MAX_GUEST_FILES} files.</Text>
-            {draftFiles.length === 0 ? (
-              <Text style={styles.empty}>No files yet.</Text>
-            ) : (
-              draftFiles.map((file) => (
-                <View key={file.fileId} style={styles.fileRow}>
-                  <Text style={styles.fileName} numberOfLines={1}>{file.name}</Text>
-                  <TouchableOpacity
-                    onPress={() => setDraftFiles((current) => current.filter((item) => item.fileId !== file.fileId))}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${file.name}`}
-                  >
-                    <Text style={styles.actionDanger}>Remove</Text>
-                  </TouchableOpacity>
-                </View>
-              ))
-            )}
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={styles.action}
-                disabled={uploadingFiles || draftFiles.length >= MAX_GUEST_FILES}
-                onPress={openGuestUploadOptions}
-              >
-                <Text style={styles.actionText}>{uploadingFiles ? 'Uploading…' : 'Upload'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.action}
-                disabled={uploadingFiles || draftFiles.length >= MAX_GUEST_FILES}
-                onPress={() => {
-                  setFilesOpen(false);
-                  setLibraryOpen(true);
-                }}
-              >
-                <Text style={styles.actionText}>From GrabDocs</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.action} onPress={() => setFilesOpen(false)}>
-                <Text style={styles.actionText}>Done</Text>
-              </TouchableOpacity>
+  const renderEvents = () => (
+    <>
+      {listedTypes.length === 0 ? (
+        <EmptyState
+          icon="calendar-outline"
+          title="No event types yet"
+          body="Create one to get a link people can use to book time with you."
+          actionLabel="Create event type"
+          onAction={() => setEventsView('create')}
+          palette={palette}
+        />
+      ) : (
+        <Card palette={palette}>
+          {listedTypes.map((item, index) => (
+            <View key={item.id} style={index > 0 && dividerStyle(palette)}>
+              <ListRow
+                first
+                title={item.name}
+                detail={`${formatMinutes(item.duration_minutes)} · ${kindLabel(item.kind)}`}
+                onPress={() => openDetail(item)}
+                trailing={(
+                  <View style={styles.eventEnd}>
+                    {!item.active ? <Badge label="Off" palette={palette} /> : null}
+                    <TouchableOpacity
+                      onPress={() => setMenuTypeId(item.id)}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Actions for ${item.name}`}
+                    >
+                      <Ionicons name="ellipsis-horizontal" size={20} color={palette.muted} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+                palette={palette}
+              />
+              {item.form_problem ? (
+                <Text style={[styles.formProblem, { color: palette.danger }]}>Guests can&apos;t book: form {item.form_problem}</Text>
+              ) : null}
             </View>
+          ))}
+        </Card>
+      )}
+    </>
+  );
+
+  const renderCreate = () => (
+    <>
+      <View style={styles.field}>
+        <Text style={[kitStyles.caption, { color: palette.muted }]}>Name</Text>
+        <TextInput
+          style={inputStyle}
+          placeholder="Intro call"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Name"
+          value={name}
+          onChangeText={(value) => {
+            setName(value);
+            if (!slugEdited) setSlug(slugFromName(value));
+          }}
+          onFocus={revealFocusedField}
+        />
+      </View>
+      <View style={styles.field}>
+        <Text style={[kitStyles.caption, { color: palette.muted }]}>Link ending</Text>
+        <TextInput
+          style={inputStyle}
+          placeholder="intro-call"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Link ending"
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={slug}
+          onChangeText={(value) => {
+            const next = value.toLowerCase();
+            if (!next) {
+              setSlugEdited(false);
+              setSlug(slugFromName(name));
+              return;
+            }
+            setSlugEdited(true);
+            setSlug(next);
+          }}
+          onFocus={revealFocusedField}
+        />
+        {slugInvalid ? (
+          <Text style={[kitStyles.help, { color: palette.danger }]}>Use lowercase letters, numbers, and hyphens, like intro-call.</Text>
+        ) : null}
+      </View>
+      <View style={styles.field}>
+        <Text style={[kitStyles.caption, { color: palette.muted }]}>Who can book each time</Text>
+        <Segmented options={KINDS} value={kind} onChange={setKind} palette={palette} />
+      </View>
+
+      <View style={kitStyles.section}>
+        <Card palette={palette}>
+          {renderNumber('Length', 'min', duration, setDuration, true)}
+          {kind === 'group' ? renderNumber('Seats', 'people', seatLimit, setSeatLimit) : null}
+          <DetailRow icon="document-text-outline" label="Form" value={formTitle} editable onPress={() => setFormPickerOpen(true)} palette={palette} />
+          <DetailRow
+            icon="attach-outline"
+            label="Files for guests"
+            value={uploadingFiles ? 'Uploading…' : draftFiles.length ? String(draftFiles.length) : 'None'}
+            editable={!uploadingFiles}
+            onPress={() => setFilesOpen(true)}
+            palette={palette}
+          />
+          <SwitchRow title="Add a Reach meeting link" value={addReach} onChange={setAddReach} palette={palette} />
+        </Card>
+      </View>
+
+      {!addReach ? (
+        <View style={styles.field}>
+          <Text style={[kitStyles.caption, { color: palette.muted }]}>Other meeting link (optional)</Text>
+          <TextInput
+            style={inputStyle}
+            value={meetingLink}
+            onChangeText={setMeetingLink}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder="https://example.com/meeting"
+            placeholderTextColor={palette.muted}
+            accessibilityLabel="Other meeting link"
+            onFocus={revealFocusedField}
+          />
+          <Text style={[kitStyles.help, { color: palette.muted }]}>Leave blank to meet in person.</Text>
+        </View>
+      ) : null}
+      <PrimaryButton label="Create event type" busy={creating} disabled={!canCreate} onPress={() => void createType()} palette={palette} />
+    </>
+  );
+
+  const renderSignup = (row: Signup, item: EventType) => {
+    const calendarEventId = typeof row.calendar_event_id === 'number' && row.calendar_event_id > 0 ? row.calendar_event_id : null;
+    const requestLines = row.host_reschedule_request_reason ? [
+      row.host_reschedule_requested_at ? `Sent ${formatWhen(row.host_reschedule_requested_at)}` : null,
+      row.host_reschedule_reminder_sent_at
+        ? `Reminder sent ${formatWhen(row.host_reschedule_reminder_sent_at)}`
+        : row.host_reschedule_reminder_at
+          ? `Reminder on ${formatWhen(row.host_reschedule_reminder_at)} if they haven't rebooked`
+          : null,
+      `Reason: ${row.host_reschedule_request_reason}`,
+    ].filter(Boolean) : [];
+    const meta = [styles.signupMeta, { color: palette.muted }];
+    return (
+      <Card key={row.id} palette={palette}>
+        <View style={styles.signup}>
+          <View style={styles.signupHead}>
+            <Text style={[styles.signupName, { color: palette.text }]}>{row.guest_name}</Text>
+            <Badge
+              label={row.status.charAt(0).toUpperCase() + row.status.slice(1).replace(/_/g, ' ')}
+              tone={row.status === 'confirmed' ? 'success' : 'muted'}
+              palette={palette}
+            />
+          </View>
+          <Text style={[styles.signupWhen, { color: palette.text }]}>{formatWhen(row.start_time)}</Text>
+          <Text selectable style={meta}>{row.guest_email}</Text>
+          {requestLines.length > 0 ? (
+            <View style={styles.signupBlock}>
+              <Text style={[styles.signupWhen, { color: palette.text }]}>You asked for another time</Text>
+              <Text style={meta}>{requestLines.join('\n')}</Text>
+            </View>
+          ) : null}
+          {row.guest_change_reason ? <Text style={meta}>Guest&apos;s reason: {row.guest_change_reason}</Text> : null}
+          {answerLines(row.form_response).map((answer) => (
+            <Text key={answer.key} style={meta}>{answer.key}: {answer.text}</Text>
+          ))}
+          <View style={styles.signupActions}>
+            {calendarEventId != null ? (
+              <ClientsButton itemType="calendar_event" itemId={calendarEventId} allowCreate compact />
+            ) : null}
+            {row.form_response_id && item.form_id ? (
+              <TextAction
+                label="Form response"
+                onPress={() => void Linking.openURL(`${FRONTEND_URL}/form-builder/${item.form_id}?response=${row.form_response_id}`)}
+                palette={palette}
+              />
+            ) : null}
+            {row.status === 'confirmed' && Date.parse(row.start_time) > Date.now() ? (
+              <TextAction
+                label="Request another time"
+                onPress={() => {
+                  setRequestRescheduleTarget({
+                    typeId: item.id,
+                    bookingId: row.id,
+                    guestName: row.guest_name,
+                    startTime: row.start_time,
+                  });
+                  setRequestRescheduleReason('');
+                  setRequestRescheduleRemind(false);
+                  setRequestRescheduleReminderAt(null);
+                }}
+                palette={palette}
+              />
+            ) : null}
           </View>
         </View>
-      </Modal>
+      </Card>
+    );
+  };
+
+  const renderDetail = (item: EventType) => (
+    <>
+      {item.form_problem ? (
+        <Notice tone="danger" text="Guests can't book this right now" detail={`Form ${item.form_problem}.`} palette={palette} />
+      ) : null}
+      <View style={kitStyles.section}>
+        <Card palette={palette}>
+          <ListRow
+            first
+            icon="time-outline"
+            title={formatMinutes(item.duration_minutes)}
+            detail={kindLabel(item.kind)}
+            trailing={item.active ? null : <Badge label="Off" palette={palette} />}
+            palette={palette}
+          />
+          <ListRow icon="copy-outline" title="Copy booking link" detail={item.public_path} detailLines={1} onPress={() => void copyBookingLink(item)} palette={palette} />
+          <ListRow icon="share-outline" title="Share" onPress={() => setAccessTypeId(item.id)} palette={palette} />
+        </Card>
+      </View>
+
+      <View style={kitStyles.section}>
+        <SectionHeader label="Bookings" count={signupsState === 'ready' ? signups.length : undefined} palette={palette} />
+        {signupsState === 'loading' ? <ActivityIndicator style={styles.signupsLoading} color={palette.accent} /> : null}
+        {signupsState === 'failed' ? (
+          <Notice text="Bookings didn't load." actionLabel="Try again" onAction={() => loadSignups(item.id)} palette={palette} />
+        ) : null}
+        {signupsState === 'ready' && signups.length === 0 ? (
+          <Text style={[kitStyles.note, { color: palette.muted }]}>No one has booked this yet.</Text>
+        ) : null}
+        {signupsState === 'ready' && signups.length > 0 ? (
+          <View style={styles.signups}>{signups.map((row) => renderSignup(row, item))}</View>
+        ) : null}
+      </View>
+
+      <Card palette={palette}>
+        <ListRow
+          first
+          icon="power-outline"
+          title={item.active ? 'Turn off booking' : 'Turn on booking'}
+          color={item.active ? palette.danger : palette.accent}
+          onPress={() => toggleEventActive(item, { leaveDetail: true })}
+          palette={palette}
+        />
+      </Card>
+    </>
+  );
+
+  const renderBody = () => {
+    if (loadState === 'loading') return <ActivityIndicator style={kitStyles.loading} color={palette.accent} />;
+    if (loadState === 'failed') {
+      return (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Scheduling didn't load"
+          body="Check your connection and try again."
+          actionLabel="Try again"
+          onAction={initialLoad}
+          palette={palette}
+        />
+      );
+    }
+    if (eventsView === 'create') return renderCreate();
+    if (eventsView === 'detail' && selected) return renderDetail(selected);
+    return showHours ? renderHours() : renderEvents();
+  };
+
+  return (
+    <SafeAreaView style={[kitStyles.flex, { backgroundColor: palette.screen }]} edges={['top', 'left', 'right']}>
+      <View style={kitStyles.header}>
+        <AppBackButton onPress={goBack} />
+        <AppHeaderTitle>{title}</AppHeaderTitle>
+        {showTabs && tab === 'events' && loadState === 'ready' ? (
+          <TouchableOpacity
+            style={appHeaderButtonStyle}
+            onPress={() => setEventsView('create')}
+            accessibilityRole="button"
+            accessibilityLabel="Create event type"
+          >
+            <AppHeaderIcon name="add" color={palette.accent} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      {showTabs ? (
+        <View style={styles.tabs}>
+          <Segmented options={TABS} value={tab} onChange={setTab} palette={palette} />
+        </View>
+      ) : null}
+      <View ref={scrollHostRef} style={kitStyles.flex}>
+        <ScrollView
+          key={eventsView === 'list' ? tab : eventsView}
+          ref={scrollRef}
+          style={kitStyles.flex}
+          contentContainerStyle={[
+            kitStyles.content,
+            { paddingBottom: Math.max(showHours ? 16 : listBottomPad, 48 + kbInset) },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          nestedScrollEnabled
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            scrollYRef.current = event.nativeEvent.contentOffset.y;
+          }}
+        >
+          {renderBody()}
+        </ScrollView>
+      </View>
+
+      {showHours && loadState === 'ready' ? (
+        <View style={[styles.footer, dividerStyle(palette), { backgroundColor: palette.card, paddingBottom: listBottomPad - 4 }]}>
+          <View style={kitStyles.flex}>
+            <SecondaryButton label="Preview" onPress={() => setPreviewOpen(true)} palette={palette} />
+          </View>
+          <View style={kitStyles.flex}>
+            <PrimaryButton label="Save hours" busy={savingHours} onPress={() => void saveHours()} palette={palette} />
+          </View>
+        </View>
+      ) : null}
+
+      <Sheet visible={menuType !== null} title={menuType?.name || ''} onClose={() => setMenuTypeId(null)} palette={palette}>
+        {menuType ? (
+          <>
+            <SheetAction icon="copy-outline" label="Copy booking link" onPress={() => fromMenu(() => void copyBookingLink(menuType))} palette={palette} />
+            <SheetAction icon="share-outline" label="Share" onPress={() => fromMenu(() => setAccessTypeId(menuType.id))} palette={palette} />
+            {listedTypes.length > 1 ? (
+              <>
+                <SheetAction icon="arrow-up-outline" label="Move up" disabled={reordering || menuIndex <= 0} onPress={() => void moveEventType(menuType.id, -1)} palette={palette} />
+                <SheetAction
+                  icon="arrow-down-outline"
+                  label="Move down"
+                  disabled={reordering || menuIndex === listedTypes.length - 1}
+                  onPress={() => void moveEventType(menuType.id, 1)}
+                  palette={palette}
+                />
+              </>
+            ) : null}
+            <SheetAction
+              icon="power-outline"
+              label={menuType.active ? 'Turn off booking' : 'Turn on booking'}
+              color={menuType.active ? palette.danger : undefined}
+              onPress={() => fromMenu(() => toggleEventActive(menuType))}
+              palette={palette}
+            />
+          </>
+        ) : null}
+      </Sheet>
+
+      <Sheet visible={previewOpen} title="What guests see" onClose={() => setPreviewOpen(false)} palette={palette}>
+        <Text style={[styles.sheetText, { color: palette.muted }]}>
+          Pick an event type to see its open times with the hours on this screen. Nothing is saved.
+        </Text>
+        <GuestPreviewCalendar types={types} settings={previewSettings} />
+      </Sheet>
+
+      <Sheet visible={filesOpen} title="Files for guests" onClose={() => setFilesOpen(false)} palette={palette}>
+        <Text style={[styles.sheetText, { color: palette.muted }]}>Guests see these beside the calendar. Up to {MAX_GUEST_FILES} files.</Text>
+        {draftFiles.map((file) => (
+          <View key={file.fileId} style={styles.fileRow}>
+            <Text numberOfLines={1} style={[styles.fileName, { color: palette.text }]}>{file.name}</Text>
+            <TextAction
+              label="Remove"
+              color={palette.danger}
+              onPress={() => setDraftFiles((current) => current.filter((item) => item.fileId !== file.fileId))}
+              palette={palette}
+            />
+          </View>
+        ))}
+        <SheetAction
+          icon="cloud-upload-outline"
+          label={uploadingFiles ? 'Uploading…' : 'Upload a file'}
+          disabled={uploadingFiles || draftFiles.length >= MAX_GUEST_FILES}
+          onPress={openGuestUploadOptions}
+          palette={palette}
+        />
+        <SheetAction
+          icon="folder-open-outline"
+          label="Choose from GrabDocs"
+          disabled={uploadingFiles || draftFiles.length >= MAX_GUEST_FILES}
+          onPress={() => {
+            setFilesOpen(false);
+            setTimeout(() => setLibraryOpen(true), SHEET_SWAP_MS);
+          }}
+          palette={palette}
+        />
+      </Sheet>
 
       <UploadOptionsModal
         visible={uploadSheet.visible}
@@ -1926,7 +1902,7 @@ export default function CalendarSchedulingScreen() {
         isUploading={uploadingFiles}
         onDismiss={() => {
           uploadSheet.close();
-          setFilesOpen(true);
+          reopenFiles();
         }}
         onFiles={handleGuestUploadFiles}
         onCamera={handleGuestUploadCamera}
@@ -1938,92 +1914,77 @@ export default function CalendarSchedulingScreen() {
         visible={libraryOpen}
         onClose={() => {
           setLibraryOpen(false);
-          setFilesOpen(true);
+          reopenFiles();
         }}
         onAddFiles={(files) => {
           addDraftFiles(files.map((file) => ({ fileId: file.id, name: file.name })));
           setLibraryOpen(false);
-          setFilesOpen(true);
+          reopenFiles();
         }}
       />
 
-      <AdaptiveListPickerModal
-        visible={formPickerOpen}
-        onClose={() => setFormPickerOpen(false)}
-        title="Form"
-        itemCount={forms.length + 1}
-      >
-        <TouchableOpacity
-          style={styles.pickerItem}
-          onPress={() => {
-            setFormId(null);
-            setFormPickerOpen(false);
-          }}
-        >
-          <Text style={styles.pickerItemText}>No form</Text>
-          {formId == null ? <Ionicons name="checkmark" size={18} color="#2563eb" /> : null}
-        </TouchableOpacity>
-        {forms.map((form) => (
-          <TouchableOpacity
-            key={form.id}
-            style={styles.pickerItem}
+      <Sheet visible={formPickerOpen} title="Form" onClose={() => setFormPickerOpen(false)} palette={palette}>
+        {[{ id: null as number | null, title: 'No form' }, ...forms].map((form) => (
+          <SheetOption
+            key={form.id ?? 'none'}
+            label={form.title}
+            selected={formId === form.id}
             onPress={() => {
               setFormId(form.id);
               setFormPickerOpen(false);
             }}
-          >
-            <Text style={styles.pickerItemText} numberOfLines={1}>{form.title}</Text>
-            {formId === form.id ? <Ionicons name="checkmark" size={18} color="#2563eb" /> : null}
-          </TouchableOpacity>
+            palette={palette}
+          />
         ))}
-      </AdaptiveListPickerModal>
+      </Sheet>
 
-      {timeTarget && Platform.OS === 'ios' ? (
-        <MinimizableBottomSheet
-          visible
-          minimizable={false}
-          expandNonce={timePickerNonce}
-          onClose={() => setTimeTarget(null)}
-          title={timeTarget.field === 'start' ? 'Start' : 'End'}
-          sheetHeight={300}
-        >
+      <Sheet
+        visible={timeTarget !== null}
+        title={timeTarget?.field === 'end' ? 'End time' : 'Start time'}
+        onClose={() => setTimeTarget(null)}
+        footer={<PrimaryButton label="Done" onPress={() => setTimeTarget(null)} palette={palette} />}
+        palette={palette}
+      >
+        {timeTarget ? (
           <DateTimePicker
             value={pickerDate}
             mode="time"
             display="spinner"
             is24Hour={false}
-            themeVariant={colors.isDark ? 'dark' : 'light'}
+            themeVariant={palette.isDark ? 'dark' : 'light'}
             onChange={(_, date) => {
               if (!date) return;
               setPickerDate(date);
               applyPickedTime(timeTarget, date);
             }}
           />
-        </MinimizableBottomSheet>
-      ) : null}
+        ) : null}
+      </Sheet>
 
-      {boundDateField && Platform.OS === 'ios' ? (
-        <MinimizableBottomSheet
-          visible
-          minimizable={false}
-          expandNonce={datePickerNonce}
-          onClose={() => setBoundDateField(null)}
-          title="Date"
-          sheetHeight={300}
-        >
-          <DateTimePicker
-            value={pickerDate}
-            mode="date"
-            display="spinner"
-            themeVariant={colors.isDark ? 'dark' : 'light'}
-            onChange={(_, date) => {
-              if (!date) return;
-              setPickerDate(date);
-              applyBoundDate(boundDateField, date);
+      <Sheet
+        visible={boundDateField !== null}
+        title={boundDateField === 'availabilityStartDate' ? 'Available from' : boundDateField === 'availabilityEndDate' ? 'Available until' : 'Add a date'}
+        onClose={() => setBoundDateField(null)}
+        footer={(
+          <PrimaryButton
+            label={boundDateField === 'newDate' ? 'Add date' : 'Done'}
+            onPress={() => {
+              if (boundDateField) applyBoundDate(boundDateField, pickerDate);
+              setBoundDateField(null);
             }}
+            palette={palette}
           />
-        </MinimizableBottomSheet>
-      ) : null}
+        )}
+        palette={palette}
+      >
+        <DateTimePicker
+          value={pickerDate}
+          mode="date"
+          display="spinner"
+          themeVariant={palette.isDark ? 'dark' : 'light'}
+          onChange={(_, date) => { if (date) setPickerDate(date); }}
+        />
+      </Sheet>
 
       <ShareAccessSheet
         visible={accessTypeId != null}
@@ -2031,359 +1992,86 @@ export default function CalendarSchedulingScreen() {
         onClose={() => setAccessTypeId(null)}
       />
 
-      <Modal
+      <Sheet
         visible={requestRescheduleTarget != null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!requestRescheduleLoading) setRequestRescheduleTarget(null);
-        }}
+        title="Request another time"
+        onClose={() => { if (!requestRescheduleLoading) setRequestRescheduleTarget(null); }}
+        footer={(
+          <PrimaryButton
+            label="Send request"
+            busy={requestRescheduleLoading}
+            disabled={!requestRescheduleReason.trim()}
+            onPress={() => void sendRescheduleRequest()}
+            palette={palette}
+          />
+        )}
+        palette={palette}
       >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 }}>
-          <View style={[styles.card, { padding: 16 }]}>
-            <Text style={styles.sectionTitle}>Request another time</Text>
-            <Text style={styles.signupMeta}>
-              Ask {requestRescheduleTarget?.guestName || 'the guest'} to pick a new slot. Their current time stays reserved.
-            </Text>
-            <TextInput
-              style={[styles.input, { minHeight: 96, textAlignVertical: 'top', marginTop: 12 }]}
-              multiline
-              value={requestRescheduleReason}
-              onChangeText={setRequestRescheduleReason}
-              placeholder="Reason for the guest"
-              maxLength={2000}
-              editable={!requestRescheduleLoading}
-            />
-            <RescheduleReminderField
-              appointmentStart={requestRescheduleTarget?.startTime}
-              enabled={requestRescheduleRemind}
-              onEnabledChange={setRequestRescheduleRemind}
-              value={requestRescheduleReminderAt}
-              onChange={setRequestRescheduleReminderAt}
-              disabled={requestRescheduleLoading}
-              textColor={colors.text}
-              secondaryColor={colors.textSecondary}
-            />
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 16 }}>
-              <TouchableOpacity
-                disabled={requestRescheduleLoading}
-                onPress={() => setRequestRescheduleTarget(null)}
-              >
-                <Text style={styles.link}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                disabled={requestRescheduleLoading || !requestRescheduleReason.trim()}
-                onPress={async () => {
-                  if (!requestRescheduleTarget || requestRescheduleLoading) return;
-                  if (requestRescheduleRemind && !requestRescheduleReminderAt) {
-                    notify('Choose a time', 'Choose when to send the reminder.');
-                    return;
-                  }
-                  setRequestRescheduleLoading(true);
-                  try {
-                    await bookingRequestReschedule(
-                      requestRescheduleTarget.typeId,
-                      requestRescheduleTarget.bookingId,
-                      requestRescheduleReason.trim(),
-                      requestRescheduleRemind && requestRescheduleReminderAt
-                        ? requestRescheduleReminderAt.toISOString()
-                        : null,
-                    );
-                    const data = await bookingListSignups(requestRescheduleTarget.typeId);
-                    setSignups(data.signups || []);
-                    setRequestRescheduleTarget(null);
-                    setRequestRescheduleReason('');
-                    setRequestRescheduleRemind(false);
-                    setRequestRescheduleReminderAt(null);
-                    notify(
-                      'Request sent',
-                      requestRescheduleRemind
-                        ? 'The guest will get an email now, and a reminder if they have not rebooked.'
-                        : 'The guest will get an email to choose another time.',
-                    );
-                  } catch (error: any) {
-                    notify(
-                      'Could not send',
-                      error?.response?.data?.error || 'Could not send the reschedule request.',
-                    );
-                  } finally {
-                    setRequestRescheduleLoading(false);
-                  }
-                }}
-              >
-                <Text style={styles.link}>
-                  {requestRescheduleLoading ? 'Sending…' : 'Send request'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        <Text style={[styles.sheetText, { color: palette.muted }]}>
+          Ask {requestRescheduleTarget?.guestName || 'the guest'} to pick a new time. Their current time stays reserved.
+        </Text>
+        <TextInput
+          style={[fieldStyle(palette), styles.reason]}
+          multiline
+          value={requestRescheduleReason}
+          onChangeText={setRequestRescheduleReason}
+          placeholder="Reason for the guest"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Reason for the guest"
+          maxLength={2000}
+          editable={!requestRescheduleLoading}
+        />
+        <RescheduleReminderField
+          appointmentStart={requestRescheduleTarget?.startTime}
+          enabled={requestRescheduleRemind}
+          onEnabledChange={setRequestRescheduleRemind}
+          value={requestRescheduleReminderAt}
+          onChange={setRequestRescheduleReminderAt}
+          disabled={requestRescheduleLoading}
+          textColor={palette.text}
+          secondaryColor={palette.muted}
+        />
+      </Sheet>
     </SafeAreaView>
   );
 }
 
-function createStyles(colors: ReturnType<typeof useThemeColors>) {
-  return StyleSheet.create({
-    safe: { flex: 1 },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 8,
-      paddingBottom: 4,
-    },
-    scrollHost: { flex: 1 },
-    scroll: { flex: 1 },
-    body: { paddingHorizontal: 16, paddingBottom: 32, gap: 14 },
-    tabs: {
-      flexDirection: 'row',
-      marginHorizontal: 16,
-      marginBottom: 8,
-      padding: 3,
-      borderRadius: 10,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      backgroundColor: colors.isDark ? '#111827' : '#e5e7eb',
-    },
-    tab: { flex: 1, alignItems: 'center', borderRadius: 8, paddingVertical: 10 },
-    tabOn: {
-      backgroundColor: colors.isDark ? colors.surface : '#ffffff',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.isDark ? colors.border : '#d1d5db',
-      ...Platform.select({
-        ios: {
-          shadowColor: '#000',
-          shadowOpacity: 0.08,
-          shadowRadius: 2,
-          shadowOffset: { width: 0, height: 1 },
-        },
-        android: { elevation: 1 },
-        default: {},
-      }),
-    },
-    tabText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
-    tabTextOn: { color: colors.text, fontWeight: '700' },
-    card: {
-      borderRadius: 12,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-      paddingHorizontal: 14,
-      paddingVertical: 14,
-      gap: 12,
-    },
-    sectionTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
-    sectionHint: { fontSize: 14, lineHeight: 20, color: colors.textSecondary },
-    dayBlock: { gap: 8, paddingVertical: 4 },
-    dayHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    dayToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    dayLabel: { fontSize: 16, fontWeight: '600', color: colors.text },
-    dateBlock: { gap: 8, marginTop: 12 },
-    dateLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    unavailable: { fontSize: 15, color: colors.textSecondary },
-    intervalCol: { gap: 8 },
-    intervalRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    time: {
-      flex: 1,
-      minWidth: 0,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 10,
-      paddingVertical: 10,
-      backgroundColor: colors.background,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    timeText: {
-      fontSize: 16,
-      color: colors.text,
-      textAlign: 'center',
-    },
-    dash: { fontSize: 16, color: colors.textSecondary },
-    removeBtn: { padding: 4 },
-    link: { color: '#2563eb', fontSize: 15, fontWeight: '600' },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-    pair: { flexDirection: 'row', gap: 12, width: '100%' },
-    field: { width: '48%', flexGrow: 1, gap: 6 },
-    pairField: { flex: 1, minWidth: 0, gap: 6 },
-    label: { fontSize: 14, fontWeight: '600', color: colors.text },
-    input: {
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      fontSize: 16,
-      color: colors.text,
-      backgroundColor: colors.background,
-    },
-    inputDisabled: { opacity: 0.55 },
-    conflictHint: { fontSize: 14, lineHeight: 20, color: '#b45309', marginTop: 4 },
-    conflictList: { marginTop: 10, gap: 6 },
-    topConflictBanner: { marginBottom: 12 },
-    conflictBanner: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: '#f59e0b',
-      backgroundColor: colors.isDark ? '#422006' : '#fffbeb',
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-    },
-    conflictBannerBlocking: {
-      borderColor: '#ef4444',
-      backgroundColor: colors.isDark ? '#450a0a' : '#fef2f2',
-    },
-    conflictText: { fontSize: 15, lineHeight: 21, color: colors.isDark ? '#fde68a' : '#92400e' },
-    conflictTextBlocking: { color: colors.isDark ? '#fecaca' : '#991b1b' },
-    conflictDates: { fontSize: 14, lineHeight: 20, color: colors.textSecondary, marginTop: 4 },
-    healthRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-    hoursActions: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 4 },
-    hoursAction: { flex: 1, alignItems: 'center', alignSelf: 'auto', paddingHorizontal: 8 },
-    secondaryButton: {
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 10,
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-      alignSelf: 'flex-start',
-      backgroundColor: colors.card,
-    },
-    secondaryButtonText: { color: colors.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },
-    previewModalCard: {
-      width: '100%',
-      maxWidth: 520,
-      maxHeight: '88%',
-      borderRadius: 12,
-      backgroundColor: colors.card,
-      padding: 16,
-    },
-    previewModalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 8 },
-    previewModalTitleWrap: { flex: 1, minWidth: 0, gap: 4 },
-    previewModalBody: { flexGrow: 0 },
-    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    modeRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
-    modeChip: {
-      flex: 1,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 8,
-      paddingVertical: 10,
-      backgroundColor: colors.background,
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: 64,
-    },
-    modeChipText: { fontSize: 14, lineHeight: 18, color: colors.text, textAlign: 'center', fontWeight: '600' },
-    chip: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      backgroundColor: colors.background,
-    },
-    chipOn: { borderColor: '#2563eb', backgroundColor: colors.isDark ? '#1e3a5f' : '#eff6ff' },
-    chipText: { fontSize: 15, color: colors.text },
-    chipTextOn: { color: '#2563eb', fontWeight: '700' },
-    button: { backgroundColor: '#2563eb', borderRadius: 10, paddingVertical: 12, paddingHorizontal: 16, alignSelf: 'flex-start' },
-    buttonDisabled: { opacity: 0.5 },
-    buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', textAlign: 'center' },
-    slugError: { fontSize: 14, lineHeight: 20, color: '#dc2626' },
-    pickerField: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 12,
-      backgroundColor: colors.background,
-    },
-    pickerValue: { flex: 1, fontSize: 16, color: colors.text },
-    reachFilesRow: {
-      gap: 12,
-    },
-    filesField: { gap: 6, alignItems: 'flex-start' },
-    filesButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      backgroundColor: colors.background,
-    },
-    filesButtonText: { fontSize: 15, fontWeight: '600', color: colors.text },
-    checkRow: { flex: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0, paddingBottom: 4 },
-    reachLabel: { flex: 1, flexShrink: 1, fontSize: 16 },
-    modalBackdrop: {
-      flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.45)',
-      justifyContent: 'center',
-      padding: 24,
-    },
-    modalCard: {
-      borderRadius: 12,
-      backgroundColor: colors.surface,
-      padding: 16,
-      gap: 12,
-    },
-    fileRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    fileName: { flex: 1, fontSize: 16, color: colors.text },
-    meetingField: { width: '100%', gap: 6 },
-    checkLabel: { fontSize: 16, color: colors.text },
-    listTitle: { fontSize: 17, fontWeight: '700', color: colors.text, marginTop: 4 },
-    empty: { fontSize: 15, lineHeight: 22, color: colors.textSecondary },
-    typeHead: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-    typeName: { fontSize: 17, fontWeight: '700', color: colors.text, flexShrink: 1 },
-    badge: {
-      fontSize: 13,
-      color: colors.textSecondary,
-      backgroundColor: colors.background,
-      borderRadius: 8,
-      overflow: 'hidden',
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    badgeMuted: {
-      fontSize: 13,
-      color: '#b45309',
-      backgroundColor: colors.isDark ? '#451a03' : '#fffbeb',
-      borderRadius: 8,
-      overflow: 'hidden',
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    path: { fontSize: 14, color: colors.textSecondary },
-    actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    action: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-    },
-    actionText: { fontSize: 15, fontWeight: '600', color: colors.text },
-    actionDanger: { fontSize: 15, fontWeight: '600', color: '#dc2626' },
-    actionSuccess: { fontSize: 15, fontWeight: '600', color: '#15803d' },
-    signupBox: { gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 12 },
-    signup: { gap: 4 },
-    signupName: { fontSize: 16, fontWeight: '600', color: colors.text },
-    signupMeta: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: colors.textSecondary },
-    pickerItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: 12,
-      paddingHorizontal: 4,
-      gap: 8,
-    },
-    pickerItemText: { flex: 1, fontSize: 16, color: colors.text },
-  });
-}
+const styles = StyleSheet.create({
+  tabs: { paddingHorizontal: 16, paddingBottom: 8 },
+  footer: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  field: { marginBottom: 16 },
+
+  intervals: { gap: 8, paddingHorizontal: 14, paddingBottom: 14 },
+  intervalRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  time: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  timeText: { fontSize: 15 },
+  removeTime: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
+  addHours: { alignItems: 'flex-start', paddingTop: 4 },
+  dateActions: { flexDirection: 'row', alignItems: 'center', gap: 20 },
+
+  numberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 58, paddingHorizontal: 14, paddingVertical: 6 },
+  numberLabel: { flex: 1, fontSize: 16, fontWeight: '500' },
+  numberInput: { width: 72, minHeight: 44, borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, fontSize: 16, textAlign: 'center' },
+  numberUnit: { minWidth: 32, fontSize: 14 },
+  windowFix: { alignItems: 'flex-start', paddingHorizontal: 14, paddingBottom: 12 },
+  checking: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  afterCard: { marginTop: 8 },
+
+  eventEnd: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  formProblem: { fontSize: 13, lineHeight: 18, paddingHorizontal: 14, paddingBottom: 12 },
+
+  signups: { gap: 12 },
+  signupsLoading: { marginVertical: 24 },
+  signup: { gap: 4, padding: 14 },
+  signupHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  signupName: { flex: 1, fontSize: 16, fontWeight: '600' },
+  signupWhen: { fontSize: 15, lineHeight: 21, fontWeight: '500' },
+  signupMeta: { fontSize: 14, lineHeight: 20 },
+  signupBlock: { marginTop: 6 },
+  signupActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 16, marginTop: 6 },
+
+  sheetText: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+  fileName: { flex: 1, fontSize: 16 },
+  reason: { minHeight: 96, textAlignVertical: 'top' },
+});

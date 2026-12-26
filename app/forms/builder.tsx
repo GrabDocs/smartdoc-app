@@ -63,6 +63,7 @@ const FIELD_TYPES = [
 export default function FormBuilderScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const params = useLocalSearchParams();
   const insets = useSafeAreaInsets();
   const [formData, setFormData] = useState<FormData>({
@@ -489,7 +490,7 @@ export default function FormBuilderScreen() {
             <Ionicons
               name="chevron-up"
               size={20}
-              color={index === 0 ? '#ccc' : '#666'}
+              color={index === 0 ? colors.border : colors.textSecondary}
             />
           </TouchableOpacity>
           <TouchableOpacity
@@ -502,7 +503,7 @@ export default function FormBuilderScreen() {
             <Ionicons
               name="chevron-down"
               size={20}
-              color={index === formData.fields.length - 1 ? '#ccc' : '#666'}
+              color={index === formData.fields.length - 1 ? colors.border : colors.textSecondary}
             />
           </TouchableOpacity>
           <TouchableOpacity
@@ -511,7 +512,7 @@ export default function FormBuilderScreen() {
             accessibilityLabel={`Edit ${item.label || 'field'}`}
             accessibilityRole="button"
           >
-            <Ionicons name="pencil" size={20} color="#007AFF" />
+            <Ionicons name="pencil" size={20} color={colors.isDark ? '#60A5FA' : '#2563EB'} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionButton}
@@ -844,13 +845,13 @@ export default function FormBuilderScreen() {
       ) : item.type === 'select' ? (
         <View style={styles.previewSelect}>
           <Text style={styles.previewSelectText}>Select {(item.label || 'field').toLowerCase()}</Text>
-          <Ionicons name="chevron-down" size={20} color="#666" />
+          <Ionicons name="chevron-down" size={20} color={colors.textSecondary} />
         </View>
       ) : item.type === 'radio' ? (
         <View style={styles.previewOptionsContainer}>
           {item.options?.map((option, index) => (
             <View key={`radio-${item.id}-${index}-${String(option)}`} style={styles.previewOption}>
-              <Ionicons name="radio-button-off" size={20} color="#666" />
+              <Ionicons name="radio-button-off" size={20} color={colors.textSecondary} />
               <Text style={styles.previewOptionText}>{String(option)}</Text>
             </View>
           ))}
@@ -859,7 +860,7 @@ export default function FormBuilderScreen() {
         <View style={styles.previewOptionsContainer}>
           {item.options?.map((option, index) => (
             <View key={`checkbox-${item.id}-${index}-${String(option)}`} style={styles.previewOption}>
-              <Ionicons name="square-outline" size={20} color="#666" />
+              <Ionicons name="square-outline" size={20} color={colors.textSecondary} />
               <Text style={styles.previewOptionText}>{String(option)}</Text>
             </View>
           ))}
@@ -917,7 +918,7 @@ export default function FormBuilderScreen() {
 
         {formData.fields.length === 0 ? (
           <View style={styles.emptyState}>
-            <Ionicons name="document-outline" size={48} color="#ccc" />
+            <Ionicons name="document-outline" size={48} color={colors.textSecondary} />
             <Text style={styles.emptyStateText}>No fields added yet</Text>
             <Text style={styles.emptyStateSubtext}>Tap &quot;Add Field&quot; to get started</Text>
           </View>
@@ -1011,10 +1012,10 @@ export default function FormBuilderScreen() {
             onPress={loadResponses}
             disabled={loadingResponses}
             loading={loadingResponses}
-            spinnerColor="#007AFF"
+            spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
             replaceWithSpinner={false}
           >
-            <Ionicons name="refresh" size={20} color="#007AFF" />
+            <Ionicons name="refresh" size={20} color={colors.isDark ? '#60A5FA' : '#2563EB'} />
             <Text style={[styles.responsesActionButtonText, styles.responsesActionButtonTextAfterIcon]}>
               {loadingResponses ? 'Loading...' : 'Refresh'}
             </Text>
@@ -1024,7 +1025,7 @@ export default function FormBuilderScreen() {
             style={[styles.responsesActionButton, responses.length === 0 && styles.disabledButton]} 
             onPress={downloadCSV}
             disabled={responses.length === 0}
-            spinnerColor="#007AFF"
+            spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
           >
             <Text style={[styles.responsesActionButtonText, responses.length === 0 && styles.disabledButtonText]}>
               Download
@@ -1035,7 +1036,7 @@ export default function FormBuilderScreen() {
             style={[styles.responsesActionButton, responses.length === 0 && styles.disabledButton]} 
             onPress={shareResponses}
             disabled={responses.length === 0}
-            spinnerColor="#007AFF"
+            spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
           >
             <Text style={[styles.responsesActionButtonText, responses.length === 0 && styles.disabledButtonText]}>
               Share
@@ -1047,7 +1048,7 @@ export default function FormBuilderScreen() {
       {/* Responses List */}
       {loadingResponses ? (
         <View style={styles.responsesList}>
-          <ActivityIndicator size="large" color="#007AFF" />
+          <ActivityIndicator size="large" color={colors.isDark ? '#60A5FA' : '#2563EB'} />
           <Text style={styles.responsesEmptyText}>Loading responses...</Text>
         </View>
       ) : responses.length > 0 ? (
@@ -1061,7 +1062,7 @@ export default function FormBuilderScreen() {
         />
       ) : (
         <View style={styles.responsesList}>
-          <Ionicons name="clipboard-outline" size={64} color="#ccc" />
+          <Ionicons name="clipboard-outline" size={64} color={colors.textSecondary} />
           <Text style={styles.responsesEmptyText}>
             No responses yet. Share your form to start collecting responses.
           </Text>
@@ -1174,7 +1175,7 @@ export default function FormBuilderScreen() {
               <FeedbackTouchable 
                 style={[styles.footerButton, styles.shareButton]}
                 onPress={shareForm}
-                spinnerColor="#007AFF"
+                spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
               >
                 <Text style={styles.shareButtonText}>Share</Text>
               </FeedbackTouchable>
@@ -1220,9 +1221,9 @@ export default function FormBuilderScreen() {
                 accessibilityLabel={`Add ${item.name} field`}
                 accessibilityRole="button"
               >
-                <Ionicons name={item.icon as any} size={24} color="#007AFF" />
+                <Ionicons name={item.icon as any} size={24} color={colors.isDark ? '#60A5FA' : '#2563EB'} />
                 <Text style={styles.fieldTypeName}>{item.name}</Text>
-                <Ionicons name="chevron-forward" size={20} color="#C7C7CC" />
+                <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             )}
             keyExtractor={(item) => item.id}
@@ -1267,6 +1268,7 @@ interface FieldEditorModalProps {
 
 function FieldEditorModal({ field, visible, onSave, onCancel }: FieldEditorModalProps) {
   const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const [editingField, setEditingField] = useState<FormField>(field);
 
@@ -1346,7 +1348,7 @@ function FieldEditorModal({ field, visible, onSave, onCancel }: FieldEditorModal
                 <View style={styles.optionsHeader}>
                   <Text style={styles.modalSectionTitle}>Options</Text>
                   <TouchableOpacity style={styles.addOptionButton} onPress={addOption}>
-                    <Ionicons name="add" size={20} color="#007AFF" />
+                    <Ionicons name="add" size={20} color={colors.isDark ? '#60A5FA' : '#2563EB'} />
                     <Text style={styles.addOptionText}>Add Option</Text>
                   </TouchableOpacity>
                 </View>
@@ -1377,10 +1379,10 @@ function FieldEditorModal({ field, visible, onSave, onCancel }: FieldEditorModal
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useThemeColors>) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
   },
   header: {
     flexDirection: 'row',
@@ -1389,14 +1391,14 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
+    borderBottomColor: c.isDark ? c.border : '#e0e0e0',
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
   },
   loadingFormContainer: {
     flex: 1,
@@ -1409,9 +1411,9 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
+    borderBottomColor: c.isDark ? c.border : '#e0e0e0',
   },
   tab: {
     flex: 1,
@@ -1420,14 +1422,14 @@ const styles = StyleSheet.create({
   },
   activeTab: {
     borderBottomWidth: 2,
-    borderBottomColor: '#007AFF',
+    borderBottomColor: c.isDark ? '#60A5FA' : '#2563EB',
   },
   tabText: {
     fontSize: 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
   },
   activeTabText: {
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontWeight: '600',
   },
   content: {
@@ -1435,14 +1437,14 @@ const styles = StyleSheet.create({
   },
   section: {
     margin: 16,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 12,
     padding: 16,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginBottom: 12,
   },
   sectionHeader: {
@@ -1452,8 +1454,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   input: {
+    color: c.isDark ? c.text : '#000',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
     borderRadius: 8,
     padding: 12,
     fontSize: 16,
@@ -1466,7 +1469,7 @@ const styles = StyleSheet.create({
   addButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#007AFF',
+    backgroundColor: '#2563EB',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 6,
@@ -1484,16 +1487,16 @@ const styles = StyleSheet.create({
   emptyStateText: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     marginTop: 12,
   },
   emptyStateSubtext: {
     fontSize: 14,
-    color: '#999',
+    color: c.isDark ? c.textSecondary : '#999',
     marginTop: 4,
   },
   fieldItem: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
     borderRadius: 8,
     padding: 12,
     marginBottom: 8,
@@ -1509,11 +1512,11 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
   },
   fieldType: {
     fontSize: 12,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     marginTop: 2,
   },
   fieldActions: {
@@ -1531,9 +1534,9 @@ const styles = StyleSheet.create({
   },
   footer: {
     padding: 16,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderTopWidth: 1,
-    borderTopColor: '#e0e0e0',
+    borderTopColor: c.isDark ? c.border : '#e0e0e0',
   },
   footerButtonsRow: {
     flexDirection: 'row',
@@ -1549,7 +1552,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#2563EB',
     paddingHorizontal: 16,
     paddingVertical: 12,
     minHeight: 44,
@@ -1559,7 +1562,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveButtonDisabled: {
-    backgroundColor: '#ccc',
+    backgroundColor: c.isDark ? '#48484A' : '#ccc',
   },
   saveButtonText: {
     color: '#fff',
@@ -1582,7 +1585,7 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1590,14 +1593,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
+    borderBottomColor: c.isDark ? c.border : '#e0e0e0',
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
   },
   modalCancel: {
     fontSize: 16,
@@ -1605,7 +1608,7 @@ const styles = StyleSheet.create({
   },
   modalSave: {
     fontSize: 16,
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontWeight: '600',
   },
   fieldTypeItem: {
@@ -1613,14 +1616,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 16,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: c.isDark ? c.border : '#f0f0f0',
   },
   fieldTypeName: {
     flex: 1,
     fontSize: 16,
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginLeft: 16,
   },
   modalContent: {
@@ -1628,19 +1631,20 @@ const styles = StyleSheet.create({
   },
   modalSection: {
     margin: 16,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 12,
     padding: 16,
   },
   modalSectionTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginBottom: 8,
   },
   modalInput: {
+    color: c.isDark ? c.text : '#000',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
     borderRadius: 8,
     padding: 12,
     fontSize: 16,
@@ -1661,7 +1665,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   addOptionText: {
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontSize: 14,
     marginLeft: 4,
   },
@@ -1671,9 +1675,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   optionInput: {
+    color: c.isDark ? c.text : '#000',
     flex: 1,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
     borderRadius: 6,
     padding: 8,
     fontSize: 14,
@@ -1681,19 +1686,19 @@ const styles = StyleSheet.create({
   },
   previewContainer: {
     margin: 16,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 12,
     padding: 16,
   },
   previewTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginBottom: 8,
   },
   previewDescription: {
     fontSize: 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     marginBottom: 24,
     lineHeight: 22,
   },
@@ -1703,19 +1708,20 @@ const styles = StyleSheet.create({
   previewLabel: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginBottom: 8,
   },
   asterisk: {
     color: '#FF3B30',
   },
   previewInput: {
+    color: c.isDark ? c.text : '#000',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
     borderRadius: 8,
     padding: 12,
     fontSize: 16,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
   },
   previewTextarea: {
     height: 80,
@@ -1726,14 +1732,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
     borderRadius: 8,
     padding: 12,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
   },
   previewSelectText: {
     fontSize: 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
   },
   previewOptionsContainer: {
     marginTop: 4,
@@ -1745,7 +1751,7 @@ const styles = StyleSheet.create({
   },
   previewOptionText: {
     fontSize: 16,
-    color: '#000',
+    color: c.isDark ? c.text : '#000',
     marginLeft: 12,
   },
   // Responses tab styles
@@ -1755,12 +1761,12 @@ const styles = StyleSheet.create({
   responsesTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     marginBottom: 8,
   },
   responsesSubtitle: {
     fontSize: 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     marginBottom: 24,
   },
   responsesActions: {
@@ -1773,17 +1779,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f8f9fa',
+    backgroundColor: c.isDark ? c.background : '#f8f9fa',
     borderRadius: 8,
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderWidth: 1,
-    borderColor: '#e5e5e5',
+    borderColor: c.isDark ? c.border : '#e5e5e5',
   },
   responsesActionButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     textAlign: 'center',
   },
   responsesActionButtonTextAfterIcon: {
@@ -1797,7 +1803,7 @@ const styles = StyleSheet.create({
   },
   responsesEmptyText: {
     fontSize: 16,
-    color: '#999',
+    color: c.isDark ? c.textSecondary : '#999',
     textAlign: 'center',
     lineHeight: 24,
     marginTop: 16,
@@ -1810,12 +1816,12 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   responseItem: {
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 8,
     padding: 16,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#e5e5e5',
+    borderColor: c.isDark ? c.border : '#e5e5e5',
   },
   responseHeader: {
     flexDirection: 'row',
@@ -1824,29 +1830,29 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     paddingBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: c.isDark ? c.border : '#f0f0f0',
   },
   responseNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   responseTimeContainer: {
     alignItems: 'flex-end',
   },
   responseDate: {
     fontSize: 12,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     fontWeight: '500',
   },
   responseTime: {
     fontSize: 11,
-    color: '#999',
+    color: c.isDark ? c.textSecondary : '#999',
     marginTop: 2,
   },
   responseTimeAgo: {
     fontSize: 10,
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     marginTop: 2,
     fontWeight: '500',
   },
@@ -1860,25 +1866,25 @@ const styles = StyleSheet.create({
   responseFieldLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     minWidth: 100,
     marginRight: 8,
   },
   responseFieldValue: {
     fontSize: 14,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     flex: 1,
     flexWrap: 'wrap',
   },
   responseSummary: {
     fontSize: 14,
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontWeight: '500',
   },
   disabledButton: {
     opacity: 0.5,
   },
   disabledButtonText: {
-    color: '#ccc',
+    color: c.isDark ? c.textSecondary : '#ccc',
   },
 });

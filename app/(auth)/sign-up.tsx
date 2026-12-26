@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { Link, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
@@ -18,10 +18,13 @@ import { isValidEmail } from '../../utils/emailValidation';
 import { NAME_NOT_A_WEB_ADDRESS_MESSAGE, nameLooksLikeWebAddress } from '../../utils/personName';
 import { exchangeGoogleLoginToken } from '../../utils/googleOAuthDeepLink';
 import { useAuth } from '../context/auth';
+import { useThemeColors } from '../../hooks/useThemeColors';
 
 const isAndroid = Platform.OS === 'android';
 
 export default function SignUpScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { signup } = useEnhanced2FAAuth();
   const [username, setUsername] = useState('');
@@ -373,7 +376,7 @@ export default function SignUpScreen() {
         <View style={styles.inputContainer}>
           <Text style={styles.inputLabel}>Username *</Text>
           <View style={styles.inputWrapper}>
-            <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+            <Ionicons name="person-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="Enter your username"
@@ -381,11 +384,11 @@ export default function SignUpScreen() {
               onChangeText={setUsername}
               autoCapitalize="none"
               autoComplete="username"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.textSecondary}
             />
             {username.length > 0 && (
               <TouchableOpacity onPress={() => setUsername('')}>
-                <Ionicons name="close-circle" size={20} color="#ccc" />
+                <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             )}
           </View>
@@ -395,18 +398,18 @@ export default function SignUpScreen() {
           <View style={styles.nameInputContainer}>
             <Text style={styles.inputLabel}>First Name</Text>
             <View style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+              <Ionicons name="person-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
               <TextInput
                 style={[styles.input, styles.nameInput]}
                 placeholder="First name"
                 value={firstName}
                 onChangeText={setFirstName}
                 autoComplete="given-name"
-                placeholderTextColor="#999"
+                placeholderTextColor={colors.textSecondary}
               />
               {firstName.length > 0 && (
                 <TouchableOpacity onPress={() => setFirstName('')}>
-                  <Ionicons name="close-circle" size={20} color="#ccc" />
+                  <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
               )}
             </View>
@@ -414,18 +417,18 @@ export default function SignUpScreen() {
           <View style={styles.nameInputContainer}>
             <Text style={styles.inputLabel}>Last Name</Text>
             <View style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+              <Ionicons name="person-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
               <TextInput
                 style={[styles.input, styles.nameInput]}
                 placeholder="Last name"
                 value={lastName}
                 onChangeText={setLastName}
                 autoComplete="family-name"
-                placeholderTextColor="#999"
+                placeholderTextColor={colors.textSecondary}
               />
               {lastName.length > 0 && (
                 <TouchableOpacity onPress={() => setLastName('')}>
-                  <Ionicons name="close-circle" size={20} color="#ccc" />
+                  <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
               )}
             </View>
@@ -435,7 +438,7 @@ export default function SignUpScreen() {
         <View style={styles.inputContainer}>
           <Text style={styles.inputLabel}>Email Address *</Text>
           <View style={styles.inputWrapper}>
-            <Ionicons name="mail-outline" size={20} color="#666" style={styles.inputIcon} />
+            <Ionicons name="mail-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="Enter your email address"
@@ -444,11 +447,11 @@ export default function SignUpScreen() {
               autoCapitalize="none"
               keyboardType="email-address"
               autoComplete="email"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.textSecondary}
             />
             {email.length > 0 && (
               <TouchableOpacity onPress={() => setEmail('')}>
-                <Ionicons name="close-circle" size={20} color="#ccc" />
+                <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             )}
           </View>
@@ -457,7 +460,7 @@ export default function SignUpScreen() {
         <View style={styles.inputContainer}>
           <Text style={styles.inputLabel}>Password *</Text>
           <View style={styles.inputWrapper}>
-            <Ionicons name="lock-closed-outline" size={20} color="#666" style={styles.inputIcon} />
+            <Ionicons name="lock-closed-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="Enter your password"
@@ -468,13 +471,13 @@ export default function SignUpScreen() {
               autoCapitalize="none"
               textContentType="newPassword"
               autoComplete="new-password"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.textSecondary}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
               <Ionicons 
                 name={showPassword ? "eye-off-outline" : "eye-outline"} 
                 size={20} 
-                color="#666" 
+                color={colors.textSecondary} 
               />
             </TouchableOpacity>
           </View>
@@ -483,7 +486,7 @@ export default function SignUpScreen() {
         <View style={styles.inputContainer}>
           <Text style={styles.inputLabel}>Confirm Password *</Text>
           <View style={styles.inputWrapper}>
-            <Ionicons name="lock-closed-outline" size={20} color="#666" style={styles.inputIcon} />
+            <Ionicons name="lock-closed-outline" size={20} color={colors.textSecondary} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
               placeholder="Re-enter your password"
@@ -494,13 +497,13 @@ export default function SignUpScreen() {
               autoCapitalize="none"
               textContentType="newPassword"
               autoComplete="new-password"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.textSecondary}
             />
             <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
               <Ionicons 
                 name={showConfirmPassword ? "eye-off-outline" : "eye-outline"} 
                 size={20} 
-                color="#666" 
+                color={colors.textSecondary} 
               />
             </TouchableOpacity>
           </View>
@@ -571,7 +574,7 @@ export default function SignUpScreen() {
               onPress={handleGoogleSignUp}
               disabled={loading}
               loading={loading}
-              spinnerColor="#007AFF"
+              spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
               replaceWithSpinner={false}
             >
               <GoogleLogo size={20} />
@@ -586,7 +589,7 @@ export default function SignUpScreen() {
                   onPress={handleGoogleSignUp}
                   disabled={loading}
                   loading={loading}
-                  spinnerColor="#007AFF"
+                  spinnerColor={colors.isDark ? '#60A5FA' : '#2563EB'}
                   replaceWithSpinner={false}
                 >
                   <GoogleLogo size={24} />
@@ -621,13 +624,13 @@ export default function SignUpScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useThemeColors>) => StyleSheet.create({
   keyboardAvoid: {
     flex: 1,
   },
   container: {
     flexGrow: 1,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     paddingBottom: isAndroid ? 16 : 24,
     // paddingTop set dynamically with insets.top so content stays below status bar
   },
@@ -645,7 +648,7 @@ const styles = StyleSheet.create({
   },
   companySignupText: {
     fontSize: 14,
-    color: '#444',
+    color: c.isDark ? c.textSecondary : '#444',
     textAlign: 'center',
     marginBottom: isAndroid ? 12 : 16,
   },
@@ -660,19 +663,19 @@ const styles = StyleSheet.create({
   inputLabel: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     marginBottom: 5,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     minHeight: 48,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
   },
   inputIcon: {
     marginRight: 10,
@@ -680,7 +683,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontSize: 16,
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     minHeight: 24,
     paddingVertical: 4,
   },
@@ -783,11 +786,11 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#ddd',
+    backgroundColor: c.isDark ? c.border : '#ddd',
   },
   dividerText: {
     marginHorizontal: isAndroid ? 8 : 10,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     fontSize: 14,
   },
   socialSection: {
@@ -796,7 +799,7 @@ const styles = StyleSheet.create({
     marginBottom: isAndroid ? 8 : 10,
   },
   socialLabel: {
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     fontSize: 16,
     fontWeight: 'bold',
     marginBottom: 8,
@@ -819,7 +822,7 @@ const styles = StyleSheet.create({
   socialButtonFullText: {
     fontSize: 18,
     fontWeight: '500',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   socialButtonSquare: {
     width: 56,
@@ -829,11 +832,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   googleButton: {
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: c.isDark ? c.border : '#e0e0e0',
   },
   appleButtonSquare: {
     backgroundColor: '#000',
+    borderWidth: c.isDark ? 1 : 0,
+    borderColor: c.border,
   },
 }); 

@@ -1,30 +1,45 @@
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
-import UserAvatar from '../../components/UserAvatar';
-import { useThemeColors } from '../../hooks/useThemeColors';
-import { listClients, type Client } from '../../services/clientsApi';
-import { apiClient } from '../../services/api';
+import { ClientOptions, DueRow } from '../../components/tasks/taskPickers';
 import {
-  addCondition,
+  Card,
+  DetailRow,
+  EmptyState,
+  PrimaryButton,
+  SheetOption,
+  TaskSheet,
+  TextAction,
+  useTaskPalette,
+} from '../../components/tasks/taskUi';
+import UserAvatar from '../../components/UserAvatar';
+import { getClient } from '../../services/clientsApi';
+import {
   addTaskLink,
-  searchConditionItems,
-  type ConditionMatchItem,
   createTask,
-  dueIsoFromDate,
   getBoard,
   getSourcePreview,
   getTask,
-  listBoardTasks,
   listBoards,
+  listBoardTasks,
   listPeople,
+  loadPreferredTaskTimezone,
   originChipLabel,
-  formatDueInTimezone,
-  pickerDateFromIso,
   preferredTaskTimezone,
   queryTasks,
   reorderBoardTasks,
@@ -36,35 +51,45 @@ import {
   type TaskDetail,
   type TaskPerson,
 } from '../../services/tasksApi';
+import { shortDueLabel } from '../../utils/taskSchedule';
 
-const KINDS = [
-  ['manual', 'Manual item'],
-  ['email_received', 'Email arrives'],
-  ['email_sent', 'Email is sent'],
-  ['document_received', 'Document arrives'],
-  ['document_sent', 'Document is sent'],
-  ['calendar_scheduled', 'Calendar event is scheduled'],
-  ['time_booked', 'Time is booked'],
-  ['meeting_happened', 'Meeting happens'],
-  ['document_signed', 'Document is signed'],
-] as const;
-
-const ITEM_TYPE: Record<string, string> = {
-  email_received: 'email_thread',
-  email_sent: 'email_thread',
-  document_received: 'intake',
-  document_sent: 'file',
-  calendar_scheduled: 'calendar_event',
-  time_booked: 'booking',
-  meeting_happened: 'meeting',
-  document_signed: 'signature_envelope',
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+type Step = 'choice' | 'create' | 'pick' | 'place';
+type AttachMode = 'subtask' | 'link';
+type SheetKey = 'board' | 'group' | 'client' | 'assignees';
+type Placement = {
+  kind: 'task' | AttachMode;
+  /** Task to open when finished. */
+  openId: number;
+  /** Board (for tasks) or parent task that owns the order. */
+  ownerId: number;
+  groupId: number | null;
+  items: { id: number; label: string }[];
 };
 
-type Step = 'choice' | 'create' | 'pick' | 'place' | 'conditions';
-type AttachMode = 'create' | 'subtask' | 'link';
+const TITLE_LIMIT = 80;
+
+const CHOICES: { key: 'create' | AttachMode; icon: IconName; title: string; body: string }[] = [
+  { key: 'create', icon: 'add-circle-outline', title: 'Create a new task', body: 'Start a task from this item.' },
+  { key: 'subtask', icon: 'git-branch-outline', title: 'Add as a subtask', body: 'Put it under a task you already have.' },
+  { key: 'link', icon: 'link-outline', title: 'Link to a task', body: 'Attach it to a task you already have.' },
+];
+
+const MOVES: { key: string; icon: IconName; label: string; to: (index: number, last: number) => number }[] = [
+  { key: 'top', icon: 'play-skip-back-outline', label: 'Move to top', to: () => 0 },
+  { key: 'up', icon: 'arrow-up', label: 'Move up', to: (index) => index - 1 },
+  { key: 'down', icon: 'arrow-down', label: 'Move down', to: (index) => index + 1 },
+  { key: 'bottom', icon: 'play-skip-forward-outline', label: 'Move to bottom', to: (_index, last) => last },
+];
+
+function showError(err: any, title: string) {
+  Alert.alert(title, err?.response?.data?.error || 'Check your connection and try again.');
+}
 
 export default function CreateTaskScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const palette = useTaskPalette();
   const params = useLocalSearchParams<{
     board?: string;
     title?: string;
@@ -74,469 +99,616 @@ export default function CreateTaskScreen() {
     source_type?: string;
     source_id?: string;
   }>();
-  const colors = useThemeColors();
-  const hasSource = Boolean(params.source_type && params.source_id);
-  const [title, setTitle] = useState((params.title || '').slice(0, 80));
+  const sourceType = params.source_type;
+  const sourceId = params.source_id ? Number(params.source_id) : null;
+  const hasSource = Boolean(sourceType && sourceId);
+
+  const [step, setStep] = useState<Step>(hasSource ? 'choice' : 'create');
+  const [title, setTitle] = useState((params.title || '').slice(0, TITLE_LIMIT));
   const [description, setDescription] = useState(params.description || '');
-  const [dueDate, setDueDate] = useState<Date | null>(params.due_at ? pickerDateFromIso(params.due_at) : null);
-  const [dueIso, setDueIso] = useState<string | null>(params.due_at || null);
-  const [showDuePicker, setShowDuePicker] = useState(false);
+  const [dueAt, setDueAt] = useState<string | null>(params.due_at || null);
   const [timeZone, setTimeZone] = useState(() => preferredTaskTimezone());
   const [boards, setBoards] = useState<TaskBoardSummary[]>([]);
-  const [board, setBoard] = useState<TaskBoard | null>(null);
-  const [clients, setClients] = useState<Client[]>([]);
   const [boardId, setBoardId] = useState<number | null>(params.board ? Number(params.board) : null);
+  const [board, setBoard] = useState<TaskBoard | null>(null);
   const [groupId, setGroupId] = useState<number | null>(null);
   const [clientId, setClientId] = useState<number | null>(params.client_id ? Number(params.client_id) : null);
+  const [clientName, setClientName] = useState<string | null>(null);
   const [people, setPeople] = useState<TaskPerson[]>([]);
   const [assigneeIds, setAssigneeIds] = useState<number[]>([]);
-  const [saved, setSaved] = useState<TaskDetail | null>(null);
-  const [step, setStep] = useState<Step>(hasSource ? 'choice' : 'create');
-  const [mode, setMode] = useState<AttachMode>('create');
-  const [attached, setAttached] = useState<Task[]>([]);
-  const [attachedReady, setAttachedReady] = useState(!hasSource);
+  const [sheet, setSheet] = useState<SheetKey | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [attached, setAttached] = useState<Task[] | null>(hasSource ? null : []);
   const [continueAnyway, setContinueAnyway] = useState(false);
+  const [mode, setMode] = useState<AttachMode>('subtask');
   const [search, setSearch] = useState('');
-  const [matches, setMatches] = useState<Task[]>([]);
+  const [matches, setMatches] = useState<Task[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [parentId, setParentId] = useState<number | null>(null);
   const [parent, setParent] = useState<TaskDetail | null>(null);
-  const [placeItems, setPlaceItems] = useState<{ id: number; label: string }[]>([]);
-  const [placeKind, setPlaceKind] = useState<'task' | 'subtask' | 'link'>('task');
-  const [kind, setKind] = useState<(typeof KINDS)[number][0]>('manual');
-  const [label, setLabel] = useState('');
-  const [email, setEmail] = useState('');
-  const [itemQuery, setItemQuery] = useState('');
-  const [itemResults, setItemResults] = useState<ConditionMatchItem[]>([]);
-  const [selectedItem, setSelectedItem] = useState<ConditionMatchItem | null>(null);
-  const [matchMode, setMatchMode] = useState<'client' | 'email' | 'item'>('client');
-  const [required, setRequired] = useState(true);
-  const [completion, setCompletion] = useState<'auto' | 'confirm' | 'manual'>('confirm');
+
+  const [placement, setPlacement] = useState<Placement | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
-    apiClient.client.get('/api/v1/mobile/user').then((res) => {
-      const tz = preferredTaskTimezone(res.data?.data?.timezone || res.data?.timezone || res.data?.user?.timezone);
-      setTimeZone(tz);
-      setDueDate((current) => {
-        if (dueIso) return pickerDateFromIso(dueIso, tz);
-        return current;
-      });
-    }).catch(() => undefined);
+    void loadPreferredTaskTimezone().then(setTimeZone);
     listBoards().then((rows) => {
       const editable = rows.filter((item) => item.role === 'admin' || item.role === 'editor');
       setBoards(editable);
       setBoardId((current) => current || editable.find((item) => item.is_personal_default)?.id || editable[0]?.id || null);
     }).catch(() => setBoards([]));
-    listClients({ status: 'active', limit: 100 }).then((res) => setClients(res.clients || [])).catch(() => setClients([]));
-    if (params.source_type && params.source_id) {
-      getSourcePreview(params.source_type, Number(params.source_id)).then((preview) => {
-        setTitle((current) => (current || preview.title || '').slice(0, 80));
-        setDescription((current) => current || preview.description || '');
-        if (preview.due_at) {
-          setDueIso((current) => current || preview.due_at || null);
-          setDueDate((current) => current || pickerDateFromIso(preview.due_at, timeZone));
-        }
-        if (preview.client_id) setClientId((current) => current || preview.client_id);
-      }).catch(() => undefined);
-      queryTasks({
-        scope: 'all',
-        status: 'all',
-        source_type: params.source_type,
-        source_id: params.source_id,
-      }).then((rows) => {
-        setAttached(rows);
-        setAttachedReady(true);
-      }).catch(() => {
-        setAttached([]);
-        setAttachedReady(true);
-      });
-    } else {
-      setAttachedReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!sourceType || !sourceId) return;
+    getSourcePreview(sourceType, sourceId).then((preview) => {
+      setTitle((current) => (current || preview.title || '').slice(0, TITLE_LIMIT));
+      setDescription((current) => current || preview.description || '');
+      setDueAt((current) => current || preview.due_at || null);
+      setClientId((current) => current || preview.client_id || null);
+    }).catch(() => undefined);
+    queryTasks({ scope: 'all', status: 'all', source_type: sourceType, source_id: sourceId })
+      .then(setAttached)
+      .catch(() => setAttached([]));
+  }, [sourceType, sourceId]);
+
+  useEffect(() => {
+    if (!clientId || clientName) return;
+    let alive = true;
+    getClient(clientId).then((client) => { if (alive) setClientName(client.display_name); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [clientId, clientName]);
+
+  useEffect(() => {
+    let alive = true;
+    if (boardId) {
+      getBoard(boardId).then((next) => {
+        if (!alive) return;
+        setBoard(next);
+        // A group only exists on its own board.
+        setGroupId((current) => (next.groups.some((group) => group.id === current) ? current : next.groups[0]?.id ?? null));
+      }).catch(() => { if (alive) setBoard(null); });
     }
-  }, [params.source_id, params.source_type]);
-
-  useEffect(() => {
-    if (!dueIso) return;
-    setDueDate(pickerDateFromIso(dueIso, timeZone));
-  }, [dueIso, timeZone]);
-
-  useEffect(() => {
-    if (!boardId) {
-      setBoard(null);
-      return;
-    }
-    getBoard(boardId).then((next) => {
-      setBoard(next);
-      setGroupId((current) => current || next.groups[0]?.id || null);
-    }).catch(() => setBoard(null));
-  }, [boardId]);
-
-  useEffect(() => {
-    listPeople(boardId).then(setPeople).catch(() => setPeople([]));
+    listPeople(boardId).then((rows) => {
+      if (!alive) return;
+      setPeople(rows);
+      setAssigneeIds((ids) => ids.filter((personId) => rows.some((person) => person.id === personId)));
+    }).catch(() => { if (alive) setPeople([]); });
+    return () => { alive = false; };
   }, [boardId]);
 
   useEffect(() => {
     if (step !== 'pick') return;
+    let alive = true;
     const handle = setTimeout(() => {
-      queryTasks({
-        scope: 'all',
-        status: 'open',
-        parent_only: '1',
-        editable: '1',
-        q: search.trim() || undefined,
-      }).then(setMatches).catch(() => setMatches([]));
+      queryTasks({ scope: 'all', status: 'open', parent_only: '1', editable: '1', q: search.trim() || undefined })
+        .then((rows) => {
+          if (!alive) return;
+          setMatches(rows);
+          setSearchFailed(false);
+        })
+        .catch(() => { if (alive) setSearchFailed(true); });
     }, 200);
-    return () => clearTimeout(handle);
+    return () => {
+      alive = false;
+      clearTimeout(handle);
+    };
   }, [step, search]);
 
+  useEffect(() => {
+    setParent(null);
+    if (!parentId) return;
+    let alive = true;
+    getTask(parentId)
+      .then((task) => { if (alive) setParent(task); })
+      .catch((err) => {
+        if (!alive) return;
+        setParentId(null);
+        showError(err, "Task didn't load");
+      });
+    return () => { alive = false; };
+  }, [parentId]);
+
   const alreadyOnParent = Boolean(
-    parent && params.source_type && params.source_id && (
-      (parent.source_type === params.source_type && parent.source_id === Number(params.source_id))
-      || (parent.links || []).some((link) => link.item_type === params.source_type && link.item_id === Number(params.source_id))
-      || (parent.subtasks || []).some((sub) => sub.source_type === params.source_type && sub.source_id === Number(params.source_id))
+    parent && hasSource && (
+      (parent.source_type === sourceType && parent.source_id === sourceId)
+      || (parent.links || []).some((link) => link.item_type === sourceType && link.item_id === sourceId)
+      || (parent.subtasks || []).some((sub) => sub.source_type === sourceType && sub.source_id === sourceId)
     ),
   );
 
-  const openDuePicker = () => {
-    const current = dueDate || pickerDateFromIso(new Date(), timeZone);
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value: current,
-        mode: 'date',
-        onChange: (event, date) => {
-          if (event?.type !== 'set' || !date) return;
-          const withDate = new Date(current);
-          withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-          DateTimePickerAndroid.open({
-            value: withDate,
-            mode: 'time',
-            onChange: (timeEvent, time) => {
-              if (timeEvent?.type !== 'set' || !time) return;
-              const next = new Date(withDate);
-              next.setHours(time.getHours(), time.getMinutes(), 0, 0);
-              setDueDate(next);
-              setDueIso(dueIsoFromDate(next, timeZone));
-            },
-          });
-        },
-      });
+  const finish = (taskId: number) => router.replace(`/tasks/${taskId}` as any);
+
+  /** Offer to position the new item, or go straight to the task when it is the only one. */
+  const startPlacement = (next: Placement, newId: number | null) => {
+    if (next.items.length < 2) {
+      finish(next.openId);
       return;
     }
-    setShowDuePicker(true);
-  };
-
-  const startPlacement = async (task: TaskDetail, nextKind: 'task' | 'subtask' | 'link') => {
-    setSaved(task);
-    setPlaceKind(nextKind);
-    if (nextKind === 'task' && task.board_id) {
-      const rows = await listBoardTasks(task.board_id);
-      setPlaceItems(rows.filter((row) => (row.group_id ?? null) === (task.group_id ?? null)).map((row) => ({ id: row.id, label: row.title })));
-    } else if (nextKind === 'subtask' && task.parent_task_id) {
-      const detail = await getTask(task.parent_task_id);
-      setParent(detail);
-      setPlaceItems((detail.subtasks || []).map((row) => ({ id: row.id, label: row.title })));
-    } else {
-      const detail = task.links ? task : await getTask(task.id);
-      setSaved(detail);
-      setPlaceItems((detail.links || []).map((link) => ({ id: link.id, label: link.label || `${link.item_type} #${link.item_id}` })));
-    }
+    setPlacement(next);
+    setSelectedId(newId ?? next.items[next.items.length - 1].id);
     setStep('place');
   };
 
   const saveTask = async () => {
-    if (!title.trim()) return;
-    const task = await createTask({
-      title: title.trim().slice(0, 80),
-      description: description.trim() || undefined,
-      due_at: dueDate ? dueIsoFromDate(dueDate, timeZone) : null,
-      board_id: boardId || undefined,
-      group_id: groupId,
-      client_id: clientId,
-      assignee_ids: assigneeIds,
-      source_type: params.source_type || undefined,
-      source_id: params.source_id ? Number(params.source_id) : undefined,
-    });
-    await startPlacement(task, 'task');
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    let task: TaskDetail;
+    try {
+      task = await createTask({
+        title: title.trim().slice(0, TITLE_LIMIT),
+        description: description.trim() || undefined,
+        due_at: dueAt,
+        board_id: boardId || undefined,
+        group_id: groupId,
+        client_id: clientId,
+        assignee_ids: assigneeIds,
+        source_type: sourceType || undefined,
+        source_id: sourceId || undefined,
+      });
+    } catch (err) {
+      showError(err, 'Task not created');
+      setSaving(false);
+      return;
+    }
+    // The task exists now, so a failure past this point must not lead to a second one.
+    try {
+      const rows = task.board_id ? await listBoardTasks(task.board_id) : [];
+      startPlacement({
+        kind: 'task',
+        openId: task.id,
+        ownerId: task.board_id || 0,
+        groupId: task.group_id ?? null,
+        items: rows.filter((row) => (row.group_id ?? null) === (task.group_id ?? null)).map((row) => ({ id: row.id, label: row.title })),
+      }, task.id);
+    } catch {
+      finish(task.id);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const attach = async () => {
-    if (!parent || !params.source_type || !params.source_id || alreadyOnParent) return;
-    if (mode === 'link') {
-      await addTaskLink(parent.id, { item_type: params.source_type, item_id: Number(params.source_id) });
-      await startPlacement(await getTask(parent.id), 'link');
+    if (!parent || !sourceType || !sourceId || alreadyOnParent || saving) return;
+    setSaving(true);
+    let newId: number;
+    try {
+      const created = mode === 'link'
+        ? await addTaskLink(parent.id, { item_type: sourceType, item_id: sourceId })
+        : await createTask({
+          title: (title.trim() || 'Follow up').slice(0, TITLE_LIMIT),
+          description: description.trim() || undefined,
+          parent_task_id: parent.id,
+          source_type: sourceType,
+          source_id: sourceId,
+        });
+      newId = created.id;
+    } catch (err) {
+      showError(err, mode === 'link' ? 'Link not added' : 'Subtask not added');
+      setSaving(false);
       return;
     }
-    const child = await createTask({
-      title: (title || 'Follow up').trim().slice(0, 80),
-      description: description.trim() || undefined,
-      parent_task_id: parent.id,
-      source_type: params.source_type,
-      source_id: Number(params.source_id),
-    });
-    await startPlacement(child, 'subtask');
+    try {
+      const detail = await getTask(parent.id);
+      startPlacement({
+        kind: mode,
+        openId: parent.id,
+        ownerId: parent.id,
+        groupId: null,
+        items: mode === 'link'
+          ? (detail.links || []).map((link) => ({ id: link.id, label: link.label || originChipLabel(link.item_type) || 'Item' }))
+          : (detail.subtasks || []).map((row) => ({ id: row.id, label: row.title })),
+      }, newId);
+    } catch {
+      finish(parent.id);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const movePlace = (index: number, delta: number) => {
-    const nextIndex = index + delta;
-    if (nextIndex < 0 || nextIndex >= placeItems.length) return;
-    const next = [...placeItems];
-    const [item] = next.splice(index, 1);
-    next.splice(nextIndex, 0, item);
-    setPlaceItems(next);
+  const selectedIndex = placement ? placement.items.findIndex((item) => item.id === selectedId) : -1;
+
+  const moveSelected = (to: number) => {
+    if (!placement || selectedIndex < 0) return;
+    const items = [...placement.items];
+    const [item] = items.splice(selectedIndex, 1);
+    items.splice(to, 0, item);
+    setPlacement({ ...placement, items });
+    if (to === 0) scrollRef.current?.scrollTo({ y: 0, animated: true });
+    if (to === items.length - 1) scrollRef.current?.scrollToEnd({ animated: true });
   };
 
   const saveOrder = async () => {
-    if (!saved) return;
-    const ids = placeItems.map((item) => item.id);
-    if (placeKind === 'task' && saved.board_id) await reorderBoardTasks(saved.board_id, saved.group_id ?? null, ids);
-    if (placeKind === 'subtask' && saved.parent_task_id) await reorderSubtasks(saved.parent_task_id, ids);
-    if (placeKind === 'link') await reorderTaskLinks(saved.id, ids);
-    if (placeKind === 'task') setStep('conditions');
-    else router.replace(`/tasks/${saved.parent_task_id || saved.id}` as any);
+    if (!placement || saving) return;
+    setSaving(true);
+    try {
+      const ids = placement.items.map((item) => item.id);
+      if (placement.kind === 'task') await reorderBoardTasks(placement.ownerId, placement.groupId, ids);
+      else if (placement.kind === 'subtask') await reorderSubtasks(placement.ownerId, ids);
+      else await reorderTaskLinks(placement.ownerId, ids);
+      finish(placement.openId);
+    } catch (err) {
+      showError(err, 'Order not saved');
+      setSaving(false);
+    }
   };
 
-  const saveCondition = async () => {
-    if (!saved) return;
-    const match = kind === 'manual'
-      ? {}
-      : matchMode === 'email'
-        ? { match_client_id: null, match_email: email.trim() || undefined }
-        : matchMode === 'item'
-          ? { match_client_id: null, match_item_id: selectedItem?.item_id, match_item_type: selectedItem?.item_type || ITEM_TYPE[kind] }
-          : { match_client_id: saved.client_id };
-    const task = await addCondition(saved.id, {
-      kind,
-      label: label.trim() || undefined,
-      required,
-      completion: kind === 'manual' ? 'manual' : completion,
-      ...match,
-    });
-    setSaved(task);
-    setLabel('');
-    setEmail('');
-    setItemQuery('');
-    setSelectedItem(null);
+  const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border };
+  const groups = board?.groups || [];
+  const assignees = people.filter((person) => assigneeIds.includes(person.id));
+  const existing = attached?.[0];
+  const blocked = Boolean(existing) && !continueAnyway;
+
+  const renderChoice = () => {
+    if (attached === null) return <ActivityIndicator style={styles.loading} color={palette.accent} />;
+    if (existing && blocked) {
+      return (
+        <EmptyState
+          icon="checkmark-circle-outline"
+          title="Already on a task"
+          body={`This item is on "${existing.title}".`}
+          actionLabel="Open task"
+          onAction={() => router.push(`/tasks/${existing.id}` as any)}
+          palette={palette}
+        />
+      );
+    }
+    return (
+      <Card palette={palette}>
+        {CHOICES.map((choice, index) => (
+          <TouchableOpacity
+            key={choice.key}
+            onPress={() => {
+              if (choice.key === 'create') {
+                setStep('create');
+              } else {
+                setMode(choice.key);
+                setStep('pick');
+              }
+            }}
+            accessibilityRole="button"
+            style={[styles.choice, index > 0 && divider]}
+          >
+            <Ionicons name={choice.icon} size={22} color={palette.accent} />
+            <View style={styles.flex}>
+              <Text style={[styles.choiceTitle, { color: palette.text }]}>{choice.title}</Text>
+              <Text style={[styles.choiceBody, { color: palette.muted }]}>{choice.body}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </TouchableOpacity>
+        ))}
+      </Card>
+    );
   };
 
-  useEffect(() => {
-    if (!saved || matchMode !== 'item' || kind === 'manual') return;
-    const handle = setTimeout(() => {
-      searchConditionItems({ taskId: saved.id, kind, q: itemQuery })
-        .then(setItemResults)
-        .catch(() => setItemResults([]));
-    }, 200);
-    return () => clearTimeout(handle);
-  }, [saved, matchMode, kind, itemQuery]);
+  const renderPick = () => (
+    <>
+      <TextInput
+        value={search}
+        onChangeText={setSearch}
+        placeholder="Search open tasks"
+        placeholderTextColor={palette.muted}
+        accessibilityLabel="Search open tasks"
+        autoCorrect={false}
+        style={[styles.search, { backgroundColor: palette.card, borderColor: palette.border, color: palette.text }]}
+      />
+      {searchFailed ? (
+        <Text style={[styles.note, { color: palette.muted }]}>Tasks didn&apos;t load. Check your connection.</Text>
+      ) : matches === null ? (
+        <ActivityIndicator style={styles.loading} color={palette.accent} />
+      ) : matches.length === 0 ? (
+        <Text style={[styles.note, { color: palette.muted }]}>No open tasks found</Text>
+      ) : (
+        <Card palette={palette}>
+          {matches.map((task, index) => (
+            <View key={task.id} style={[styles.pickRow, index > 0 && divider]}>
+              <SheetOption
+                label={task.title}
+                detail={[task.board?.name, shortDueLabel(task.due_at, timeZone)].filter(Boolean).join(' · ')}
+                selected={parentId === task.id}
+                onPress={() => setParentId(task.id)}
+                palette={palette}
+              />
+            </View>
+          ))}
+        </Card>
+      )}
+    </>
+  );
 
-  const field = { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, marginBottom: 10 };
+  const renderCreate = () => (
+    <>
+      <View style={styles.section}>
+        <Card palette={palette}>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Task title"
+            placeholderTextColor={palette.muted}
+            accessibilityLabel="Task title"
+            autoFocus={!hasSource && !params.title}
+            maxLength={TITLE_LIMIT}
+            multiline
+            submitBehavior="blurAndSubmit"
+            returnKeyType="done"
+            style={[styles.titleInput, { color: palette.text }]}
+          />
+          <TextInput
+            value={description}
+            onChangeText={setDescription}
+            placeholder="Add a description"
+            placeholderTextColor={palette.muted}
+            accessibilityLabel="Description"
+            maxLength={4000}
+            multiline
+            textAlignVertical="top"
+            style={[styles.descriptionInput, divider, { color: palette.text }]}
+          />
+        </Card>
+      </View>
+      <Card palette={palette}>
+        <DueRow first dueAt={dueAt} timeZone={timeZone} editable onChange={setDueAt} palette={palette} />
+        <DetailRow
+          icon="person-outline"
+          label="Assign to"
+          value={assignees.length === 0 ? 'No one' : assignees.length === 1 ? assignees[0].name : `${assignees.length} people`}
+          valueColor={assignees.length ? undefined : palette.muted}
+          leading={assignees.length ? (
+            <View style={styles.avatars}>
+              {assignees.slice(0, 3).map((person, index) => (
+                <UserAvatar key={person.id} person={person} size={24} style={index > 0 && styles.avatarOverlap} />
+              ))}
+            </View>
+          ) : null}
+          editable
+          onPress={() => setSheet('assignees')}
+          palette={palette}
+        />
+        <DetailRow
+          icon="briefcase-outline"
+          label="Client"
+          value={clientId ? clientName || 'Selected client' : 'No client'}
+          valueColor={clientId ? undefined : palette.muted}
+          editable
+          onPress={() => setSheet('client')}
+          palette={palette}
+        />
+        <DetailRow
+          icon="albums-outline"
+          label="Board"
+          value={boards.find((item) => item.id === boardId)?.name || board?.name || 'My Tasks'}
+          editable={boards.length > 0}
+          onPress={() => setSheet('board')}
+          palette={palette}
+        />
+        {groups.length > 0 ? (
+          <DetailRow
+            icon="folder-outline"
+            label="Group"
+            value={groups.find((group) => group.id === groupId)?.name || 'No group'}
+            editable
+            onPress={() => setSheet('group')}
+            palette={palette}
+          />
+        ) : null}
+      </Card>
+    </>
+  );
+
+  const renderPlace = () => (
+    <>
+      <Text style={[styles.placeHelp, { color: palette.muted }]}>
+        Your item is saved. Use the arrows to move the highlighted one, or tap another to move it instead.
+      </Text>
+      <Card palette={palette}>
+        {(placement?.items || []).map((item, index) => {
+          const selected = item.id === selectedId;
+          return (
+            <TouchableOpacity
+              key={item.id}
+              onPress={() => setSelectedId(item.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              style={[styles.placeRow, index > 0 && divider, selected && { backgroundColor: palette.tint }]}
+            >
+              <Text style={[styles.placeNumber, { color: palette.muted }]}>{index + 1}</Text>
+              <Text numberOfLines={2} style={[styles.placeLabel, { color: palette.text }, selected && styles.placeSelected]}>{item.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </Card>
+    </>
+  );
+
+  const renderFooter = () => {
+    if (step === 'choice') {
+      return blocked ? <TextAction label="Continue anyway" onPress={() => setContinueAnyway(true)} palette={palette} /> : null;
+    }
+    if (step === 'create') {
+      return <PrimaryButton label={saving ? 'Creating…' : 'Create task'} disabled={saving || !title.trim()} onPress={() => void saveTask()} />;
+    }
+    if (step === 'pick') {
+      if (parent && alreadyOnParent) {
+        return (
+          <>
+            <Text style={[styles.footerNote, { color: palette.muted }]}>This item is already on that task.</Text>
+            <PrimaryButton label="Open task" onPress={() => router.push(`/tasks/${parent.id}` as any)} />
+          </>
+        );
+      }
+      return (
+        <PrimaryButton
+          label={saving ? 'Adding…' : mode === 'link' ? 'Link to this task' : 'Add as subtask'}
+          disabled={saving || !parent}
+          onPress={() => void attach()}
+        />
+      );
+    }
+    const last = (placement?.items.length || 1) - 1;
+    return (
+      <>
+        <View style={styles.moves}>
+          {MOVES.map((move) => {
+            const to = move.to(selectedIndex, last);
+            const disabled = saving || selectedIndex < 0 || to < 0 || to > last || to === selectedIndex;
+            return (
+              <TouchableOpacity
+                key={move.key}
+                onPress={() => moveSelected(to)}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={move.label}
+                accessibilityState={{ disabled }}
+                style={[styles.moveButton, { borderColor: palette.border }, disabled && styles.faded]}
+              >
+                <Ionicons
+                  name={move.icon}
+                  size={20}
+                  color={palette.accent}
+                  style={move.key === 'top' || move.key === 'bottom' ? styles.rotated : undefined}
+                />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <PrimaryButton label={saving ? 'Saving…' : 'Save order'} disabled={saving} onPress={() => void saveOrder()} />
+      </>
+    );
+  };
+
+  const headerTitle = step === 'choice'
+    ? 'Add to tasks'
+    : step === 'pick'
+      ? mode === 'link' ? 'Link to a task' : 'Add as a subtask'
+      : step === 'place' ? 'Set the order' : 'New task';
+  const footer = renderFooter();
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', padding: 12 }}>
-        <AppBackButton />
-        <AppHeaderTitle>{step === 'conditions' ? 'Conditions' : 'Tasks'}</AppHeaderTitle>
+    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.flex, { backgroundColor: palette.screen }]}>
+      <View style={styles.header}>
+        {step === 'place' ? null : (
+          <AppBackButton onPress={hasSource && step !== 'choice' ? () => setStep('choice') : undefined} />
+        )}
+        <AppHeaderTitle>{headerTitle}</AppHeaderTitle>
+        {step === 'place' && placement ? (
+          <TextAction label="Skip" disabled={saving} onPress={() => finish(placement.openId)} palette={palette} />
+        ) : null}
       </View>
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
-        {hasSource && attachedReady && attached.length > 0 && !continueAnyway && step !== 'place' && step !== 'conditions' ? (
-          <View style={{ marginBottom: 12, padding: 10, borderRadius: 8, backgroundColor: colors.surface }}>
-            <Text style={{ color: colors.text }}>This item is already on {attached[0].title}.</Text>
-            <TouchableOpacity onPress={() => router.push(`/tasks/${attached[0].id}` as any)} style={{ marginTop: 8 }}>
-              <Text style={{ color: '#7C3AED', fontWeight: '600' }}>Open task</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setContinueAnyway(true)} style={{ marginTop: 8 }}>
-              <Text style={{ color: colors.textSecondary }}>Continue anyway</Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
-        {step === 'choice' && attachedReady && (continueAnyway || attached.length === 0) ? (
-          <>
-            <TouchableOpacity onPress={() => { setMode('create'); setStep('create'); }} style={{ paddingVertical: 12 }}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>Create a new task</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setMode('subtask'); setStep('pick'); }} style={{ paddingVertical: 12 }}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>Add as a subtask of an existing task</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setMode('link'); setStep('pick'); }} style={{ paddingVertical: 12 }}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>Link to an existing task</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
-        {step === 'pick' ? (
-          <>
-            <TextInput value={search} onChangeText={setSearch} placeholder="Search open tasks" placeholderTextColor={colors.textSecondary} style={field} />
-            {matches.map((task) => (
-              <TouchableOpacity key={task.id} onPress={() => void getTask(task.id).then(setParent)} style={{ paddingVertical: 8 }}>
-                <Text style={{ color: parent?.id === task.id ? '#7C3AED' : colors.text }}>{task.title}</Text>
-              </TouchableOpacity>
-            ))}
-            {parent && alreadyOnParent ? (
-              <View style={{ marginTop: 8 }}>
-                <Text style={{ color: colors.text }}>Already linked.</Text>
-                <TouchableOpacity onPress={() => router.push(`/tasks/${parent.id}` as any)}>
-                  <Text style={{ color: '#7C3AED', fontWeight: '600' }}>Open task</Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
-            <TouchableOpacity disabled={!parent || alreadyOnParent} onPress={() => void attach()} style={{ backgroundColor: '#7C3AED', borderRadius: 8, padding: 12, marginTop: 12 }}>
-              <Text style={{ color: '#fff', textAlign: 'center', fontWeight: '600' }}>{mode === 'link' ? 'Link to this task' : 'Add as subtask'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setStep('choice')} style={{ marginTop: 12 }}>
-              <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>Back</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
-        {step === 'create' ? (
-          <>
-            <TextInput value={title} onChangeText={setTitle} placeholder="Title" placeholderTextColor={colors.textSecondary} maxLength={80} style={field} />
-            <TextInput value={description} onChangeText={setDescription} placeholder="Description" placeholderTextColor={colors.textSecondary} maxLength={4000} style={field} />
-            <TouchableOpacity onPress={openDuePicker} style={{ marginBottom: 10 }}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>Due date and time</Text>
-              <Text style={{ color: '#7C3AED', marginTop: 4 }}>{dueDate ? formatDueInTimezone(dueIsoFromDate(dueDate, timeZone), timeZone) : 'Set due date and time'}</Text>
-            </TouchableOpacity>
-            {showDuePicker && Platform.OS === 'ios' ? (
-              <DateTimePicker
-                value={dueDate || pickerDateFromIso(new Date(), timeZone)}
-                mode="datetime"
-                onChange={(_e, date) => {
-                  setShowDuePicker(false);
-                  if (date) {
-                    setDueDate(date);
-                    setDueIso(dueIsoFromDate(date, timeZone));
-                  }
-                }}
-              />
-            ) : null}
-            <Text style={{ color: colors.textSecondary, marginBottom: 6 }}>Board</Text>
-            {boards.map((item) => (
-              <TouchableOpacity key={item.id} onPress={() => setBoardId(item.id)} style={{ paddingVertical: 6 }}>
-                <Text style={{ color: boardId === item.id ? '#7C3AED' : colors.text }}>{item.name}</Text>
-              </TouchableOpacity>
-            ))}
-            <Text style={{ color: colors.textSecondary, marginTop: 8, marginBottom: 6 }}>Group</Text>
-            {(board?.groups || []).map((group) => (
-              <TouchableOpacity key={group.id} onPress={() => setGroupId(group.id)} style={{ paddingVertical: 6 }}>
-                <Text style={{ color: groupId === group.id ? '#7C3AED' : colors.text }}>{group.name}</Text>
-              </TouchableOpacity>
-            ))}
-            <Text style={{ color: colors.textSecondary, marginTop: 8, marginBottom: 6 }}>Client</Text>
-            <TouchableOpacity onPress={() => setClientId(null)} style={{ paddingVertical: 6 }}>
-              <Text style={{ color: clientId == null ? '#7C3AED' : colors.text }}>No client</Text>
-            </TouchableOpacity>
-            {clients.map((client) => (
-              <TouchableOpacity key={client.id} onPress={() => setClientId(client.id)} style={{ paddingVertical: 6 }}>
-                <Text style={{ color: clientId === client.id ? '#7C3AED' : colors.text }}>{client.display_name}</Text>
-              </TouchableOpacity>
-            ))}
-            <Text style={{ color: colors.textSecondary, marginTop: 8, marginBottom: 6 }}>Assign to</Text>
-            {people.map((person) => {
-              const selected = assigneeIds.includes(person.id);
-              return (
-                <TouchableOpacity
-                  key={person.id}
-                  onPress={() => setAssigneeIds((current) => selected ? current.filter((id) => id !== person.id) : [...current, person.id])}
-                  style={{ paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}
-                >
-                  <UserAvatar person={person} size={36} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ color: selected ? '#7C3AED' : colors.text, fontWeight: '600' }}>{person.name}</Text>
-                    {person.email ? (
-                      <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>{person.email}</Text>
-                    ) : null}
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-            <TouchableOpacity onPress={() => void saveTask()} style={{ backgroundColor: '#7C3AED', borderRadius: 8, padding: 12, marginTop: 12 }}>
-              <Text style={{ color: '#fff', textAlign: 'center', fontWeight: '600' }}>Save task</Text>
-            </TouchableOpacity>
-            {hasSource ? (
-              <TouchableOpacity onPress={() => setStep('choice')} style={{ marginTop: 12 }}>
-                <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>Back</Text>
-              </TouchableOpacity>
-            ) : null}
-          </>
-        ) : null}
-        {step === 'place' ? (
-          <>
-            <Text style={{ color: colors.text, marginBottom: 12 }}>Move this item into place.</Text>
-            {placeItems.map((item, index) => (
-              <View key={item.id} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 }}>
-                <Text style={{ color: colors.text, flex: 1 }}>{item.label}</Text>
-                <TouchableOpacity onPress={() => movePlace(index, -1)}><Text style={{ color: '#7C3AED' }}>Up</Text></TouchableOpacity>
-                <TouchableOpacity onPress={() => movePlace(index, 1)}><Text style={{ color: '#7C3AED' }}>Down</Text></TouchableOpacity>
-              </View>
-            ))}
-            <TouchableOpacity onPress={() => void saveOrder()} style={{ backgroundColor: '#7C3AED', borderRadius: 8, padding: 12, marginTop: 12 }}>
-              <Text style={{ color: '#fff', textAlign: 'center', fontWeight: '600' }}>Save order</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
-        {step === 'conditions' && saved ? (
-          <>
-            <Text style={{ color: colors.text, marginBottom: 12 }}>{saved.title} is saved. Add conditions, or go back and add them later.</Text>
-            {originChipLabel(saved.origin_type || saved.source_type) ? (
-              <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>{originChipLabel(saved.origin_type || saved.source_type)}</Text>
-            ) : null}
-            {(saved.conditions || []).map((condition) => (
-              <Text key={condition.id} style={{ color: colors.text, marginBottom: 6 }}>{condition.label || condition.kind} · {condition.required ? 'Required' : 'Optional'} · {condition.state}</Text>
-            ))}
-            {KINDS.map(([value, text]) => (
-              <TouchableOpacity key={value} onPress={() => setKind(value)} style={{ paddingVertical: 6 }}>
-                <Text style={{ color: kind === value ? '#7C3AED' : colors.text }}>{text}</Text>
-              </TouchableOpacity>
-            ))}
-            <TextInput value={label} onChangeText={setLabel} placeholder={kind === 'manual' ? 'Call Jessy' : 'Label'} placeholderTextColor={colors.textSecondary} style={field} />
-            {kind !== 'manual' && (
-              <>
-                {(['client', 'email', 'item'] as const).map((item) => (
-                  <TouchableOpacity key={item} onPress={() => setMatchMode(item)} style={{ paddingVertical: 4 }}>
-                    <Text style={{ color: matchMode === item ? '#7C3AED' : colors.text }}>
-                      {item === 'client' ? 'Task client' : item === 'email' ? 'Email address' : 'Specific item'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-                {matchMode === 'email' && (
-                  <TextInput value={email} onChangeText={setEmail} placeholder="Email" placeholderTextColor={colors.textSecondary} style={field} />
-                )}
-                {matchMode === 'item' && (
-                  <>
-                    {selectedItem ? (
-                      <TouchableOpacity onPress={() => setSelectedItem(null)} style={{ marginBottom: 10 }}>
-                        <Text style={{ color: colors.text }}>{selectedItem.label}</Text>
-                        <Text style={{ color: '#7C3AED' }}>Change</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <>
-                        <TextInput value={itemQuery} onChangeText={setItemQuery} placeholder="Search by title or name" placeholderTextColor={colors.textSecondary} style={field} />
-                        {itemResults.map((item) => (
-                          <TouchableOpacity key={`${item.item_type}-${item.item_id}`} onPress={() => setSelectedItem(item)} style={{ paddingVertical: 6 }}>
-                            <Text style={{ color: colors.text }}>{item.label}</Text>
-                            {item.subtitle ? <Text style={{ color: colors.textSecondary }}>{item.subtitle}</Text> : null}
-                          </TouchableOpacity>
-                        ))}
-                      </>
-                    )}
-                  </>
-                )}
-                <View style={{ flexDirection: 'row', gap: 12, marginBottom: 10 }}>
-                  {(['auto', 'confirm', 'manual'] as const).map((policy) => (
-                    <TouchableOpacity key={policy} onPress={() => setCompletion(policy)}>
-                      <Text style={{ color: completion === policy ? '#7C3AED' : colors.text }}>{policy}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </>
-            )}
-            <TouchableOpacity onPress={() => setRequired((value) => !value)} style={{ marginBottom: 10 }}>
-              <Text style={{ color: colors.text }}>{required ? 'Required' : 'Optional'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => void saveCondition()} style={{ backgroundColor: '#7C3AED', borderRadius: 8, padding: 12, marginBottom: 10 }}>
-              <Text style={{ color: '#fff', textAlign: 'center', fontWeight: '600' }}>Save and continue</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => router.replace(`/tasks/${saved.id}` as any)}>
-              <Text style={{ color: '#7C3AED', textAlign: 'center' }}>Done</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
+
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.flex}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.content}
+      >
+        {step === 'choice' ? renderChoice() : null}
+        {step === 'pick' ? renderPick() : null}
+        {step === 'create' ? renderCreate() : null}
+        {step === 'place' ? renderPlace() : null}
       </ScrollView>
+
+      {footer ? (
+        <View style={[styles.footer, divider, { backgroundColor: palette.card, paddingBottom: Math.max(insets.bottom, 12) }]}>{footer}</View>
+      ) : null}
+      </KeyboardAvoidingView>
+
+      <TaskSheet visible={sheet === 'board'} title="Board" onClose={() => setSheet(null)} palette={palette}>
+        {boards.map((item) => (
+          <SheetOption
+            key={item.id}
+            label={item.name}
+            selected={item.id === boardId}
+            onPress={() => { setBoardId(item.id); setSheet(null); }}
+            palette={palette}
+          />
+        ))}
+      </TaskSheet>
+
+      <TaskSheet visible={sheet === 'group'} title="Group" onClose={() => setSheet(null)} palette={palette}>
+        {groups.map((group) => (
+          <SheetOption
+            key={group.id}
+            label={group.name}
+            selected={group.id === groupId}
+            leading={<View style={[styles.dot, { backgroundColor: group.color }]} />}
+            onPress={() => { setGroupId(group.id); setSheet(null); }}
+            palette={palette}
+          />
+        ))}
+      </TaskSheet>
+
+      <TaskSheet visible={sheet === 'client'} title="Client" onClose={() => setSheet(null)} palette={palette}>
+        <ClientOptions
+          currentId={clientId}
+          onChoose={(client) => {
+            setClientId(client?.id ?? null);
+            setClientName(client?.display_name ?? null);
+            setSheet(null);
+          }}
+          palette={palette}
+        />
+      </TaskSheet>
+
+      <TaskSheet
+        visible={sheet === 'assignees'}
+        title="Assign to"
+        onClose={() => setSheet(null)}
+        footer={<PrimaryButton label="Done" onPress={() => setSheet(null)} />}
+        palette={palette}
+      >
+        {people.length === 0 ? <Text style={[styles.note, { color: palette.muted }]}>No people found</Text> : null}
+        {people.map((person) => {
+          const selected = assigneeIds.includes(person.id);
+          return (
+            <SheetOption
+              key={person.id}
+              label={person.name}
+              detail={person.email}
+              selected={selected}
+              leading={<UserAvatar person={person} size={36} />}
+              onPress={() => setAssigneeIds((ids) => (selected ? ids.filter((row) => row !== person.id) : [...ids, person.id]))}
+              palette={palette}
+            />
+          );
+        })}
+      </TaskSheet>
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 16, paddingVertical: 8 },
+  content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
+  loading: { marginTop: 48 },
+  section: { marginBottom: 16 },
+  note: { fontSize: 14, paddingHorizontal: 4, paddingVertical: 12 },
+  footer: { gap: 12, alignItems: 'stretch', paddingHorizontal: 16, paddingTop: 12 },
+  footerNote: { fontSize: 14, textAlign: 'center' },
+
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14 },
+  choiceTitle: { fontSize: 16, fontWeight: '600' },
+  choiceBody: { fontSize: 14, lineHeight: 19, marginTop: 2 },
+
+  search: { minHeight: 46, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, marginBottom: 12 },
+  pickRow: { paddingHorizontal: 14 },
+
+  titleInput: { minHeight: 52, fontSize: 18, lineHeight: 24, fontWeight: '600', paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12 },
+  descriptionInput: { minHeight: 88, fontSize: 16, lineHeight: 22, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 },
+  avatars: { flexDirection: 'row' },
+  avatarOverlap: { marginLeft: -6 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+
+  placeHelp: { fontSize: 14, lineHeight: 20, paddingHorizontal: 4, marginBottom: 12 },
+  placeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingHorizontal: 14, paddingVertical: 10 },
+  placeNumber: { minWidth: 20, fontSize: 14 },
+  placeLabel: { flex: 1, fontSize: 16, lineHeight: 21 },
+  placeSelected: { fontWeight: '600' },
+  moves: { flexDirection: 'row', gap: 8 },
+  moveButton: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 10 },
+  faded: { opacity: 0.35 },
+  rotated: { transform: [{ rotate: '90deg' }] },
+});

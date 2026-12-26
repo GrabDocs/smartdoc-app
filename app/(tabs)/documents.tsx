@@ -156,6 +156,17 @@ type FilterOption =
   | 'shared';
 
 // Helper to check if a file is editable as Draft (text-like formats)
+/** "tax_document" reads as "Tax document". Falls back to the file extension, never a raw MIME type. */
+function fileKindText(kind?: string | null, name?: string | null): string {
+  const raw = (kind || '').trim();
+  if (raw && !raw.includes('/') && !isFileKindPending(raw)) {
+    const text = raw.replace(/_/g, ' ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(name || '')?.[1];
+  return extension ? extension.toUpperCase() : '';
+}
+
 function isEditableTextFormat(file: Document | { original_filename?: string; filename?: string; file_kind?: string; file_type?: string; storage_filename?: string; uploaded_original_filename?: string; is_editable_text?: boolean }): boolean {
   if ((file as any)?.is_editable_text === true) return true;
   const names = [
@@ -2693,9 +2704,7 @@ export default function QuickFilesScreen() {
   const renderDocument = ({ item }: { item: Document }) => {
     const kindLabel = item.listKind === 'bookmark'
       ? 'Bookmark'
-      : item.file_kind
-        ? item.file_kind.replace(/_/g, ' ')
-        : '';
+      : fileKindText(item.file_kind, item.name);
     const metaParts: string[] = [];
     if (kindLabel) metaParts.push(kindLabel);
     if (preferences.display.show_file_sizes && item.size) metaParts.push(item.size);
@@ -2724,7 +2733,7 @@ export default function QuickFilesScreen() {
           : (event) => handleKebabMenuPress(item, event)
       }
       accessibilityRole="button"
-      accessibilityLabel={`${item.name}${item.file_kind ? `, ${item.file_kind.replace(/_/g, ' ')}` : ''}`}
+      accessibilityLabel={`${item.name}${kindLabel ? `, ${kindLabel}` : ''}`}
     >
       {selectingFiles && item.listKind !== 'bookmark' ? (
         <Ionicons
@@ -3760,12 +3769,12 @@ export default function QuickFilesScreen() {
               {isRestoring
                 ? 'Restoring…'
                 : [
-                    item.file_kind || item.file_type || '—',
-                    item.deleted_at ? ` · ${new Date(item.deleted_at).toLocaleString()}` : '',
-                    item.days_remaining != null ? ` · ${item.days_remaining} days left` : '',
+                    fileKindText(item.file_kind, item.original_filename),
+                    item.deleted_at ? `Deleted ${new Date(item.deleted_at).toLocaleDateString()}` : '',
+                    item.days_remaining != null ? `${item.days_remaining} ${item.days_remaining === 1 ? 'day' : 'days'} left` : '',
                   ]
                     .filter(Boolean)
-                    .join('')}
+                    .join(' · ')}
             </Text>
           </View>
           <TouchableOpacity
@@ -3870,8 +3879,8 @@ export default function QuickFilesScreen() {
       <TapToToggleHeaderView style={dynamicStyles.container}>
       {/* Error message display */}
       {(error || (useFolderMode && folderSystem.error)) && (
-        <View style={{ backgroundColor: '#fee2e2', padding: 12, margin: 12, borderRadius: 8 }}>
-          <Text style={{ color: '#b91c1c', fontWeight: 'bold' }}>
+        <View accessibilityRole="alert" style={{ backgroundColor: colors.isDark ? '#450A0A' : '#FEF2F2', padding: 12, margin: 12, borderRadius: 10 }}>
+          <Text style={{ color: colors.isDark ? '#FECACA' : '#B91C1C', fontSize: 14, lineHeight: 20, fontWeight: '500' }}>
             {error || folderSystem.error}
           </Text>
         </View>

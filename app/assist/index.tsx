@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -8,7 +9,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -18,15 +18,32 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
-import CreateTaskLink from '../../components/tasks/CreateTaskLink';
 import AskHistoryPanel from '../../components/assist/AskHistoryPanel';
 import AssistSourceSheet, {
   type AssistSourceContent,
 } from '../../components/assist/AssistSourceSheet';
 import GeneralFileViewerModal from '../../components/GeneralFileViewerModal';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
+import {
+  Card,
+  DetailRow,
+  EmptyState,
+  fieldStyle,
+  kitStyles,
+  ListRow,
+  Notice,
+  PrimaryButton,
+  SecondaryButton,
+  SectionHeader,
+  Sheet,
+  SheetAction,
+  SwitchRow,
+  TextAction,
+  useScreenPalette,
+} from '../../components/ui/screenKit';
 import { API_BASE_URL } from '../../constants/Config';
-import { useThemeColors } from '../../hooks/useThemeColors';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
+import { createTaskHref } from '../../utils/createTaskHref';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import {
   addBriefItemToCalendar,
@@ -63,33 +80,24 @@ function briefGenerateErrorMessage(error: any): string {
 
 const LIST_PREVIEW = 5;
 
-const TYPE_STYLES_LIGHT: Record<string, { bg: string; fg: string }> = {
-  todo: { bg: '#E0F2FE', fg: '#075985' },
-  appointment: { bg: '#EDE9FE', fg: '#5B21B6' },
-  commitment_by_me: { bg: '#FEF3C7', fg: '#92400E' },
-  commitment_to_me: { bg: '#FFEDD5', fg: '#9A3412' },
-  bill_payment: { bg: '#D1FAE5', fg: '#065F46' },
-  call_followup: { bg: '#FFE4E6', fg: '#9F1239' },
-};
+/** iOS can't open a sheet while another one is still closing. */
+const SHEET_SWAP_MS = 350;
 
-const TYPE_STYLES_DARK: Record<string, { bg: string; fg: string }> = {
-  todo: { bg: 'rgba(12, 74, 110, 0.55)', fg: '#BAE6FD' },
-  appointment: { bg: 'rgba(76, 29, 149, 0.5)', fg: '#DDD6FE' },
-  commitment_by_me: { bg: 'rgba(120, 53, 15, 0.55)', fg: '#FDE68A' },
-  commitment_to_me: { bg: 'rgba(124, 45, 18, 0.55)', fg: '#FED7AA' },
-  bill_payment: { bg: 'rgba(6, 78, 59, 0.55)', fg: '#A7F3D0' },
-  call_followup: { bg: 'rgba(136, 19, 54, 0.5)', fg: '#FECDD3' },
+const TYPE_LABELS: Record<string, string> = {
+  todo: 'To do',
+  appointment: 'Appointment',
+  commitment_by_me: 'You promised',
+  commitment_to_me: 'Promised to you',
+  bill_payment: 'Bill',
+  call_followup: 'Call follow-up',
 };
 
 type SectionKey = 'new_today' | 'still_open' | 'done' | 'dismissed';
 
 function typeLabel(raw: string): string {
-  return (raw || 'todo').replace(/_/g, ' ');
-}
-
-function typeStyle(raw: string, isDark: boolean) {
-  const table = isDark ? TYPE_STYLES_DARK : TYPE_STYLES_LIGHT;
-  return table[raw] || (isDark ? { bg: '#374151', fg: '#E5E7EB' } : { bg: '#F3F4F6', fg: '#374151' });
+  const key = raw || 'todo';
+  const text = key.replace(/_/g, ' ');
+  return TYPE_LABELS[key] || text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function formatDue(due?: string | null): string | null {
@@ -159,11 +167,15 @@ export default function AssistTodayScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ owner_user_id?: string; ask?: string }>();
   const ownerId = params.owner_user_id ? Number(params.owner_user_id) : undefined;
-  const colors = useThemeColors();
+  const palette = useScreenPalette();
+  const { isHomeAppVisible } = useVisibleApps();
   const insets = useSafeAreaInsets();
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [askOpen, setAskOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [menuItem, setMenuItem] = useState<AssistBriefItem | null>(null);
   const [mailboxIssue, setMailboxIssue] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [syncActive, setSyncActive] = useState(false);
@@ -199,7 +211,7 @@ export default function AssistTodayScreen() {
   const [editTitle, setEditTitle] = useState('');
   const [editDetail, setEditDetail] = useState('');
   const [editDue, setEditDue] = useState('');
-  const [editDueError, setEditDueError] = useState('');
+  const [editDueOpen, setEditDueOpen] = useState(false);
   const [calendarItem, setCalendarItem] = useState<AssistBriefItem | null>(null);
   const [calStart, setCalStart] = useState(() => suggestedCalendarStart());
   const [calEnd, setCalEnd] = useState(() => {
@@ -266,15 +278,20 @@ export default function AssistTodayScreen() {
   }, [applyBriefShell, ownerId]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoadFailed(false);
     try {
       await loadBrief();
+      setLoaded(true);
     } catch {
-      /* keep */
-    } finally {
-      setLoading(false);
+      setLoadFailed(true);
     }
   }, [loadBrief]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
 
   const runGenerateBrief = async () => {
     if (generatingBrief || ownerId) return;
@@ -444,7 +461,24 @@ export default function AssistTodayScreen() {
     setEditTitle(item.title);
     setEditDetail(item.detail || '');
     setEditDue(dueInputValue(item.due_at));
-    setEditDueError('');
+    setEditDueOpen(false);
+  };
+
+  const editDueDate = () => (editDue ? new Date(`${editDue}T12:00:00`) : new Date());
+
+  const openEditDuePicker = () => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: editDueDate(),
+        mode: 'date',
+        onChange: (event, date) => {
+          if (event?.type === 'set' && date) setEditDue(dueInputValue(date.toISOString()));
+        },
+      });
+      return;
+    }
+    if (!editDue) setEditDue(dueInputValue(new Date().toISOString()));
+    setEditDueOpen(true);
   };
 
   const openCalPicker = (which: 'start' | 'end') => {
@@ -476,8 +510,8 @@ export default function AssistTodayScreen() {
       });
       return;
     }
-    if (which === 'start') setShowIosCalStart(true);
-    else setShowIosCalEnd(true);
+    setShowIosCalStart(which === 'start');
+    setShowIosCalEnd(which === 'end');
   };
 
   const confirmCalendar = async () => {
@@ -531,11 +565,9 @@ export default function AssistTodayScreen() {
     }
     const due = editDue.trim();
     if (due && !isValidAssistDueDate(due)) {
-      setEditDueError('Enter a valid date.');
       Alert.alert('Edit item', 'Enter a valid date.');
       return;
     }
-    setEditDueError('');
     try {
       await patchBriefItem(
         editing.id,
@@ -556,85 +588,67 @@ export default function AssistTodayScreen() {
         (code === 'title_too_long' ? 'Title can be at most 300 characters.' : null) ||
         (code === 'invalid_due_at' ? 'Enter a valid date.' : null) ||
         'Could not save the edit.';
-      if (code === 'invalid_due_at') setEditDueError('Enter a valid date.');
       Alert.alert(code === 'invalid_due_at' ? 'Edit item' : 'Assist', msg);
     }
   };
 
+  const fromMenu = (action: () => void) => {
+    setMenuItem(null);
+    setTimeout(action, SHEET_SWAP_MS);
+  };
+
+  const openMenu = (item: AssistBriefItem) => {
+    if (!sectionPanel) {
+      setMenuItem(item);
+      return;
+    }
+    // iOS can't show the menu on top of the open list, so close the list first.
+    setSectionPanel(null);
+    setTimeout(() => setMenuItem(item), SHEET_SWAP_MS);
+  };
+
+  const openItemSource = (item: AssistBriefItem) => {
+    if (!sectionPanel) {
+      void openSource(item);
+      return;
+    }
+    setSectionPanel(null);
+    setTimeout(() => void openSource(item), SHEET_SWAP_MS);
+  };
+
   const renderItem = (item: AssistBriefItem) => {
     const due = formatDue(item.due_at);
-    const chip = typeStyle(item.item_type, colors.isDark);
+    const open = item.status === 'open';
     return (
-      <View
-        key={item.id}
-        style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-      >
-        <View>
-          <View>
-            <View style={styles.chipRow}>
-              <View style={[styles.chip, { backgroundColor: chip.bg }]}>
-                <Text style={[styles.chipText, { color: chip.fg }]}>{typeLabel(item.item_type)}</Text>
-              </View>
-              {due ? (
-                <Text style={[styles.due, { color: colors.textSecondary }]}>Due {due}</Text>
-              ) : null}
-            </View>
-            <Text style={[styles.title, { color: colors.text }]}>{item.title}</Text>
-            {!!item.detail && (
-              <Text style={[styles.detail, { color: colors.textSecondary }]}>{item.detail}</Text>
-            )}
-          </View>
-          <View style={styles.actionRow}>
-            {item.status === 'open' ? (
-              <>
-                <TouchableOpacity onPress={() => void markDone(item)}>
-                  <Text style={styles.action}>Check off</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => void dismiss(item)}>
-                  <Text style={styles.action}>Dismiss</Text>
-                </TouchableOpacity>
-                {itemHasOpenableSource(item) ? (
-                  <TouchableOpacity onPress={() => void openSource(item)}>
-                    <Text style={styles.action}>Source</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                  accessibilityLabel="Edit"
-                  accessibilityHint="Change this item’s title, notes, or due date. Does not edit the original email."
-                  onPress={() => openEdit(item)}
-                >
-                  <Text style={styles.action}>Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => openCalendarSheet(item)}>
-                  <Text style={styles.action}>Add to calendar</Text>
-                </TouchableOpacity>
-                <CreateTaskLink
-                  title={item.title}
-                  description={item.detail || undefined}
-                  due_at={item.due_at}
-                  source_type={ownerId ? undefined : 'assist_brief_item'}
-                  source_id={ownerId ? undefined : item.id}
-                />
-              </>
-            ) : (
-              <>
-                {item.status === 'done' || item.status === 'dismissed' ? (
-                  <TouchableOpacity onPress={() => void reopenItem(item)}>
-                    <Text style={styles.action}>
-                      {item.status === 'dismissed' ? 'Undo dismiss' : 'Reopen'}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {itemHasOpenableSource(item) ? (
-                  <TouchableOpacity onPress={() => void openSource(item)}>
-                    <Text style={styles.action}>Source</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </>
-            )}
+      <Card key={item.id} palette={palette}>
+        <View style={styles.item}>
+          <Text style={[styles.itemMeta, { color: palette.muted }]}>
+            {[typeLabel(item.item_type), due ? `Due ${due}` : null].filter(Boolean).join(' · ')}
+          </Text>
+          <Text style={[styles.itemTitle, { color: palette.text }]}>{item.title}</Text>
+          {item.detail ? <Text style={[styles.itemDetail, { color: palette.muted }]}>{item.detail}</Text> : null}
+          <View style={styles.itemActions}>
+            {open ? <TextAction label="Mark done" onPress={() => void markDone(item)} palette={palette} /> : null}
+            {item.status === 'done' || item.status === 'dismissed' ? (
+              <TextAction label="Reopen" onPress={() => void reopenItem(item)} palette={palette} />
+            ) : null}
+            {itemHasOpenableSource(item) ? (
+              <TextAction label="View source" onPress={() => openItemSource(item)} palette={palette} />
+            ) : null}
+            {open ? (
+              <TouchableOpacity
+                onPress={() => openMenu(item)}
+                hitSlop={12}
+                style={styles.itemMenu}
+                accessibilityRole="button"
+                accessibilityLabel={`More actions for ${item.title}`}
+              >
+                <Ionicons name="ellipsis-horizontal" size={20} color={palette.muted} />
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
-      </View>
+      </Card>
     );
   };
 
@@ -647,63 +661,163 @@ export default function AssistTodayScreen() {
   ) => {
     const open = key === 'dismissed' ? dismissedOpen : doneOpen;
     const setOpen = key === 'dismissed' ? setDismissedOpen : setDoneOpen;
-    const collapsed = collapsible && !open;
-    const preview = items.slice(0, LIST_PREVIEW);
-    const hasMore = items.length > LIST_PREVIEW;
-
     return (
-      <View style={{ marginBottom: 8 }}>
-        <View style={styles.sectionHeader}>
-          {collapsible ? (
-            <TouchableOpacity onPress={() => setOpen((v) => !v)} style={{ flex: 1 }}>
-              <Text style={[styles.section, { color: colors.text }]}>
-                {title} {open ? '▾' : '▸'} ({items.length})
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={[styles.section, { color: colors.text, flex: 1 }]}>
-              {title}{' '}
-              <Text style={{ fontWeight: '500', color: colors.textSecondary }}>({items.length})</Text>
-            </Text>
-          )}
-          {hasMore && !collapsed ? (
-            <TouchableOpacity onPress={() => setSectionPanel({ key, title, items })}>
-              <Text style={styles.viewAll}>View all</Text>
-            </TouchableOpacity>
+      <View style={kitStyles.section}>
+        <SectionHeader label={title} count={items.length} palette={palette}>
+          {collapsible && items.length > 0 ? (
+            <TextAction label={open ? 'Hide' : 'Show'} onPress={() => setOpen((v) => !v)} palette={palette} />
           ) : null}
-        </View>
-        {collapsed ? null : items.length ? (
-          <>
-            {preview.map(renderItem)}
-            {hasMore ? (
-              <TouchableOpacity
-                style={[styles.viewAllBtn, { borderColor: colors.isDark ? '#075985' : '#BAE6FD' }]}
-                onPress={() => setSectionPanel({ key, title, items })}
-              >
-                <Text style={styles.viewAll}>View all {items.length} items</Text>
-              </TouchableOpacity>
+        </SectionHeader>
+        {items.length === 0 ? (
+          <Text style={[kitStyles.note, { color: palette.muted }]}>{empty}</Text>
+        ) : collapsible && !open ? null : (
+          <View style={styles.items}>
+            {items.slice(0, LIST_PREVIEW).map(renderItem)}
+            {items.length > LIST_PREVIEW ? (
+              <SecondaryButton label={`View all ${items.length}`} onPress={() => setSectionPanel({ key, title, items })} palette={palette} />
             ) : null}
-          </>
-        ) : (
-          <Text style={{ color: colors.textSecondary, marginBottom: 12 }}>{empty}</Text>
+          </View>
         )}
       </View>
     );
   };
 
+  const renderToday = () => (
+    <>
+      {loadFailed ? (
+        <Notice text="Couldn't refresh Assist." actionLabel="Try again" onAction={() => void refresh()} palette={palette} />
+      ) : null}
+      {mailboxIssue ? (
+        <Notice
+          text={mailboxIssue}
+          actionLabel={ownerId ? undefined : 'Open mailbox'}
+          onAction={ownerId ? undefined : () => router.push('/email-sync/mailbox' as any)}
+          palette={palette}
+        />
+      ) : null}
+      {syncStatus && (syncStalled || syncActive) ? (
+        <Notice
+          tone={syncStalled ? 'warning' : 'info'}
+          text={syncStalled ? 'Mail import is stuck' : 'Importing your mail'}
+          detail={syncStatus}
+          palette={palette}
+        />
+      ) : null}
+
+      <View style={kitStyles.section}>
+        <Card palette={palette}>
+          <View style={styles.stats}>
+            {([
+              ['New today', counts.new_today],
+              ['Still open', counts.still_open],
+              ['Done', counts.done],
+            ] as const).map(([label, n]) => (
+              <View key={label} accessible accessibilityLabel={`${label}, ${n}`} style={styles.stat}>
+                <Text style={[styles.statNum, { color: palette.text }]}>{n}</Text>
+                <Text style={[styles.statLabel, { color: palette.muted }]}>{label}</Text>
+              </View>
+            ))}
+          </View>
+          {callsEnabled ? (
+            <ListRow
+              icon="call-outline"
+              title="Calls"
+              onPress={() => router.push(
+                (ownerId
+                  ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
+                  : '/assist/calls') as any,
+              )}
+              palette={palette}
+            />
+          ) : null}
+          <ListRow icon="people-outline" title="People" onPress={() => router.push('/assist/people' as any)} palette={palette} />
+        </Card>
+      </View>
+
+      {canGenerateBrief || canRegenerateBrief ? (
+        <View style={[kitStyles.section, styles.brief]}>
+          <Text style={[kitStyles.note, { color: palette.muted }]}>
+            {canGenerateBrief
+              ? "Today's brief isn't ready yet. It arrives on schedule, or you can create it now."
+              : needsBriefRefresh
+                ? 'Your mailbox changed since this brief was made. Update it to bring in new follow-ups.'
+                : "Update today's brief with your latest mail, calls and calendar."}
+          </Text>
+          {canGenerateBrief ? (
+            <PrimaryButton label="Create today's brief" busy={generatingBrief} onPress={() => void runGenerateBrief()} palette={palette} />
+          ) : (
+            <SecondaryButton label="Update brief" busy={generatingBrief} onPress={() => void runGenerateBrief()} palette={palette} />
+          )}
+        </View>
+      ) : null}
+
+      {availableTypes.length > 1 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filters} contentContainerStyle={styles.filterRow}>
+          {['all', ...availableTypes].map((type) => {
+            const active = typeFilter === type;
+            return (
+              <TouchableOpacity
+                key={type}
+                onPress={() => setTypeFilter(type)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={[
+                  styles.filter,
+                  { borderColor: active ? palette.accent : palette.border, backgroundColor: active ? palette.tint : palette.card },
+                ]}
+              >
+                <Text style={[styles.filterText, { color: active ? palette.accent : palette.text }]}>
+                  {type === 'all' ? 'All' : typeLabel(type)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      {renderSection('new_today', 'New today', filteredNew, 'Nothing new yet.')}
+      {renderSection('still_open', 'Still open', filteredOpen, "You're all caught up.")}
+      {renderSection('done', 'Done', filteredDone, 'Nothing marked done yet.', true)}
+      {renderSection('dismissed', 'Dismissed', filteredDismissed, 'Nothing dismissed.', true)}
+    </>
+  );
+
+  const renderBody = () => {
+    if (!loaded) {
+      return loadFailed ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Assist didn't load"
+          body="Check your connection and try again."
+          actionLabel="Try again"
+          onAction={() => void load()}
+          palette={palette}
+        />
+      ) : <ActivityIndicator style={kitStyles.loading} color={palette.accent} />;
+    }
+    if (!setupCompleted) {
+      return (
+        <EmptyState
+          icon="sparkles-outline"
+          title="Finish setting up Assist"
+          body="Connect your mailbox, choose how far back to look, and turn on the daily brief."
+          actionLabel="Continue setup"
+          onAction={() => router.push('/assist/setup' as any)}
+          palette={palette}
+        />
+      );
+    }
+    return renderToday();
+  };
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
-      <View style={styles.header}>
+    <SafeAreaView style={[kitStyles.flex, { backgroundColor: palette.screen }]} edges={['top', 'left', 'right']}>
+      <View style={kitStyles.header}>
         <AppBackButton />
         <AppHeaderTitle>Assist</AppHeaderTitle>
         <View style={appHeaderActionsStyle}>
-          <TouchableOpacity
-            style={appHeaderButtonStyle}
-            onPress={() => setAskOpen(true)}
-            accessibilityLabel="Ask"
-            accessibilityRole="button"
-          >
-            <AppHeaderIcon name="chatbubbles-outline" color="#007AFF" />
+          <TouchableOpacity style={appHeaderButtonStyle} onPress={() => setAskOpen(true)} accessibilityLabel="Ask" accessibilityRole="button">
+            <AppHeaderIcon name="chatbubbles-outline" color={palette.accent} />
           </TouchableOpacity>
           {ownerId ? null : (
             <TouchableOpacity
@@ -712,438 +826,144 @@ export default function AssistTodayScreen() {
               accessibilityLabel="Settings"
               accessibilityRole="button"
             >
-              <AppHeaderIcon name="settings-outline" color="#007AFF" />
+              <AppHeaderIcon name="settings-outline" color={palette.accent} />
             </TouchableOpacity>
           )}
         </View>
       </View>
 
-      {loading ? (
-        <ActivityIndicator style={{ marginTop: 40 }} color="#0284C7" />
-      ) : !setupCompleted ? (
-        <View style={styles.empty}>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>Finish Assist setup</Text>
-          <Text style={{ color: colors.textSecondary, marginBottom: 16, textAlign: 'center' }}>
-            Connect your mailbox, pick a look-back period, and turn on Daily Brief.
-          </Text>
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={() => router.push('/assist/setup' as any)}
-          >
-            <Text style={styles.primaryBtnText}>Continue setup</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <ScrollView
-          contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-        >
-          {mailboxIssue ? (
-            <TouchableOpacity
-              disabled={Boolean(ownerId)}
-              onPress={() => router.push('/email-sync/mailbox' as any)}
-              style={{
-                backgroundColor: colors.isDark ? '#451A03' : '#FEF3C7',
-                borderRadius: 12,
-                padding: 12,
-                marginBottom: 12,
-                borderWidth: 1,
-                borderColor: colors.isDark ? '#92400E' : '#FDE68A',
-              }}
-            >
-              <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', fontWeight: '700' }}>
-                {mailboxIssue}
-              </Text>
-              {ownerId ? null : (
-                <Text style={{ color: colors.isDark ? '#FEF3C7' : '#92400E', marginTop: 4 }}>
-                  Open mailbox
-                </Text>
-              )}
-            </TouchableOpacity>
-          ) : null}
-          {syncStatus ? (
-            <View
-              style={{
-                backgroundColor: colors.isDark
-                  ? syncStalled
-                    ? '#451A03'
-                    : syncActive
-                      ? '#082F49'
-                      : '#022C22'
-                  : syncStalled
-                    ? '#FFFBEB'
-                    : syncActive
-                      ? '#F0F9FF'
-                      : '#ECFDF5',
-                borderRadius: 12,
-                padding: 12,
-                marginBottom: 12,
-                borderWidth: 1,
-                borderColor: colors.isDark
-                  ? syncStalled
-                    ? '#92400E'
-                    : syncActive
-                      ? '#075985'
-                      : '#065F46'
-                  : syncStalled
-                    ? '#FCD34D'
-                    : syncActive
-                      ? '#BAE6FD'
-                      : '#A7F3D0',
-              }}
-            >
-              <Text
-                style={{
-                  color: colors.isDark
-                    ? syncStalled
-                      ? '#FEF3C7'
-                      : syncActive
-                        ? '#E0F2FE'
-                        : '#D1FAE5'
-                    : syncStalled
-                      ? '#92400E'
-                      : syncActive
-                        ? '#0C4A6E'
-                        : '#064E3B',
-                  fontWeight: '700',
-                  marginBottom: 4,
-                }}
-              >
-                {syncStalled ? 'Historical import stuck' : syncActive ? 'Syncing mailbox' : 'Mailbox connected'}
-              </Text>
-              <Text
-                style={{
-                  color: colors.isDark
-                    ? syncStalled
-                      ? '#FEF3C7'
-                      : syncActive
-                        ? '#BAE6FD'
-                        : '#A7F3D0'
-                    : syncStalled
-                      ? '#92400E'
-                      : syncActive
-                        ? '#0369A1'
-                        : '#065F46',
-                  fontSize: 13,
-                }}
-              >
-                {syncStatus}
-              </Text>
-            </View>
-          ) : null}
-          <View style={styles.strip}>
-            {(
-              [
-                ['New today', counts.new_today],
-                ['Still open', counts.still_open],
-                ['Done', counts.done],
-              ] as const
-            ).map(([label, n]) => (
-              <View
-                key={label}
-                style={[
-                  styles.stat,
-                  {
-                    backgroundColor: colors.isDark ? '#082F49' : '#E0F2FE',
-                    borderWidth: 1,
-                    borderColor: colors.isDark ? '#0C4A6E' : '#E0F2FE',
-                  },
-                ]}
-              >
-                <Text style={[styles.statNum, { color: colors.isDark ? '#7DD3FC' : '#0369A1' }]}>{n}</Text>
-                <Text style={[styles.statLabel, { color: colors.isDark ? '#7DD3FC' : '#0369A1' }]}>
-                  {label}
-                </Text>
-              </View>
-            ))}
-          </View>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
-            {canGenerateBrief
-              ? 'Open items stay visible until today’s brief runs. New finds appear after sync or Generate.'
-              : 'Counts are for today’s Daily Brief (account timezone).'}
-          </Text>
+      <ScrollView
+        style={kitStyles.flex}
+        contentContainerStyle={[kitStyles.content, { paddingBottom: listBottomPad }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[palette.fill]} />}
+      >
+        {renderBody()}
+      </ScrollView>
 
-          <View style={styles.navRow}>
-            {callsEnabled ? (
-              <TouchableOpacity
-                style={styles.navChip}
-                onPress={() =>
-                  router.push(
-                    (ownerId
-                      ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
-                      : '/assist/calls') as any,
-                  )
-                }
-              >
-                <Text style={styles.navChipText}>Calls</Text>
-              </TouchableOpacity>
+      <Sheet visible={menuItem !== null} title={menuItem?.title || ''} onClose={() => setMenuItem(null)} palette={palette}>
+        {menuItem ? (
+          <>
+            <SheetAction icon="calendar-outline" label="Add to calendar" onPress={() => fromMenu(() => openCalendarSheet(menuItem))} palette={palette} />
+            {isHomeAppVisible('tasks') ? (
+              <SheetAction
+                icon="checkbox-outline"
+                label="Create a task"
+                onPress={() => fromMenu(() => router.push(createTaskHref({
+                  title: menuItem.title,
+                  description: menuItem.detail || undefined,
+                  due_at: menuItem.due_at,
+                  source_type: ownerId ? undefined : 'assist_brief_item',
+                  source_id: ownerId ? undefined : menuItem.id,
+                }) as any))}
+                palette={palette}
+              />
             ) : null}
-            <TouchableOpacity style={styles.navChip} onPress={() => router.push('/assist/people' as any)}>
-              <Text style={styles.navChipText}>People</Text>
-            </TouchableOpacity>
-          </View>
-
-          {canGenerateBrief || canRegenerateBrief ? (
-            <View style={{ marginBottom: 16 }}>
-              <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
-                {canGenerateBrief
-                  ? syncActive
-                    ? 'Today’s brief is not ready yet. Your open items stay listed below while archive sync continues — generate now, or wait for the scheduled brief.'
-                    : 'Today’s brief is not ready yet. Your open items stay listed below — generate now to pull new finds from mail, calls, and calendar, or wait for the scheduled brief.'
-                  : needsBriefRefresh
-                    ? 'Mailbox changed since this brief was built. Regenerate to pull follow-ups from the current mailbox.'
-                    : 'Refresh today’s brief from yesterday and today’s archived mail, calls, and calendar.'}
-              </Text>
-              <TouchableOpacity
-                style={[styles.primaryBtn, generatingBrief ? { opacity: 0.6 } : null]}
-                disabled={generatingBrief}
-                onPress={() => void runGenerateBrief()}
-              >
-                {generatingBrief ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>
-                    {canGenerateBrief ? 'Generate today’s brief' : 'Regenerate today’s brief'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          {availableTypes.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterRow}
-              style={{ marginBottom: 12 }}
-            >
-              <TouchableOpacity
-                onPress={() => setTypeFilter('all')}
-                style={[
-                  styles.filterChip,
-                  typeFilter === 'all' ? styles.filterChipActive : { backgroundColor: colors.card },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    { color: typeFilter === 'all' ? '#fff' : colors.text },
-                  ]}
-                >
-                  All
-                </Text>
-              </TouchableOpacity>
-              {availableTypes.map((t) => {
-                const active = typeFilter === t;
-                const chip = typeStyle(t, colors.isDark);
-                return (
-                  <TouchableOpacity
-                    key={t}
-                    onPress={() => setTypeFilter(t)}
-                    style={[
-                      styles.filterChip,
-                      active ? styles.filterChipActive : { backgroundColor: chip.bg },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        { color: active ? '#fff' : chip.fg, textTransform: 'capitalize' },
-                      ]}
-                    >
-                      {typeLabel(t)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          ) : null}
-
-          {renderSection('new_today', 'New today', filteredNew, 'Nothing new yet.')}
-          {renderSection('still_open', 'Still open', filteredOpen, 'All clear.')}
-          {renderSection('done', 'Done', filteredDone, 'No checked-off items yet.', true)}
-          {renderSection(
-            'dismissed',
-            'Dismissed',
-            filteredDismissed,
-            'No dismissed items.',
-            true,
-          )}
-        </ScrollView>
-      )}
+            <SheetAction icon="create-outline" label="Edit" onPress={() => fromMenu(() => openEdit(menuItem))} palette={palette} />
+            <SheetAction icon="close-circle-outline" label="Dismiss" onPress={() => fromMenu(() => void dismiss(menuItem))} palette={palette} />
+          </>
+        ) : null}
+      </Sheet>
 
       <MinimizableBottomSheet
         visible={Boolean(sectionPanel)}
         onClose={() => setSectionPanel(null)}
         title={sectionPanel?.title || ''}
-        subtitle={
-          sectionPanel
-            ? `${sectionPanel.items.length} item${sectionPanel.items.length === 1 ? '' : 's'}`
-            : undefined
-        }
+        subtitle={sectionPanel ? `${sectionPanel.items.length} ${sectionPanel.items.length === 1 ? 'item' : 'items'}` : undefined}
         heightRatio={0.9}
         minimizable={false}
       >
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }}>
-          {sectionPanel?.items.length ? (
-            sectionPanel.items.map(renderItem)
-          ) : (
-            <Text style={{ color: colors.textSecondary }}>No items left in this list.</Text>
-          )}
+        <ScrollView contentContainerStyle={styles.panel}>
+          {sectionPanel?.items.length
+            ? sectionPanel.items.map(renderItem)
+            : <Text style={[kitStyles.note, { color: palette.muted }]}>No items left in this list.</Text>}
         </ScrollView>
       </MinimizableBottomSheet>
 
-      <MinimizableBottomSheet
-        visible={Boolean(editing)}
-        onClose={() => {
-          setEditing(null);
-          setEditDueError('');
-        }}
+      <Sheet
+        visible={editing !== null}
         title="Edit item"
-        subtitle="Updates this Assist follow-up only. The source email is unchanged."
-        heightRatio={0.72}
-        minimizable={false}
+        onClose={() => setEditing(null)}
+        footer={<PrimaryButton label="Save" disabled={!editTitle.trim()} onPress={() => void saveEdit()} palette={palette} />}
+        palette={palette}
       >
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }}>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Title</Text>
-          <TextInput
-            value={editTitle}
-            onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
-            maxLength={ASSIST_TITLE_MAX_LENGTH}
-            placeholder="Title"
-            placeholderTextColor={colors.textSecondary}
-            style={[styles.editInput, { color: colors.text, borderColor: colors.border }]}
+        <Text style={[styles.sheetText, { color: palette.muted }]}>This changes the item in Assist only. The original email stays the same.</Text>
+        <TextInput
+          value={editTitle}
+          onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
+          maxLength={ASSIST_TITLE_MAX_LENGTH}
+          placeholder="Title"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Title"
+          style={fieldStyle(palette)}
+        />
+        <TextInput
+          value={editDetail}
+          onChangeText={setEditDetail}
+          placeholder="Notes"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Notes"
+          multiline
+          style={[fieldStyle(palette), styles.notes]}
+        />
+        <View style={styles.sheetRow}>
+          <SheetAction
+            icon="calendar-outline"
+            label={editDue ? formatDue(`${editDue}T12:00:00`) || editDue : 'No due date'}
+            onPress={openEditDuePicker}
+            palette={palette}
           />
-          <Text style={{ color: colors.textSecondary, fontSize: 11, marginBottom: 8 }}>
-            {editTitle.length}/{ASSIST_TITLE_MAX_LENGTH}
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Notes</Text>
-          <TextInput
-            value={editDetail}
-            onChangeText={setEditDetail}
-            placeholder="Description"
-            placeholderTextColor={colors.textSecondary}
-            multiline
-            style={[styles.editInput, { color: colors.text, borderColor: colors.border, minHeight: 72 }]}
+          {editDue ? <TextAction label="Clear" onPress={() => { setEditDue(''); setEditDueOpen(false); }} palette={palette} /> : null}
+        </View>
+        {editDueOpen && Platform.OS === 'ios' ? (
+          <DateTimePicker
+            value={editDueDate()}
+            mode="date"
+            display="inline"
+            themeVariant={palette.isDark ? 'dark' : 'light'}
+            accentColor={palette.accent}
+            onChange={(_event, date) => { if (date) setEditDue(dueInputValue(date.toISOString())); }}
           />
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>Due date</Text>
-          <TextInput
-            value={editDue}
-            onChangeText={(value) => {
-              setEditDue(value);
-              if (editDueError) setEditDueError('');
-            }}
-            placeholder="YYYY-MM-DD or leave blank"
-            placeholderTextColor={colors.textSecondary}
-            accessibilityLabel="Due date"
-            accessibilityHint="Optional due date for this follow-up. Used as the suggested start when you add it to calendar."
-            style={[
-              styles.editInput,
-              { color: colors.text, borderColor: editDueError ? '#DC2626' : colors.border },
-            ]}
-          />
-          {editDueError ? (
-            <Text style={{ color: '#DC2626', fontSize: 12, marginBottom: 8 }}>{editDueError}</Text>
-          ) : null}
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
-            Optional. Suggested date when you add this item to calendar. Leave blank for no due date.
-          </Text>
-          <View style={styles.actionRow}>
-            <TouchableOpacity onPress={() => void saveEdit()}>
-              <Text style={styles.action}>Save</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setEditing(null);
-                setEditDueError('');
-              }}
-            >
-              <Text style={styles.action}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </MinimizableBottomSheet>
+        ) : null}
+      </Sheet>
 
-      <MinimizableBottomSheet
-        visible={Boolean(calendarItem)}
-        onClose={() => !calSaving && setCalendarItem(null)}
+      <Sheet
+        visible={calendarItem !== null}
         title="Add to calendar"
-        subtitle={calendarItem?.title}
-        heightRatio={0.72}
-        minimizable={false}
+        onClose={() => { if (!calSaving) setCalendarItem(null); }}
+        footer={<PrimaryButton label="Add event" busy={calSaving} onPress={() => void confirmCalendar()} palette={palette} />}
+        palette={palette}
       >
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }}>
-          {calDueHint ? (
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-              Suggested from the item due date — change if needed.
-            </Text>
-          ) : (
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-              Choose when this should appear on your calendar.
-            </Text>
-          )}
-          <View style={styles.calRow}>
-            <Text style={{ color: colors.text, flex: 1 }}>All day</Text>
-            <Switch value={calAllDay} onValueChange={setCalAllDay} />
-          </View>
-          <TouchableOpacity
-            style={[styles.editInput, { borderColor: colors.border }]}
-            onPress={() => openCalPicker('start')}
-          >
-            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Starts</Text>
-            <Text style={{ color: colors.text, fontWeight: '600' }}>{formatWhenLabel(calStart)}</Text>
-          </TouchableOpacity>
-          {showIosCalStart && Platform.OS === 'ios' ? (
-            <DateTimePicker
-              value={calStart}
-              mode="datetime"
-              onChange={(_e, date) => {
-                if (!date) return;
-                setCalStart(date);
-                setCalEnd((prev) => (prev <= date ? new Date(date.getTime() + 60 * 60 * 1000) : prev));
-              }}
-            />
-          ) : null}
+        <Text style={[styles.sheetText, { color: palette.muted }]}>
+          {[calendarItem?.title, calDueHint ? 'The time is suggested from the due date.' : null].filter(Boolean).join('\n')}
+        </Text>
+        <Card palette={palette}>
+          <SwitchRow first title="All day" value={calAllDay} onChange={setCalAllDay} palette={palette} />
+          <DetailRow icon="time-outline" label="Starts" value={formatWhenLabel(calStart)} editable onPress={() => openCalPicker('start')} palette={palette} />
           {!calAllDay ? (
-            <>
-              <TouchableOpacity
-                style={[styles.editInput, { borderColor: colors.border }]}
-                onPress={() => openCalPicker('end')}
-              >
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Ends</Text>
-                <Text style={{ color: colors.text, fontWeight: '600' }}>{formatWhenLabel(calEnd)}</Text>
-              </TouchableOpacity>
-              {showIosCalEnd && Platform.OS === 'ios' ? (
-                <DateTimePicker
-                  value={calEnd}
-                  mode="datetime"
-                  onChange={(_e, date) => {
-                    if (date) setCalEnd(date);
-                  }}
-                />
-              ) : null}
-            </>
+            <DetailRow icon="time-outline" label="Ends" value={formatWhenLabel(calEnd)} editable onPress={() => openCalPicker('end')} palette={palette} />
           ) : null}
-          <View style={styles.actionRow}>
-            <TouchableOpacity disabled={calSaving} onPress={() => void confirmCalendar()}>
-              {calSaving ? (
-                <ActivityIndicator color="#0284C7" />
-              ) : (
-                <Text style={styles.action}>Add event</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity disabled={calSaving} onPress={() => setCalendarItem(null)}>
-              <Text style={styles.action}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </MinimizableBottomSheet>
+        </Card>
+        {Platform.OS === 'ios' && (showIosCalStart || (showIosCalEnd && !calAllDay)) ? (
+          <DateTimePicker
+            key={showIosCalStart ? 'start' : 'end'}
+            value={showIosCalStart ? calStart : calEnd}
+            mode="datetime"
+            display="spinner"
+            themeVariant={palette.isDark ? 'dark' : 'light'}
+            onChange={(_event, date) => {
+              if (!date) return;
+              if (!showIosCalStart) {
+                setCalEnd(date);
+                return;
+              }
+              setCalStart(date);
+              setCalEnd((prev) => (prev <= date ? new Date(date.getTime() + 60 * 60 * 1000) : prev));
+            }}
+          />
+        ) : null}
+      </Sheet>
 
-      <AssistSourceSheet
-        visible={Boolean(sourcePanel)}
-        content={sourcePanel}
-        onClose={() => setSourcePanel(null)}
-      />
+      <AssistSourceSheet visible={Boolean(sourcePanel)} content={sourcePanel} onClose={() => setSourcePanel(null)} />
 
       <GeneralFileViewerModal
         visible={fileViewer.visible}
@@ -1154,103 +974,30 @@ export default function AssistTodayScreen() {
         onClose={() => setFileViewer((s) => ({ ...s, visible: false }))}
       />
 
-      <AskHistoryPanel
-        visible={askOpen}
-        onClose={() => setAskOpen(false)}
-        ownerUserId={ownerId}
-      />
+      <AskHistoryPanel visible={askOpen} onClose={() => setAskOpen(false)} ownerUserId={ownerId} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    justifyContent: 'space-between',
-  },
-  strip: { flexDirection: 'row', gap: 8, marginBottom: 16 },
-  stat: {
-    flex: 1,
-    backgroundColor: '#E0F2FE',
-    borderRadius: 12,
-    padding: 12,
-    alignItems: 'center',
-  },
-  statNum: { fontSize: 22, fontWeight: '700', color: '#0369A1' },
-  statLabel: { fontSize: 12, color: '#0369A1', marginTop: 2 },
-  navRow: { flexDirection: 'row', gap: 8, marginBottom: 16, flexWrap: 'wrap' },
-  navChip: {
-    backgroundColor: '#0284C7',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  navChipText: { color: '#fff', fontWeight: '600' },
-  filterRow: { gap: 8, paddingRight: 8 },
-  filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  filterChipActive: { backgroundColor: '#0284C7' },
-  filterChipText: { fontSize: 12, fontWeight: '700' },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-    marginBottom: 8,
-  },
-  section: { fontSize: 17, fontWeight: '700' },
-  viewAll: { color: '#0284C7', fontWeight: '700', fontSize: 13 },
-  viewAllBtn: {
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#BAE6FD',
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  card: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 8,
-    overflow: 'hidden',
-  },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 4 },
-  chip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
-  chipText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
-  due: { fontSize: 12 },
-  title: { fontSize: 16, fontWeight: '600', flexShrink: 1, width: '100%' },
-  detail: { fontSize: 13, marginTop: 4, flexShrink: 1, width: '100%' },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  emptyTitle: { fontSize: 20, fontWeight: '700', marginBottom: 8 },
-  primaryBtn: {
-    backgroundColor: '#0284C7',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  primaryBtnText: { color: '#fff', fontWeight: '700' },
-  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 8 },
-  action: { color: '#0284C7', fontWeight: '700', fontSize: 13 },
-  editInput: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 8,
-  },
-  calRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
+  stats: { flexDirection: 'row', paddingVertical: 14 },
+  stat: { flex: 1, alignItems: 'center' },
+  statNum: { fontSize: 22, fontWeight: '700' },
+  statLabel: { fontSize: 13, marginTop: 2 },
+  brief: { gap: 12 },
+  filters: { flexGrow: 0, marginBottom: 16 },
+  filterRow: { gap: 8 },
+  filter: { minHeight: 36, justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
+  filterText: { fontSize: 14, fontWeight: '500' },
+  items: { gap: 8 },
+  item: { padding: 14 },
+  itemMeta: { fontSize: 13, marginBottom: 2 },
+  itemTitle: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  itemDetail: { fontSize: 14, lineHeight: 20, marginTop: 4 },
+  itemActions: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 12 },
+  itemMenu: { marginLeft: 'auto' },
+  panel: { gap: 8, paddingHorizontal: 16, paddingBottom: 28 },
+  sheetText: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  notes: { minHeight: 96, marginTop: 8, textAlignVertical: 'top' },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 4 },
 });

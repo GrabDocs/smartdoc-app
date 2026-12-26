@@ -1,5 +1,5 @@
 import { Link, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
     Alert,
     KeyboardAvoidingView,
@@ -13,8 +13,11 @@ import {
 import { FeedbackTouchable } from '../../components/FeedbackTouchable';
 import { apiService } from '../../services/api';
 import { isValidEmail } from '../../utils/emailValidation';
+import { useThemeColors } from '../../hooks/useThemeColors';
 
 export default function ForgotPasswordScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
@@ -77,7 +80,7 @@ export default function ForgotPasswordScreen() {
             <TextInput
               style={styles.input}
               placeholder="Enter your email"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.textSecondary}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -110,10 +113,10 @@ export default function ForgotPasswordScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useThemeColors>) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: c.isDark ? c.card : '#fff',
   },
   content: {
     flex: 1,
@@ -123,12 +126,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 28,
     fontWeight: 'bold',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
     textAlign: 'center',
   },
   subtitle: {
     fontSize: 16,
-    color: '#666',
+    color: c.isDark ? c.textSecondary : '#666',
     textAlign: 'center',
     marginTop: 8,
     marginBottom: 32,
@@ -143,17 +146,17 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   input: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: c.isDark ? c.surface : '#f5f5f5',
     padding: 16,
     borderRadius: 8,
     fontSize: 16,
-    color: '#333',
+    color: c.isDark ? c.text : '#333',
   },
   button: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#2563EB',
     padding: 16,
     borderRadius: 8,
     alignItems: 'center',
@@ -177,7 +180,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   linkText: {
-    color: '#007AFF',
+    color: c.isDark ? '#60A5FA' : '#2563EB',
     fontSize: 14,
   },
 }); 

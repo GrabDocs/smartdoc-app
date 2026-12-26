@@ -1,21 +1,39 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useThemeColors } from '../../../hooks/useThemeColors';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import AppBackButton from '../../../components/AppBackButton';
+import AppHeaderTitle from '../../../components/AppHeaderTitle';
+import MeetingPollResultsViews from '../../../components/meeting/MeetingPollResultsViews';
+import {
+  Badge,
+  Card,
+  DetailRow,
+  EmptyState,
+  fieldStyle,
+  kitStyles,
+  ListRow,
+  Notice,
+  PrimaryButton,
+  SectionHeader,
+  Sheet,
+  SheetAction,
+  TextAction,
+  useScreenPalette,
+} from '../../../components/ui/screenKit';
 import {
   meetingPollBulkReconsider,
   meetingPollCancel,
@@ -28,7 +46,6 @@ import {
   meetingPollResendInvitees,
   meetingPollRotateShareLink,
 } from '../../../services/meetingPollApi';
-import MeetingPollResultsViews from '../../../components/meeting/MeetingPollResultsViews';
 import { getDeviceIanaTimezone } from '../../../utils/calendarTime';
 import {
   chartRows,
@@ -36,7 +53,17 @@ import {
   formatAvailabilityLabel,
 } from '../../../utils/meetingPollResults';
 
-function sameYear(values: Array<string | null | undefined>) {
+/** Opening an alert while a sheet is still closing drops the alert on iOS. */
+const SHEET_CLOSE_MS = 350;
+
+const PHASES: Record<string, { label: string; tone: 'muted' | 'accent' | 'success' | 'warning' }> = {
+  voting_open: { label: 'Voting open', tone: 'accent' },
+  awaiting_host_decision: { label: 'Voting closed', tone: 'warning' },
+  confirmed: { label: 'Time confirmed', tone: 'success' },
+  cancelled: { label: 'Canceled', tone: 'muted' },
+};
+
+function sameYear(values: (string | null | undefined)[]) {
   const years = new Set<string>();
   for (const raw of values) {
     if (!raw) continue;
@@ -55,7 +82,6 @@ function formatLocal(iso: string, omitYear = false) {
     ...(omitYear ? {} : { year: 'numeric' }),
     hour: 'numeric',
     minute: '2-digit',
-    timeZoneName: 'short',
   });
 }
 
@@ -71,18 +97,26 @@ function formatAnswer(value: unknown): string {
   }
 }
 
+function errorText(e: any): string {
+  return e?.response?.data?.error || 'Check your connection and try again.';
+}
+
 export default function MeetingPollDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const pollId = Number(id);
-  const colors = useThemeColors();
-  const router = useRouter();
+  const palette = useScreenPalette();
   const insets = useSafeAreaInsets();
   const [poll, setPoll] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [inviteInput, setInviteInput] = useState('');
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteeMenu, setInviteeMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [extendAt, setExtendAt] = useState<Date | null>(null);
-  const [pickingExtend, setPickingExtend] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
   const omitYear = useMemo(
     () => sameYear([...(poll?.options || []).map((o: any) => o.start_time), poll?.closes_at]),
     [poll?.options, poll?.closes_at],
@@ -128,21 +162,31 @@ export default function MeetingPollDetailScreen() {
   }, [poll?.options, poll?.ballots, poll?.invitees, poll?.status, poll?.winning_option_id]);
 
   const load = useCallback(async () => {
-    if (!pollId) return;
-    setLoading(true);
+    if (!pollId) {
+      setLoading(false);
+      setLoadFailed(true);
+      return;
+    }
     try {
       const data = await meetingPollGet(pollId);
       setPoll(data.poll);
+      setLoadFailed(false);
     } catch {
-      Alert.alert('Meeting poll', 'Could not load poll');
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
   }, [pollId]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
 
   useEffect(() => {
     if (!poll || poll.status !== 'open' || poll.calendar_event_id) return;
@@ -153,591 +197,453 @@ export default function MeetingPollDetailScreen() {
         : new Date(Date.now() + 24 * 60 * 60 * 1000);
     if (extendCeiling && next.getTime() > extendCeiling.getTime()) next = extendCeiling;
     setExtendAt(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [poll?.id, poll?.status, poll?.calendar_event_id, poll?.closes_at, extendCeiling]);
 
-  const copyShare = async () => {
-    if (!poll?.share_url) {
-      Alert.alert('Share link', 'No share link available. Rotate to create one.');
-      return;
-    }
-    await Clipboard.setStringAsync(poll.share_url);
-    Alert.alert('Copied', 'Share link copied to clipboard.');
-  };
-
-  const rotateShare = () => {
-    Alert.alert('Rotate share link', 'The previous public link will stop working.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Rotate',
-        onPress: async () => {
-          setBusy(true);
-          try {
-            const data = await meetingPollRotateShareLink(pollId);
-            setPoll(data.poll);
-            if (data.share_url) {
-              await Clipboard.setStringAsync(data.share_url);
-              Alert.alert('New link', 'New share link copied.');
-            }
-          } catch (e: any) {
-            Alert.alert('Meeting poll', e?.response?.data?.error || 'Could not rotate link');
-          } finally {
-            setBusy(false);
-          }
-        },
-      },
-    ]);
-  };
-
-  const invite = async () => {
-    const emails = inviteInput.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
-    if (!emails.length) return;
+  /** Run one change to the poll, blocking other actions until it finishes. */
+  const run = async (failTitle: string, action: () => Promise<void>) => {
     setBusy(true);
     try {
-      const data = await meetingPollInvite(pollId, emails);
-      setPoll(data.poll);
-      setInviteInput('');
-      Alert.alert('Invitees', `Added ${data.added?.length || 0}`);
-    } catch (e: any) {
-      Alert.alert('Meeting poll', e?.response?.data?.error || 'Invite failed');
+      await action();
+    } catch (e) {
+      Alert.alert(failTitle, errorText(e));
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyShare = async () => {
+    await Clipboard.setStringAsync(poll.share_url);
+    Alert.alert('Copied', 'Share link copied.');
+  };
+
+  const createShareLink = () => run('Link not created', async () => {
+    const data = await meetingPollRotateShareLink(pollId);
+    setPoll(data.poll);
+    if (data.share_url) {
+      await Clipboard.setStringAsync(data.share_url);
+      Alert.alert('New link copied', 'Share it with anyone who should vote.');
+    }
+  });
+
+  const replaceShareLink = () => {
+    Alert.alert('Replace the share link?', 'The current link will stop working for anyone who has it.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Replace link', style: 'destructive', onPress: () => void createShareLink() },
+    ]);
+  };
+
+  const invite = () => {
+    const emails = inviteInput.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
+    if (!emails.length) return;
+    void run('Invites not sent', async () => {
+      const data = await meetingPollInvite(pollId, emails);
+      setPoll(data.poll);
+      setInviteInput('');
+      setInviteOpen(false);
+      const added = data.added?.length || 0;
+      setTimeout(() => {
+        Alert.alert(
+          added ? 'Invited' : 'No one new',
+          added ? `${added} ${added === 1 ? 'person was' : 'people were'} added.` : 'Everyone you entered was already invited.',
+        );
+      }, SHEET_CLOSE_MS);
+    });
+  };
+
+  const resendInvite = (email: string) => {
+    setInviteeMenu(null);
+    void run('Invite not sent', async () => {
+      await meetingPollResendInvitees(pollId, [email]);
+      Alert.alert('Invite sent', `Sent again to ${email}.`);
+    });
+  };
+
+  const removeInvitee = (email: string) => {
+    setInviteeMenu(null);
+    setTimeout(() => {
+      Alert.alert('Remove this person?', `${email} will no longer be able to vote.`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => void run('Not removed', async () => {
+            const data = await meetingPollRemoveInvitees(pollId, [email]);
+            setPoll(data.poll);
+          }),
+        },
+      ]);
+    }, SHEET_CLOSE_MS);
   };
 
   const confirm = (optionId: number) => {
     const option = (poll?.options || []).find((o: any) => o.id === optionId);
     const when = option?.start_time ? formatLocal(option.start_time, omitYear) : 'this time';
     Alert.alert(
-      'Lock this time?',
-      `Schedule ${when}?\n\nThis cannot be undone or changed from the poll. People who said yes get a calendar invite; people who said no are notified.`,
+      'Schedule this time?',
+      `${when}\n\nThis can't be changed from the poll afterward. People who said yes get a calendar invite, and people who said no are told.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Confirm',
-          onPress: async () => {
-            try {
+          text: 'Schedule',
+          onPress: () => {
+            setConfirmingId(optionId);
+            void run('Not scheduled', async () => {
               const data = await meetingPollConfirm(pollId, optionId);
               setPoll(data.poll);
-            } catch (e: any) {
-              Alert.alert('Meeting poll', e?.response?.data?.error || 'Confirm failed');
-            }
+            }).finally(() => setConfirmingId(null));
           },
         },
       ],
     );
   };
 
-  const openExtendPicker = () => {
+  /** Android has no combined picker, so ask for the date and then the time. */
+  const pickExtendOnAndroid = () => {
     const current = extendAt || new Date(Date.now() + 24 * 60 * 60 * 1000);
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value: current,
-        mode: 'date',
-        minimumDate: extendFloor,
-        maximumDate: extendCeiling || undefined,
-        onChange: (event, date) => {
-          if (event.type !== 'set' || !date) return;
-          const withDate = new Date(current);
-          withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-          DateTimePickerAndroid.open({
-            value: withDate,
-            mode: 'time',
-            is24Hour: false,
-            onChange: (timeEvent, time) => {
-              if (timeEvent.type !== 'set' || !time) return;
-              const next = new Date(withDate);
-              next.setHours(time.getHours(), time.getMinutes(), 0, 0);
-              setExtendAt(next);
-            },
-          });
-        },
-      });
-      return;
-    }
-    setPickingExtend(true);
+    DateTimePickerAndroid.open({
+      value: current,
+      mode: 'date',
+      minimumDate: extendFloor,
+      maximumDate: extendCeiling || undefined,
+      onChange: (event, date) => {
+        if (event.type !== 'set' || !date) return;
+        const withDate = new Date(current);
+        withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+        DateTimePickerAndroid.open({
+          value: withDate,
+          mode: 'time',
+          is24Hour: false,
+          onChange: (timeEvent, time) => {
+            if (timeEvent.type !== 'set' || !time) return;
+            const next = new Date(withDate);
+            next.setHours(time.getHours(), time.getMinutes(), 0, 0);
+            setExtendAt(next);
+          },
+        });
+      },
+    });
   };
 
-  const saveExtend = async () => {
-    if (!extendAt || extendAt.getTime() < extendFloor.getTime()) {
-      Alert.alert('Meeting poll', 'Choose a closing time later than the current one.');
-      return;
-    }
-    if (!extendCeiling || extendAt.getTime() > extendCeiling.getTime()) {
-      Alert.alert('Meeting poll', 'The closing time must be before the last meeting time.');
-      return;
-    }
-    setBusy(true);
-    try {
+  const extendInvalid = !extendAt || !extendCeiling
+    || extendAt.getTime() < extendFloor.getTime()
+    || extendAt.getTime() > extendCeiling.getTime();
+
+  const saveExtend = () => {
+    if (extendInvalid || !extendAt) return;
+    void run('Closing time not changed', async () => {
       const data = await meetingPollExtendDeadline(pollId, extendAt.toISOString());
       setPoll(data.poll);
-      setPickingExtend(false);
-      Alert.alert('Meeting poll', 'Voting extended. Existing votes are kept.');
-    } catch (e: any) {
-      Alert.alert('Meeting poll', e?.response?.data?.error || 'Could not extend voting');
-    } finally {
-      setBusy(false);
-    }
+      setExtendOpen(false);
+    });
   };
 
   const cancel = () => {
-    Alert.alert('Cancel poll', 'Close without scheduling?', [
-      { text: 'Keep', style: 'cancel' },
+    Alert.alert('Cancel this poll?', 'Voting will close and nothing will be scheduled.', [
+      { text: 'Keep poll', style: 'cancel' },
       {
         text: 'Cancel poll',
         style: 'destructive',
-        onPress: async () => {
-          try {
-            const data = await meetingPollCancel(pollId);
-            setPoll(data.poll);
-          } catch (e: any) {
-            Alert.alert('Meeting poll', e?.response?.data?.error || 'Cancel failed');
-          }
-        },
+        onPress: () => void run('Poll not canceled', async () => {
+          const data = await meetingPollCancel(pollId);
+          setPoll(data.poll);
+        }),
       },
     ]);
   };
 
-  return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-          {poll?.title || 'Poll'}
-        </Text>
-        <View style={{ width: 24 }} />
-      </View>
-      {loading || !poll ? (
-        <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
-      ) : (
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 40 }}>
-          <Text style={{ color: colors.textSecondary, marginBottom: 4 }}>
-            {poll.phase} · {poll.status}
-            {poll.closes_at ? ` · Closes ${formatLocal(poll.closes_at, omitYear)}` : ''}
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-            Times shown in your time zone ({getDeviceIanaTimezone()})
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
-            Meeting link:{' '}
-            {poll.add_reach_link
-              ? 'Reach (on confirm)'
-              : poll.custom_meeting_url || 'None'}
-          </Text>
+  /** Send a reconsider request. The server answers 409 when one already went out. */
+  const askToReconsider = (message: string, send: (again: boolean) => Promise<{ poll: any }>) => {
+    const attempt = (again: boolean) => run('Request not sent', async () => {
+      try {
+        const data = await send(again);
+        setPoll(data.poll);
+      } catch (e: any) {
+        if (again || e?.response?.status !== 409) throw e;
+        Alert.alert('Already asked', e?.response?.data?.error || 'Send the request again?', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Send again', onPress: () => void attempt(true) },
+        ]);
+      }
+    });
+    Alert.alert('Ask to reconsider?', message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Send', onPress: () => void attempt(false) },
+    ]);
+  };
 
-          {poll.status === 'open' && poll.consensus?.state === 'near_miss' ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
-                No common time found
-              </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
-                Closest times (≥50% of invitees). Ask people who said no to reconsider.
-              </Text>
-              {(poll.consensus.options || [])
-                .filter((o: any) => o.qualifies_near_miss)
-                .slice(0, 3)
-                .map((o: any) => (
-                  <Text key={o.option_id} style={{ color: colors.text, fontSize: 13, marginBottom: 4 }}>
-                    {formatLocal(o.start_time, omitYear)} · {o.yes_count}/{o.invitee_count} ({o.percent}%)
-                  </Text>
-                ))}
-              {poll.consensus.actions?.can_bulk_reconsider ? (
-                <TouchableOpacity
-                  style={[styles.btn, { backgroundColor: colors.primary, marginTop: 10 }]}
+  const renderConsensus = () => {
+    if (poll.status !== 'open') return null;
+    const consensus = poll.consensus;
+    if (consensus?.state === 'near_miss') {
+      const closest = (consensus.options || [])
+        .filter((o: any) => o.qualifies_near_miss)
+        .slice(0, 3)
+        .map((o: any) => `${formatLocal(o.start_time, omitYear)} · ${o.yes_count} of ${o.invitee_count}`);
+      const count = consensus.bulk_recipient_count;
+      const people = `${count} ${count === 1 ? 'person' : 'people'}`;
+      const canAsk = Boolean(consensus.actions?.can_bulk_reconsider);
+      return (
+        <Notice
+          text="No time works for everyone yet"
+          detail={['Closest times:', ...closest].join('\n')}
+          actionLabel={canAsk ? `Ask ${people} to reconsider` : undefined}
+          onAction={canAsk ? () => {
+            if (!busy) askToReconsider(`This emails ${people} who said no to the closest times.`, (again) => meetingPollBulkReconsider(pollId, again));
+          } : undefined}
+          palette={palette}
+        />
+      );
+    }
+    if (consensus?.state === 'no_qualify') {
+      return (
+        <Notice
+          text="No time works for at least half the group"
+          detail="You can still choose a time, extend voting, or ask someone to reconsider."
+          palette={palette}
+        />
+      );
+    }
+    if (consensus?.state === 'multi_unanimous') {
+      return <Notice tone="success" text="More than one time works for everyone" detail="Choose one below to schedule it." palette={palette} />;
+    }
+    return null;
+  };
+
+  const renderPoll = () => {
+    const votingOpen = poll.phase === 'voting_open';
+    const open = poll.status === 'open';
+    const invitees: string[] = poll.invitees || [];
+    const phase = PHASES[poll.phase] || { label: 'Closed', tone: 'muted' as const };
+    const extendable = open && !poll.calendar_event_id && canExtendClose;
+    return (
+      <>
+        {loadFailed ? <Notice text="Couldn't refresh this poll." actionLabel="Try again" onAction={() => void refresh()} palette={palette} /> : null}
+        <View style={styles.titleBlock}>
+          <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{poll.title || 'Untitled poll'}</Text>
+          <Badge label={phase.label} tone={phase.tone} palette={palette} />
+        </View>
+
+        {renderConsensus()}
+
+        <View style={kitStyles.section}>
+          <SectionHeader label={open ? 'Choose a time' : 'Times'} palette={palette} />
+          {visibleOptions.length > 0 ? (
+            <Card palette={palette}>
+              {visibleOptions.map((o: any, index: number) => {
+                const avail = availabilityByOptionId.get(o.id);
+                const when = formatLocal(o.start_time, omitYear);
+                return (
+                  <ListRow
+                    key={o.id}
+                    first={index === 0}
+                    title={when}
+                    detail={avail ? `${formatAvailabilityLabel(avail)} available` : `${o.yes_count} available`}
+                    busy={confirmingId === o.id}
+                    trailing={open ? (
+                      <TextAction label="Schedule" disabled={busy} onPress={() => confirm(o.id)} palette={palette} />
+                    ) : poll.winning_option_id === o.id ? (
+                      <Badge label="Selected" tone="success" palette={palette} />
+                    ) : null}
+                    palette={palette}
+                  />
+                );
+              })}
+            </Card>
+          ) : <Text style={[kitStyles.note, { color: palette.muted }]}>All of the suggested times have passed.</Text>}
+          <Text style={[kitStyles.note, styles.zone, { color: palette.muted }]}>Times are in {getDeviceIanaTimezone().replace(/_/g, ' ')}</Text>
+        </View>
+
+        <View style={kitStyles.section}>
+          <SectionHeader label="Responses" count={(poll.ballots || []).length} palette={palette} />
+          <MeetingPollResultsViews
+            options={poll.options || []}
+            ballots={poll.ballots || []}
+            inviteeCount={invitees.length}
+            omitYear={omitYear}
+            status={poll.status}
+            winningOptionId={poll.winning_option_id}
+            palette={palette}
+            formatAnswer={formatAnswer}
+            renderBallotActions={(b) =>
+              open && poll.consensus?.actions?.can_individual_reconsider && b.invitee_id ? (
+                <TextAction
+                  label="Ask to reconsider"
                   disabled={busy}
-                  onPress={() => {
-                    Alert.alert(
-                      'Ask to reconsider',
-                      `Email ${poll.consensus.bulk_recipient_count} voter(s)?`,
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Send',
-                          onPress: async () => {
-                            setBusy(true);
-                            try {
-                              const data = await meetingPollBulkReconsider(pollId, false);
-                              setPoll(data.poll);
-                            } catch (e: any) {
-                              if (e?.response?.status === 409) {
-                                Alert.alert('Already sent', e?.response?.data?.error || 'Send again?', [
-                                  { text: 'Cancel', style: 'cancel' },
-                                  {
-                                    text: 'Send again',
-                                    onPress: async () => {
-                                      try {
-                                        const data = await meetingPollBulkReconsider(pollId, true);
-                                        setPoll(data.poll);
-                                      } catch (err: any) {
-                                        Alert.alert('Meeting poll', err?.response?.data?.error || 'Failed');
-                                      }
-                                    },
-                                  },
-                                ]);
-                              } else {
-                                Alert.alert('Meeting poll', e?.response?.data?.error || 'Failed');
-                              }
-                            } finally {
-                              setBusy(false);
-                            }
-                          },
-                        },
-                      ],
-                    );
-                  }}
-                >
-                  <Text style={styles.btnText}>
-                    Ask {poll.consensus.bulk_recipient_count} to reconsider
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ) : null}
-
-          {poll.status === 'open' && poll.consensus?.state === 'no_qualify' ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>No strong meeting time found</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6 }}>
-                None reached half of invitees. Confirm manually, extend, or ask someone individually.
-              </Text>
-            </View>
-          ) : null}
-
-          {poll.status === 'open' && poll.consensus?.state === 'multi_unanimous' ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600' }}>Multiple times work for everyone</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6 }}>
-                Pick one below to confirm.
-              </Text>
-            </View>
-          ) : null}
-
-          {poll.status === 'open' && !poll.calendar_event_id && canExtendClose ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>
-                {poll.phase === 'voting_open' ? 'Extend the closing time' : 'Voting is closed'}
-              </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
-                {poll.phase === 'voting_open'
-                  ? 'Move the closing time later, before the last meeting time. Votes already cast stay.'
-                  : 'Choose a later closing time before the last meeting time so someone who missed it can still vote. Votes already cast stay.'}
-              </Text>
-              <TouchableOpacity
-                style={[styles.secondaryBtn, { borderColor: colors.border, marginBottom: 10 }]}
-                onPress={openExtendPicker}
-                disabled={busy}
-              >
-                <Text style={{ color: colors.text, textAlign: 'center' }}>
-                  {extendAt ? formatLocal(extendAt.toISOString(), omitYear) : 'Choose a closing time'}
-                </Text>
-              </TouchableOpacity>
-              {pickingExtend && Platform.OS === 'ios' ? (
-                <DateTimePicker
-                  value={extendAt || new Date(Date.now() + 24 * 60 * 60 * 1000)}
-                  mode="datetime"
-                  display="spinner"
-                  minimumDate={extendFloor}
-                  maximumDate={extendCeiling || undefined}
-                  onChange={(_event, date) => {
-                    if (date) setExtendAt(date);
-                  }}
+                  onPress={() => askToReconsider(
+                    `This emails ${b.normalized_voter_email || b.voter_name}.`,
+                    (again) => meetingPollIndividualReconsider(pollId, Number(b.invitee_id), again),
+                  )}
+                  palette={palette}
                 />
-              ) : null}
-              <TouchableOpacity
-                style={[styles.btn, { backgroundColor: colors.primary }]}
-                onPress={() => void saveExtend()}
-                disabled={
-                  busy ||
-                  !extendAt ||
-                  !extendCeiling ||
-                  extendAt.getTime() < extendFloor.getTime() ||
-                  extendAt.getTime() > extendCeiling.getTime()
-                }
-              >
-                <Text style={styles.btnText}>Extend voting</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
+              ) : null
+            }
+          />
+        </View>
 
-          {poll.phase === 'voting_open' ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>Share link</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
-                {poll.share_url || 'No recoverable link — rotate to create one.'}
-              </Text>
-              <View style={styles.row}>
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, { borderColor: colors.border, flex: 1 }]}
-                  onPress={copyShare}
-                  disabled={busy}
-                >
-                  <Text style={{ color: colors.text, textAlign: 'center' }}>Copy</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, { borderColor: colors.border, flex: 1 }]}
-                  onPress={rotateShare}
-                  disabled={busy}
-                >
-                  <Text style={{ color: colors.text, textAlign: 'center' }}>Rotate</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
-
-          {visibleOptions.map((o: any) => {
-            const avail = availabilityByOptionId.get(o.id);
-            const availLabel = avail
-              ? formatAvailabilityLabel(avail)
-              : `${o.yes_count} available`;
-            return (
-            <View key={o.id} style={[styles.card, { borderColor: colors.border }]}>
-              <View style={styles.timeRow}>
-                <Text style={[styles.timeCopy, { color: colors.text }]}>
-                  {formatLocal(o.start_time, omitYear)}
-                </Text>
-                {poll.status === 'open' ? (
-                  <TouchableOpacity
-                    style={[styles.confirmBtn, { backgroundColor: colors.primary }]}
-                    onPress={() => confirm(o.id)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Confirm ${formatLocal(o.start_time, omitYear)}`}
-                  >
-                    <Text style={styles.btnText}>Confirm</Text>
-                  </TouchableOpacity>
-                ) : poll.winning_option_id === o.id ? (
-                  <Text style={{ color: '#15803D', fontWeight: '600' }}>Selected</Text>
-                ) : null}
-              </View>
-              <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
-                {availLabel}
-              </Text>
-            </View>
-            );
-          })}
-
-          {(poll.invitees || []).length > 0 ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 8 }}>Invitees</Text>
-              {(poll.invitees || []).map((email: string) => (
-                <View key={email} style={styles.row}>
-                  <Text style={{ color: colors.text, flex: 1 }}>{email}</Text>
-                  {poll.phase === 'voting_open' ? (
-                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-                      <TouchableOpacity
-                        disabled={busy}
-                        onPress={async () => {
-                          setBusy(true);
-                          try {
-                            await meetingPollResendInvitees(pollId, [email]);
-                            Alert.alert('Meeting poll', `Invite resent to ${email}`);
-                          } catch (e: any) {
-                            Alert.alert('Meeting poll', e?.response?.data?.error || 'Resend failed');
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        <Text style={{ color: colors.primary }}>Resend</Text>
-                      </TouchableOpacity>
-                      {(poll.ballots || []).length === 0 ? (
-                        <TouchableOpacity
-                          disabled={busy}
-                          onPress={() => {
-                            Alert.alert('Remove invitee', `${email} will lose access.`, [
-                              { text: 'Cancel', style: 'cancel' },
-                              {
-                                text: 'Remove',
-                                style: 'destructive',
-                                onPress: async () => {
-                                  setBusy(true);
-                                  try {
-                                    const data = await meetingPollRemoveInvitees(pollId, [email]);
-                                    setPoll(data.poll);
-                                  } catch (e: any) {
-                                    Alert.alert('Meeting poll', e?.response?.data?.error || 'Remove failed');
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                },
-                              },
-                            ]);
-                          }}
-                        >
-                          <Text style={{ color: '#B91C1C' }}>Remove</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          {poll.phase === 'voting_open' ? (
-            <View style={[styles.card, { borderColor: colors.border }]}>
-              <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 8 }}>Add invitees</Text>
-              <TextInput
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-                value={inviteInput}
-                onChangeText={setInviteInput}
-                placeholder="a@x.com, b@y.com"
-                placeholderTextColor={colors.textSecondary}
-                autoCapitalize="none"
-              />
-              <TouchableOpacity
-                style={[styles.btn, { backgroundColor: colors.primary, marginTop: 10 }]}
-                onPress={invite}
-                disabled={busy}
-              >
-                <Text style={styles.btnText}>Invite</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          <View style={{ marginTop: 8 }}>
-            <Text style={{ color: colors.textSecondary, marginBottom: 4, fontWeight: '600' }}>
-              Results
-            </Text>
-            <Text style={{ color: colors.textSecondary, marginBottom: 10, fontSize: 12 }}>
-              Chart ranks times by yes votes. Matrix shows agreements and conflicts.
-            </Text>
-            <MeetingPollResultsViews
-              options={poll.options || []}
-              ballots={poll.ballots || []}
-              inviteeCount={(poll.invitees || []).length}
-              omitYear={omitYear}
-              status={poll.status}
-              winningOptionId={poll.winning_option_id}
-              colors={colors}
-              formatAnswer={formatAnswer}
-              renderBallotActions={(b) =>
-                poll.status === 'open' &&
-                poll.consensus?.actions?.can_individual_reconsider &&
-                b.invitee_id ? (
-                  <TouchableOpacity
-                    style={{ marginTop: 8 }}
+        {votingOpen || invitees.length > 0 ? (
+          <View style={kitStyles.section}>
+            <SectionHeader label="Invited" count={invitees.length} palette={palette}>
+              {votingOpen ? <TextAction label="Invite" disabled={busy} onPress={() => setInviteOpen(true)} palette={palette} /> : null}
+            </SectionHeader>
+            {invitees.length > 0 ? (
+              <Card palette={palette}>
+                {invitees.map((email, index) => (
+                  <ListRow
+                    key={email}
+                    first={index === 0}
+                    title={email}
                     disabled={busy}
-                    onPress={() => {
-                      Alert.alert(
-                        'Ask to reconsider',
-                        `Email ${b.normalized_voter_email}?`,
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Send',
-                            onPress: async () => {
-                              setBusy(true);
-                              try {
-                                const data = await meetingPollIndividualReconsider(
-                                  pollId,
-                                  Number(b.invitee_id),
-                                  false,
-                                );
-                                setPoll(data.poll);
-                              } catch (e: any) {
-                                if (e?.response?.status === 409) {
-                                  Alert.alert(
-                                    'Already asked',
-                                    e?.response?.data?.error || 'Send again?',
-                                    [
-                                      { text: 'Cancel', style: 'cancel' },
-                                      {
-                                        text: 'Send again',
-                                        onPress: async () => {
-                                          try {
-                                            const again = await meetingPollIndividualReconsider(
-                                              pollId,
-                                              Number(b.invitee_id),
-                                              true,
-                                            );
-                                            setPoll(again.poll);
-                                          } catch (err: any) {
-                                            Alert.alert(
-                                              'Meeting poll',
-                                              err?.response?.data?.error || 'Failed',
-                                            );
-                                          }
-                                        },
-                                      },
-                                    ],
-                                  );
-                                } else {
-                                  Alert.alert(
-                                    'Meeting poll',
-                                    e?.response?.data?.error || 'Failed',
-                                  );
-                                }
-                              } finally {
-                                setBusy(false);
-                              }
-                            },
-                          },
-                        ],
-                      );
-                    }}
-                  >
-                    <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
-                      Ask to reconsider
-                    </Text>
-                  </TouchableOpacity>
-                ) : null
-              }
-            />
+                    onPress={votingOpen ? () => setInviteeMenu(email) : undefined}
+                    trailing={votingOpen ? <Ionicons name="ellipsis-horizontal" size={18} color={palette.muted} /> : null}
+                    palette={palette}
+                  />
+                ))}
+              </Card>
+            ) : <Text style={[kitStyles.note, { color: palette.muted }]}>No one has been invited by email. Anyone with the share link can vote.</Text>}
           </View>
+        ) : null}
 
-          {poll.status === 'open' ? (
-            <TouchableOpacity onPress={cancel} style={{ marginTop: 16 }}>
-              <Text style={{ color: '#B91C1C', textAlign: 'center' }}>Cancel poll</Text>
-            </TouchableOpacity>
-          ) : null}
-        </ScrollView>
-      )}
-    </View>
+        <View style={kitStyles.section}>
+          <SectionHeader label="Poll settings" palette={palette} />
+          <Card palette={palette}>
+            <DetailRow
+              first
+              icon="time-outline"
+              label={votingOpen ? 'Closes' : 'Closed'}
+              value={poll.closes_at ? formatLocal(poll.closes_at, omitYear) : 'No closing time'}
+              editable={extendable && !busy}
+              onPress={() => setExtendOpen(true)}
+              palette={palette}
+            />
+            <DetailRow
+              icon="videocam-outline"
+              label="Meeting link"
+              value={poll.add_reach_link ? 'Reach, added once scheduled' : poll.custom_meeting_url || 'None'}
+              editable={false}
+              onPress={() => undefined}
+              palette={palette}
+            />
+            {votingOpen && poll.share_url ? (
+              <>
+                <ListRow icon="copy-outline" title="Copy share link" disabled={busy} onPress={() => void copyShare()} palette={palette} />
+                <ListRow icon="refresh-outline" title="Replace share link" disabled={busy} onPress={replaceShareLink} palette={palette} />
+              </>
+            ) : null}
+            {votingOpen && !poll.share_url ? (
+              <ListRow icon="link-outline" title="Create share link" disabled={busy} onPress={() => void createShareLink()} palette={palette} />
+            ) : null}
+          </Card>
+        </View>
+
+        {open ? (
+          <Card palette={palette}>
+            <ListRow first icon="close-circle-outline" title="Cancel poll" color={palette.danger} disabled={busy} onPress={cancel} palette={palette} />
+          </Card>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} style={[kitStyles.flex, { backgroundColor: palette.screen }]}>
+      <View style={kitStyles.header}>
+        <AppBackButton />
+        <AppHeaderTitle>Meeting poll</AppHeaderTitle>
+      </View>
+      <ScrollView
+        style={kitStyles.flex}
+        contentContainerStyle={[kitStyles.content, { paddingBottom: insets.bottom + 24 }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[palette.fill]} />}
+      >
+        {poll ? renderPoll() : loading ? (
+          <ActivityIndicator style={kitStyles.loading} color={palette.accent} />
+        ) : (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="This poll didn't load"
+            body="Check your connection and try again."
+            actionLabel="Try again"
+            onAction={() => { setLoading(true); void load(); }}
+            palette={palette}
+          />
+        )}
+      </ScrollView>
+
+      <Sheet
+        visible={inviteOpen}
+        title="Invite people"
+        onClose={() => setInviteOpen(false)}
+        footer={<PrimaryButton label="Send invites" busy={busy} disabled={!inviteInput.trim()} onPress={invite} palette={palette} />}
+        palette={palette}
+      >
+        <TextInput
+          style={[fieldStyle(palette), styles.inviteField]}
+          value={inviteInput}
+          onChangeText={setInviteInput}
+          placeholder="name@example.com"
+          placeholderTextColor={palette.muted}
+          accessibilityLabel="Email addresses"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          multiline
+        />
+        <Text style={[kitStyles.help, { color: palette.muted }]}>Separate addresses with a space or comma.</Text>
+      </Sheet>
+
+      <Sheet visible={inviteeMenu !== null} title={inviteeMenu || ''} onClose={() => setInviteeMenu(null)} palette={palette}>
+        {inviteeMenu ? (
+          <>
+            <SheetAction icon="mail-outline" label="Send invite again" onPress={() => resendInvite(inviteeMenu)} palette={palette} />
+            {(poll?.ballots || []).length === 0 ? (
+              <SheetAction icon="person-remove-outline" label="Remove" color={palette.danger} onPress={() => removeInvitee(inviteeMenu)} palette={palette} />
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
+
+      <Sheet
+        visible={extendOpen}
+        title={poll?.phase === 'voting_open' ? 'Extend voting' : 'Reopen voting'}
+        onClose={() => setExtendOpen(false)}
+        footer={<PrimaryButton label="Save" busy={busy} disabled={extendInvalid} onPress={saveExtend} palette={palette} />}
+        palette={palette}
+      >
+        <Text style={[styles.sheetText, { color: palette.muted }]}>
+          Choose a later closing time, before the last suggested meeting time. Votes already cast are kept.
+        </Text>
+        {Platform.OS === 'ios' ? (
+          <DateTimePicker
+            value={extendAt || new Date(Date.now() + 24 * 60 * 60 * 1000)}
+            mode="datetime"
+            display="spinner"
+            themeVariant={palette.isDark ? 'dark' : 'light'}
+            minimumDate={extendFloor}
+            maximumDate={extendCeiling || undefined}
+            onChange={(_event, date) => { if (date) setExtendAt(date); }}
+          />
+        ) : (
+          <SheetAction
+            icon="calendar-outline"
+            label={extendAt ? formatLocal(extendAt.toISOString(), omitYear) : 'Choose a closing time'}
+            detail="Tap to change"
+            onPress={pickExtendOnAndroid}
+            palette={palette}
+          />
+        )}
+        {extendInvalid ? (
+          <Text style={[kitStyles.help, { color: palette.muted }]}>Pick a time later than the current closing time to save.</Text>
+        ) : null}
+      </Sheet>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  title: { fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center', marginHorizontal: 8 },
-  card: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-  },
-  btn: {
-    marginTop: 10,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  btnText: { color: '#fff', fontWeight: '700' },
-  secondaryBtn: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 10,
-  },
-  row: { flexDirection: 'row', gap: 10 },
-  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  timeCopy: { flex: 1, fontWeight: '600' },
-  confirmBtn: {
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-  },
+  titleBlock: { gap: 8, marginBottom: 20, paddingHorizontal: 4 },
+  title: { fontSize: 22, lineHeight: 28, fontWeight: '700' },
+  zone: { marginTop: 8 },
+  inviteField: { marginTop: 8 },
+  sheetText: { fontSize: 14, lineHeight: 20, marginBottom: 8 },
 });

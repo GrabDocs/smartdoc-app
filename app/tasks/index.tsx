@@ -16,7 +16,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
-import { Card, EmptyState, SectionHeader, TASK_ACCENT, useTaskPalette, type TaskPalette } from '../../components/tasks/taskUi';
+import TaskCalendar from '../../components/tasks/TaskCalendar';
+import TaskRow from '../../components/tasks/TaskRow';
+import { Card, EmptyState, Notice, SectionHeader, TASK_ACCENT, useTaskPalette } from '../../components/tasks/taskUi';
 import {
   chooseConditionClient,
   confirmCondition,
@@ -24,9 +26,6 @@ import {
   getTaskQueues,
   listBoards,
   loadPreferredTaskTimezone,
-  localDayKeyFromIso,
-  originChipLabel,
-  pickerDateFromIso,
   preferredTaskTimezone,
   queryTasks,
   taskIsDone,
@@ -36,7 +35,7 @@ import {
   type TaskCondition,
 } from '../../services/tasksApi';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
-import { bucketTasks, dayKey, monthGrid, shortDueLabel } from '../../utils/taskSchedule';
+import { bucketTasks } from '../../utils/taskSchedule';
 
 type Tab = 'list' | 'calendar' | 'boards';
 
@@ -45,78 +44,6 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'calendar', label: 'Calendar' },
   { key: 'boards', label: 'Boards' },
 ];
-
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-function TaskRow({
-  task,
-  first,
-  busy,
-  timeZone,
-  palette,
-  onOpen,
-  onToggle,
-}: {
-  task: Task;
-  first: boolean;
-  busy: boolean;
-  timeZone: string;
-  palette: TaskPalette;
-  onOpen: () => void;
-  onToggle: () => void;
-}) {
-  const done = taskIsDone(task);
-  const due = shortDueLabel(task.due_at, timeZone);
-  const context = [task.client?.display_name, task.board?.name, originChipLabel(task.origin_type || task.source_type)]
-    .filter(Boolean)
-    .join(' · ');
-  const urgent = task.priority === 'urgent';
-  const flagged = urgent || task.priority === 'high';
-
-  return (
-    <View style={[styles.row, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border }]}>
-      <TouchableOpacity
-        onPress={onToggle}
-        disabled={busy}
-        style={styles.check}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: done, busy }}
-        accessibilityLabel={`${done ? 'Reopen' : 'Complete'} ${task.title}`}
-      >
-        {busy ? (
-          <ActivityIndicator size="small" color={palette.accent} />
-        ) : (
-          <Ionicons name={done ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={done ? palette.accent : palette.muted} />
-        )}
-      </TouchableOpacity>
-      <TouchableOpacity onPress={onOpen} style={styles.rowBody} accessibilityRole="button">
-        <View style={styles.titleLine}>
-          <Text
-            numberOfLines={2}
-            style={[styles.rowTitle, { color: done ? palette.muted : palette.text }, done && styles.struck]}
-          >
-            {task.title}
-          </Text>
-          {flagged ? (
-            <View style={styles.priority}>
-              <Ionicons name="flag" size={12} color={urgent ? palette.danger : palette.warning} />
-              <Text style={[styles.priorityText, { color: urgent ? palette.danger : palette.warning }]}>
-                {urgent ? 'Urgent' : 'High'}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        {due ? (
-          <Text style={[styles.meta, { color: task.is_overdue ? palette.danger : palette.muted }]}>{due}</Text>
-        ) : null}
-        {context ? <Text numberOfLines={1} style={[styles.meta, { color: palette.muted }]}>{context}</Text> : null}
-        {task.waiting_on_client ? (
-          <Text style={[styles.meta, { color: palette.warning }]}>Waiting on client</Text>
-        ) : null}
-      </TouchableOpacity>
-    </View>
-  );
-}
 
 export default function TasksScreen() {
   const router = useRouter();
@@ -135,8 +62,6 @@ export default function TasksScreen() {
   const [newBoardName, setNewBoardName] = useState('');
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [timeZone, setTimeZone] = useState(() => preferredTaskTimezone());
-  const [month, setMonth] = useState(() => new Date());
-  const [selectedDay, setSelectedDay] = useState<Date | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -166,18 +91,6 @@ export default function TasksScreen() {
   };
 
   const buckets = useMemo(() => bucketTasks(tasks, timeZone), [tasks, timeZone]);
-  const tasksByDay = useMemo(() => {
-    const map = new Map<string, Task[]>();
-    for (const task of tasks) {
-      const key = localDayKeyFromIso(task.due_at, timeZone);
-      if (key) map.set(key, [...(map.get(key) || []), task]);
-    }
-    return map;
-  }, [tasks, timeZone]);
-
-  const today = pickerDateFromIso(null, timeZone);
-  const activeDay = selectedDay ?? today;
-  const activeTasks = tasksByDay.get(dayKey(activeDay)) || [];
   const reviewCount = clientChoice.length + confirmQueue.length;
 
   const openTask = (taskId: number) => router.push(`/tasks/${taskId}` as any);
@@ -227,13 +140,6 @@ export default function TasksScreen() {
     } finally {
       setCreatingBoard(false);
     }
-  };
-
-  const changeMonth = (delta: number) => {
-    const next = new Date(month.getFullYear(), month.getMonth() + delta, 1);
-    setMonth(next);
-    const isCurrent = next.getFullYear() === today.getFullYear() && next.getMonth() === today.getMonth();
-    setSelectedDay(isCurrent ? null : next);
   };
 
   const renderTasks = (items: Task[]) => (
@@ -335,73 +241,6 @@ export default function TasksScreen() {
     </>
   );
 
-  const renderCalendar = () => (
-    <>
-      <View style={styles.section}>
-        <Card palette={palette}>
-          <View style={styles.monthBar}>
-            <TouchableOpacity onPress={() => changeMonth(-1)} style={styles.monthButton} accessibilityRole="button" accessibilityLabel="Previous month">
-              <Ionicons name="chevron-back" size={20} color={palette.text} />
-            </TouchableOpacity>
-            <Text style={[styles.monthTitle, { color: palette.text }]}>
-              {month.toLocaleString(undefined, { month: 'long', year: 'numeric' })}
-            </Text>
-            <TouchableOpacity onPress={() => changeMonth(1)} style={styles.monthButton} accessibilityRole="button" accessibilityLabel="Next month">
-              <Ionicons name="chevron-forward" size={20} color={palette.text} />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.grid}>
-            {WEEKDAYS.map((label, index) => (
-              <Text key={index} style={[styles.weekday, { color: palette.muted }]}>{label}</Text>
-            ))}
-            {monthGrid(month).map((day) => {
-              const key = dayKey(day);
-              const count = tasksByDay.get(key)?.length || 0;
-              const selected = key === dayKey(activeDay);
-              const isToday = key === dayKey(today);
-              const inMonth = day.getMonth() === month.getMonth();
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setSelectedDay(day)}
-                  style={styles.dayCell}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`${day.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}, ${count} ${count === 1 ? 'task' : 'tasks'}`}
-                >
-                  <View style={[styles.dayCircle, selected && { backgroundColor: TASK_ACCENT }]}>
-                    <Text
-                      maxFontSizeMultiplier={1.3}
-                      style={[
-                        styles.dayText,
-                        { color: selected ? '#FFFFFF' : isToday ? palette.accent : palette.text },
-                        (isToday || selected) && styles.dayTextStrong,
-                        !inMonth && !selected && styles.outsideMonth,
-                      ]}
-                    >
-                      {day.getDate()}
-                    </Text>
-                  </View>
-                  <View style={[styles.dayDot, count > 0 && { backgroundColor: palette.accent }]} />
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </Card>
-      </View>
-      <View style={styles.section}>
-        <SectionHeader
-          label={activeDay.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
-          count={activeTasks.length || undefined}
-          palette={palette}
-        />
-        {activeTasks.length > 0 ? renderTasks(activeTasks) : (
-          <Text style={[styles.dayEmpty, { color: palette.muted }]}>Nothing due this day.</Text>
-        )}
-      </View>
-    </>
-  );
-
   const renderBoards = () => (
     <>
       <View style={[styles.newBoard, { backgroundColor: palette.card, borderColor: palette.border }]}>
@@ -471,7 +310,7 @@ export default function TasksScreen() {
       );
     }
     if (!loaded) return <ActivityIndicator style={styles.loading} color={palette.accent} />;
-    if (tab === 'calendar') return renderCalendar();
+    if (tab === 'calendar') return <TaskCalendar tasks={tasks} timeZone={timeZone} palette={palette} renderTasks={renderTasks} />;
     if (tab === 'boards') return renderBoards();
     return renderList();
   };
@@ -512,6 +351,9 @@ export default function TasksScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={palette.accent} colors={[TASK_ACCENT]} />}
         contentContainerStyle={[styles.content, { paddingBottom: persistentBottomNavContentPad(insets.bottom) }]}
       >
+        {loaded && loadFailed ? (
+          <Notice text="Couldn't refresh your tasks." actionLabel="Try again" onAction={() => void refresh()} palette={palette} />
+        ) : null}
         {renderContent()}
       </ScrollView>
     </SafeAreaView>
@@ -529,34 +371,14 @@ const styles = StyleSheet.create({
 
   section: { marginBottom: 24 },
 
-  row: { flexDirection: 'row', alignItems: 'flex-start' },
-  check: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  rowBody: { flex: 1, minWidth: 0, paddingVertical: 13, paddingRight: 14 },
-  titleLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   rowTitle: { flexShrink: 1, flexGrow: 1, fontSize: 16, lineHeight: 21, fontWeight: '500' },
-  struck: { textDecorationLine: 'line-through' },
   meta: { fontSize: 13, lineHeight: 18, marginTop: 2 },
-  priority: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 2 },
-  priorityText: { fontSize: 12, fontWeight: '600' },
 
   reviewItem: { padding: 14 },
   reviewConfirm: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   outlineButton: { minHeight: 40, maxWidth: '100%', justifyContent: 'center', borderWidth: 1, borderRadius: 8, paddingHorizontal: 14 },
   outlineButtonText: { fontSize: 14, fontWeight: '600' },
-
-  monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 4 },
-  monthButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  monthTitle: { fontSize: 16, fontWeight: '600' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, paddingBottom: 8 },
-  weekday: { width: '14.28%', textAlign: 'center', fontSize: 12, fontWeight: '500', paddingVertical: 6 },
-  dayCell: { width: '14.28%', height: 48, alignItems: 'center', justifyContent: 'center' },
-  dayCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  dayText: { fontSize: 15 },
-  dayTextStrong: { fontWeight: '700' },
-  outsideMonth: { opacity: 0.35 },
-  dayDot: { width: 5, height: 5, borderRadius: 3, marginTop: 3 },
-  dayEmpty: { fontSize: 14, paddingHorizontal: 4 },
 
   newBoard: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, marginBottom: 16 },
   newBoardInput: { flex: 1, minHeight: 48, fontSize: 16, paddingHorizontal: 14, paddingVertical: 10 },

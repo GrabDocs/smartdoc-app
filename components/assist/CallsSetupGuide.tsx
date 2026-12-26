@@ -1,144 +1,114 @@
 import * as Clipboard from 'expo-clipboard';
 import React, { useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Card, ListRow, Notice, SectionHeader, Segmented, useScreenPalette } from '../ui/screenKit';
 
 type ForwardClient = 'iphone' | 'android' | 'carrier';
 
-const FORWARD_STEPS: Record<ForwardClient, { title: string; steps: (capture: string) => string[] }> = {
-  iphone: {
-    title: 'iPhone',
-    steps: (capture) => [
-      'Open Settings → Phone → Call Forwarding.',
-      'Turn Call Forwarding on.',
-      `Enter ${capture} as the forward-to number.`,
-      'Save. New calls to your personal number go to GrabDocs, then ring your eSIM.',
-    ],
-  },
-  android: {
-    title: 'Android',
-    steps: (capture) => [
-      'Open the Phone app → ⋮ → Settings → Calling accounts / Calls → Call forwarding.',
-      'Choose Always forward (or your carrier’s unconditional forwarding).',
-      `Enter ${capture}.`,
-      'Confirm. Test by calling your personal number from another phone.',
-    ],
-  },
-  carrier: {
-    title: 'Carrier',
-    steps: (capture) => [
-      'Open your carrier app or account site (AT&T, T-Mobile, Verizon, etc.).',
-      'Find Call Forwarding for your personal line.',
-      `Set always forward to ${capture}.`,
-      'Save. Keep 911 on your normal dialer — Assist is not an emergency service.',
-    ],
-  },
+const CLIENTS: { key: ForwardClient; label: string }[] = [
+  { key: 'iphone', label: 'iPhone' },
+  { key: 'android', label: 'Android' },
+  { key: 'carrier', label: 'Carrier' },
+];
+
+const FORWARD_STEPS: Record<ForwardClient, (capture: string) => string[]> = {
+  iphone: (capture) => [
+    'Open Settings → Phone → Call Forwarding.',
+    'Turn Call Forwarding on.',
+    `Enter ${capture} as the forward-to number.`,
+    'Save. New calls to your personal number go to GrabDocs, then ring your eSIM.',
+  ],
+  android: (capture) => [
+    'Open the Phone app → ⋮ → Settings → Calling accounts / Calls → Call forwarding.',
+    'Choose Always forward (or your carrier’s unconditional forwarding).',
+    `Enter ${capture}.`,
+    'Confirm. Test by calling your personal number from another phone.',
+  ],
+  carrier: (capture) => [
+    'Open your carrier app or account site (AT&T, T-Mobile, Verizon, etc.).',
+    'Find Call Forwarding for your personal line.',
+    `Set always forward to ${capture}.`,
+    'Save. Keep 911 on your normal dialer. Assist is not an emergency service.',
+  ],
 };
 
+const RING_STEPS = [
+  'Assist rings your account’s verified phone.',
+  'If that line is an eSIM, check that it rings when dialed.',
+  'To change the number, go to Settings → Profile → Phone.',
+  'Then come back here to finish forwarding.',
+];
+
 export default function CallsSetupGuide({ captureNumber }: { captureNumber: string | null }) {
+  const palette = useScreenPalette();
   const [client, setClient] = useState<ForwardClient>('iphone');
 
   if (!captureNumber) {
     return (
-      <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}>
-        <Text style={{ color: '#92400E', fontSize: 13 }}>
-          Choose your included GrabDocs capture number in Assist settings. After that, this section shows
-          the number to forward to and eSIM setup steps.
-        </Text>
-      </View>
+      <Notice
+        text="Choose a GrabDocs number first"
+        detail="Pick your included number in Assist settings. The forwarding steps show up here after that."
+        palette={palette}
+      />
     );
   }
 
-  const guide = FORWARD_STEPS[client];
+  const renderSteps = (steps: string[]) => (
+    <View style={styles.steps}>
+      {steps.map((step, i) => (
+        <View key={step} style={styles.step}>
+          <Text style={[styles.text, { color: palette.muted }]}>{i + 1}.</Text>
+          <Text style={[styles.text, styles.stepText, { color: palette.text }]}>{step}</Text>
+        </View>
+      ))}
+    </View>
+  );
 
   return (
-    <View style={{ gap: 10 }}>
-      <View style={[styles.card, { backgroundColor: '#F0F9FF', borderColor: '#BAE6FD' }]}>
-        <Text style={{ color: '#0C4A6E', fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
-          Your GrabDocs capture number
+    <View style={styles.root}>
+      <View>
+        <Card palette={palette}>
+          <ListRow
+            first
+            icon="copy-outline"
+            title={captureNumber}
+            detail="Your GrabDocs number. Tap to copy."
+            onPress={async () => {
+              await Clipboard.setStringAsync(captureNumber);
+              Alert.alert('Copied', captureNumber);
+            }}
+            trailing={null}
+            palette={palette}
+          />
+        </Card>
+        <Text style={[styles.text, styles.note, { color: palette.muted }]}>
+          Forward your personal number to this one. Don&apos;t use it as the phone Assist rings.
         </Text>
-        <Text style={{ color: '#082F49', fontFamily: 'monospace', fontSize: 18, fontWeight: '700' }}>
-          {captureNumber}
-        </Text>
-        <Text style={{ color: '#075985', fontSize: 12, marginTop: 8 }}>
-          Forward your personal number to this address. Do not enter this as your eSIM ring number.
-        </Text>
-        <TouchableOpacity
-          style={[styles.btn, { marginTop: 10, marginBottom: 0 }]}
-          onPress={async () => {
-            await Clipboard.setStringAsync(captureNumber);
-            Alert.alert('Copied', captureNumber);
-          }}
-        >
-          <Text style={{ color: '#fff', fontWeight: '700' }}>Copy number</Text>
-        </TouchableOpacity>
       </View>
 
-      <View style={[styles.card, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
-        <Text style={{ color: '#1E3A8A', fontWeight: '700', fontSize: 13, marginBottom: 6 }}>
-          Ring number = verified phone
-        </Text>
-        {[
-          'Assist rings your account verified phone (managed in Settings).',
-          'If you use an eSIM as that line, confirm it rings when dialed.',
-          'Change the number only in Settings → Profile → Phone.',
-          'Then return here to finish forwarding and Save Calls setup.',
-        ].map((step, i) => (
-          <Text key={i} style={{ color: '#1E40AF', fontSize: 12, marginBottom: 4 }}>
-            {i + 1}. {step}
-          </Text>
-        ))}
+      <View>
+        <SectionHeader label="Forward your calls" palette={palette} />
+        <Segmented options={CLIENTS} value={client} onChange={setClient} palette={palette} />
+        {renderSteps(FORWARD_STEPS[client](captureNumber))}
       </View>
 
-      <View style={[styles.card, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
-        <Text style={{ color: '#1E3A8A', fontWeight: '700', fontSize: 13, marginBottom: 8 }}>
-          Forward your personal number — {guide.title}
-        </Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-          {(['iphone', 'android', 'carrier'] as const).map((c) => {
-            const on = client === c;
-            return (
-              <TouchableOpacity
-                key={c}
-                onPress={() => setClient(c)}
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: on ? '#2563EB' : '#DBEAFE',
-                }}
-              >
-                <Text style={{ color: on ? '#fff' : '#1D4ED8', fontSize: 12, fontWeight: '600' }}>
-                  {c === 'iphone' ? 'iPhone' : c === 'android' ? 'Android' : 'Carrier'}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        {guide.steps(captureNumber).map((step, i) => (
-          <Text key={i} style={{ color: '#1E40AF', fontSize: 12, marginBottom: 4 }}>
-            {i + 1}. {step}
-          </Text>
-        ))}
-        <Text style={{ color: '#1D4ED8', fontSize: 12, marginTop: 8 }}>
-          Callers hear: “This call may be recorded by GrabDocs Assist for the account holder.” Hang up
-          to decline.
-        </Text>
+      <View>
+        <SectionHeader label="The phone Assist rings" palette={palette} />
+        {renderSteps(RING_STEPS)}
       </View>
+
+      <Text style={[styles.text, { color: palette.muted }]}>
+        Callers hear: “This call may be recorded by GrabDocs Assist for the account holder.” They can hang up to decline.
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  btn: {
-    backgroundColor: '#0284C7',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  card: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-  },
+  root: { gap: 24, paddingTop: 8 },
+  text: { fontSize: 14, lineHeight: 20 },
+  note: { marginTop: 8 },
+  steps: { gap: 8, marginTop: 8, paddingHorizontal: 4 },
+  step: { flexDirection: 'row', gap: 8 },
+  stepText: { flex: 1 },
 });

@@ -1,11 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,8 +15,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import ConditionForm, { conditionKindLabel } from '../../components/tasks/ConditionForm';
+import { ClientOptions, DueRow } from '../../components/tasks/taskPickers';
 import {
   Card,
+  DetailRow,
   EmptyState,
   PrimaryButton,
   SectionHeader,
@@ -26,10 +26,8 @@ import {
   TaskSheet,
   TextAction,
   useTaskPalette,
-  type TaskPalette,
 } from '../../components/tasks/taskUi';
 import UserAvatar from '../../components/UserAvatar';
-import { listClients, type Client } from '../../services/clientsApi';
 import {
   addComment,
   addCondition,
@@ -37,13 +35,11 @@ import {
   chooseConditionClient,
   confirmCondition,
   deleteCondition,
-  dueIsoFromDate,
   getTask,
   listPeople,
   listTaskActivity,
   loadPreferredTaskTimezone,
   originChipLabel,
-  pickerDateFromIso,
   preferredTaskTimezone,
   reorderSubtasks,
   reorderTaskLinks,
@@ -59,7 +55,7 @@ import { taskLinkHref } from '../../utils/taskLinkHref';
 import { shortDueLabel } from '../../utils/taskSchedule';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
-type SheetKey = 'status' | 'due' | 'assignees' | 'priority' | 'client' | 'group' | 'condition';
+type SheetKey = 'status' | 'assignees' | 'priority' | 'client' | 'group' | 'condition';
 type Reorderable = 'subtask' | 'link';
 
 const PRIORITIES = [
@@ -110,106 +106,6 @@ function conditionStateLabel(condition: TaskCondition): string {
   return isManual(condition) ? 'To do' : 'Waiting';
 }
 
-function DetailRow({
-  icon,
-  label,
-  value,
-  valueColor,
-  leading,
-  first,
-  editable,
-  onPress,
-  palette,
-}: {
-  icon: IconName;
-  label: string;
-  value: string;
-  valueColor?: string;
-  leading?: React.ReactNode;
-  first?: boolean;
-  editable: boolean;
-  onPress: () => void;
-  palette: TaskPalette;
-}) {
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      disabled={!editable}
-      accessibilityRole={editable ? 'button' : undefined}
-      accessibilityLabel={`${label}, ${value}`}
-      style={[styles.detailRow, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border }]}
-    >
-      <Ionicons name={icon} size={18} color={palette.muted} />
-      <Text style={[styles.detailLabel, { color: palette.muted }]}>{label}</Text>
-      <View style={styles.detailValue}>
-        {leading}
-        <Text numberOfLines={1} style={[styles.detailText, { color: valueColor ?? palette.text }]}>{value}</Text>
-      </View>
-      {editable ? <Ionicons name="chevron-forward" size={16} color={palette.muted} /> : null}
-    </TouchableOpacity>
-  );
-}
-
-function ClientOptions({
-  current,
-  onChoose,
-  palette,
-}: {
-  current: TaskDetail['client'];
-  onChoose: (clientId: number | null) => void;
-  palette: TaskPalette;
-}) {
-  const [query, setQuery] = useState('');
-  const [clients, setClients] = useState<Client[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    const handle = setTimeout(() => {
-      listClients({ q: query.trim() || undefined, status: 'active', limit: 100 })
-        .then((res) => {
-          if (!alive) return;
-          setClients(res.clients || []);
-          setFailed(false);
-        })
-        .catch(() => { if (alive) setFailed(true); });
-    }, query ? 250 : 0);
-    return () => {
-      alive = false;
-      clearTimeout(handle);
-    };
-  }, [query]);
-
-  return (
-    <>
-      <TextInput
-        value={query}
-        onChangeText={setQuery}
-        placeholder="Search clients"
-        placeholderTextColor={palette.muted}
-        accessibilityLabel="Search clients"
-        autoCorrect={false}
-        style={[styles.search, { borderColor: palette.border, color: palette.text }]}
-      />
-      {!query.trim() ? (
-        <SheetOption label="No client" selected={!current} onPress={() => onChoose(null)} palette={palette} />
-      ) : null}
-      {failed ? <Text style={[styles.note, { color: palette.muted }]}>Clients didn&apos;t load. Check your connection.</Text> : null}
-      {!clients && !failed ? <ActivityIndicator style={styles.sheetLoading} color={palette.accent} /> : null}
-      {clients?.length === 0 && !failed ? <Text style={[styles.note, { color: palette.muted }]}>No clients found</Text> : null}
-      {(clients || []).map((client) => (
-        <SheetOption
-          key={client.id}
-          label={client.display_name}
-          selected={current?.id === client.id}
-          onPress={() => onChoose(client.id)}
-          palette={palette}
-        />
-      ))}
-    </>
-  );
-}
-
 export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -226,7 +122,6 @@ export default function TaskDetailScreen() {
   const [sheet, setSheet] = useState<SheetKey | null>(null);
   const [editingCondition, setEditingCondition] = useState<TaskCondition | null>(null);
   const [assigneeDraft, setAssigneeDraft] = useState<number[]>([]);
-  const [dueDraft, setDueDraft] = useState(() => new Date());
   const [reordering, setReordering] = useState<Reorderable | null>(null);
   const [showAllUpdates, setShowAllUpdates] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
@@ -343,41 +238,6 @@ export default function TaskDetailScreen() {
 
   const saveDescription = () => {
     if (description !== (task.description || '')) void run(() => updateTask(task.id, { description }));
-  };
-
-  const saveDue = (date: Date | null) => change({ due_at: date ? dueIsoFromDate(date, timeZone) : null });
-
-  const openAndroidDuePicker = () => {
-    const current = pickerDateFromIso(task.due_at, timeZone);
-    setSheet(null);
-    DateTimePickerAndroid.open({
-      value: current,
-      mode: 'date',
-      onChange: (event, date) => {
-        if (event?.type !== 'set' || !date) return;
-        const withDate = new Date(current);
-        withDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-        DateTimePickerAndroid.open({
-          value: withDate,
-          mode: 'time',
-          onChange: (timeEvent, time) => {
-            if (timeEvent?.type !== 'set' || !time) return;
-            const next = new Date(withDate);
-            next.setHours(time.getHours(), time.getMinutes(), 0, 0);
-            saveDue(next);
-          },
-        });
-      },
-    });
-  };
-
-  const openDue = () => {
-    if (Platform.OS === 'android' && !task.due_at) {
-      openAndroidDuePicker();
-      return;
-    }
-    setDueDraft(pickerDateFromIso(task.due_at, timeZone));
-    setSheet('due');
   };
 
   const openAssignees = () => {
@@ -652,13 +512,12 @@ export default function TaskDetailScreen() {
               onPress={() => setSheet('status')}
               palette={palette}
             />
-            <DetailRow
-              icon="calendar-outline"
-              label="Due"
-              value={shortDueLabel(task.due_at, timeZone) || 'No due date'}
-              valueColor={task.is_overdue ? palette.danger : task.due_at ? undefined : palette.muted}
+            <DueRow
+              dueAt={task.due_at}
+              overdue={task.is_overdue}
+              timeZone={timeZone}
               editable={canEdit}
-              onPress={openDue}
+              onChange={(dueAt) => change({ due_at: dueAt })}
               palette={palette}
             />
             <DetailRow
@@ -913,42 +772,6 @@ export default function TaskDetailScreen() {
       </TaskSheet>
 
       <TaskSheet
-        visible={sheet === 'due'}
-        title="Due date"
-        onClose={() => setSheet(null)}
-        footer={Platform.OS === 'ios' ? <PrimaryButton label="Save" onPress={() => saveDue(dueDraft)} /> : undefined}
-        palette={palette}
-      >
-        {Platform.OS === 'ios' ? (
-          <DateTimePicker
-            value={dueDraft}
-            mode="datetime"
-            display="inline"
-            themeVariant={palette.isDark ? 'dark' : 'light'}
-            accentColor={palette.accent}
-            onChange={(_event, date) => { if (date) setDueDraft(date); }}
-          />
-        ) : (
-          <SheetOption
-            label="Change date and time"
-            detail={shortDueLabel(task.due_at, timeZone)}
-            leading={<Ionicons name="calendar-outline" size={20} color={palette.muted} />}
-            onPress={openAndroidDuePicker}
-            palette={palette}
-          />
-        )}
-        {task.due_at ? (
-          <SheetOption
-            label="Remove due date"
-            color={palette.danger}
-            leading={<Ionicons name="close-circle-outline" size={20} color={palette.danger} />}
-            onPress={() => saveDue(null)}
-            palette={palette}
-          />
-        ) : null}
-      </TaskSheet>
-
-      <TaskSheet
         visible={sheet === 'assignees'}
         title="Assigned to"
         onClose={() => setSheet(null)}
@@ -985,7 +808,7 @@ export default function TaskDetailScreen() {
       </TaskSheet>
 
       <TaskSheet visible={sheet === 'client'} title="Client" onClose={() => setSheet(null)} palette={palette}>
-        <ClientOptions current={task.client} onChoose={(clientId) => change({ client_id: clientId })} palette={palette} />
+        <ClientOptions currentId={task.client?.id} onChoose={(client) => change({ client_id: client?.id ?? null })} palette={palette} />
       </TaskSheet>
 
       <TaskSheet visible={sheet === 'group'} title="Group" onClose={() => setSheet(null)} palette={palette}>
@@ -1034,10 +857,6 @@ const styles = StyleSheet.create({
   reopen: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 14 },
   reopenText: { flex: 1, fontSize: 15, fontWeight: '600' },
 
-  detailRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, paddingVertical: 8 },
-  detailLabel: { fontSize: 15 },
-  detailValue: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
-  detailText: { flexShrink: 1, fontSize: 15, fontWeight: '500' },
   dot: { width: 10, height: 10, borderRadius: 5 },
   avatars: { flexDirection: 'row' },
   avatarOverlap: { marginLeft: -6 },
@@ -1073,7 +892,5 @@ const styles = StyleSheet.create({
   showMore: { alignItems: 'flex-start', paddingHorizontal: 4 },
   activityRow: { fontSize: 13, lineHeight: 18, paddingHorizontal: 4, marginBottom: 8 },
 
-  search: { minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, marginTop: 4, marginBottom: 8 },
   note: { fontSize: 14, paddingVertical: 12 },
-  sheetLoading: { marginVertical: 24 },
 });
