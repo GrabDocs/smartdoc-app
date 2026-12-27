@@ -2001,7 +2001,7 @@ export default function EmailThreadScreen() {
                   : truncateAppHeaderTitle(thread?.subject || 'Conversation')}
               </AppHeaderTitle>
               {Number.isFinite(threadId) && threadId > 0 ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, minWidth: 0, gap: 12 }}>
                   <ClientsButton itemType="email_thread" itemId={threadId} compact allowCreate />
                   <CreateTaskLink label="Tasks" source_type="email_thread" source_id={threadId} />
                 </View>

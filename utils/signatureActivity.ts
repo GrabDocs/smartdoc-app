@@ -138,12 +138,20 @@ export function mergeSignatureActivity(
     envelope,
   }));
 
+  const templatePublicIdById = new Map(
+    templates
+      .filter((t) => t.public_id)
+      .map((t) => [t.id, t.public_id as string]),
+  );
+
   const submissionItems: SignatureActivityItem[] = submissions.map((submission) => ({
     kind: 'submission',
     id: `sub-${submission.id}`,
     lastActivityAt: submissionLastActivityMs(submission),
     submission: {
       ...submission,
+      template_public_id:
+        submission.template_public_id ?? templatePublicIdById.get(submission.template_id) ?? null,
       template_name:
         submission.template_name ?? templateNameById.get(submission.template_id) ?? 'Document',
     },

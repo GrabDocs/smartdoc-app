@@ -75,8 +75,8 @@ export default function FillDocumentPickScreen() {
         setOpeningId(file.id);
         setOpeningLabel('Preparing document…');
         try {
-          const { templateId } = await ensureFillableTemplateReady(file.id, file.name);
-          router.replace(hubFillEditorRoute(templateId));
+          const { templateRef } = await ensureFillableTemplateReady(file.id, file.name);
+          router.replace(hubFillEditorRoute(templateRef));
         } catch (e: unknown) {
           Alert.alert('Error', e instanceof Error ? e.message : 'Could not open document');
           setOpeningId(null);

@@ -138,7 +138,7 @@ export async function uploadIncomingDocuments(
 export async function uploadDocumentForFillable(
   asset: { uri: string; name?: string | null; mimeType?: string | null },
   options?: { waitForPages?: boolean; workspaceId?: number },
-): Promise<{ fileId: number; templateId: number; displayName: string }> {
+): Promise<{ fileId: number; templateId: number; templateRef: string; displayName: string }> {
   const displayName = sanitizeDisplayFilename(asset.name || 'Document');
   const filename = displayName;
 
@@ -157,10 +157,10 @@ export async function uploadDocumentForFillable(
     throw new Error('Upload finished but the document is not ready yet. Wait a moment and try again.');
   }
 
-  const { templateId } = await ensureFillableTemplateReady(fileId, displayName, {
+  const { templateId, templateRef } = await ensureFillableTemplateReady(fileId, displayName, {
     waitForPages: options?.waitForPages,
   });
   invalidateSignatureActivityCache();
   invalidateFillPickListCache();
-  return { fileId, templateId, displayName };
+  return { fileId, templateId, templateRef, displayName };
 }

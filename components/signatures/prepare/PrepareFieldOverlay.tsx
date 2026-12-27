@@ -518,6 +518,15 @@ export default function PrepareFieldOverlay({
     };
   });
 
+  const digitBox = isCombDigitField(field);
+  const textInputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (!fillMode || !digitBox || !isPrimary) return;
+    const timer = setTimeout(() => textInputRef.current?.focus(), 30);
+    return () => clearTimeout(timer);
+  }, [digitBox, fillMode, isPrimary]);
+
   // ── Guard: skip render if rect is incomplete ──────────────────────────────
   if (field.x == null || field.y == null || field.w == null || field.h == null) {
     return null;
@@ -530,16 +539,8 @@ export default function PrepareFieldOverlay({
   const fontSize = affordanceSize(11, zoomLevel, FIELD_LABEL_FONT_MIN, FIELD_LABEL_FONT_MAX);
   const fieldLabel = field.label || (FIELD_DEFAULTS[field.type as FieldType]?.label ?? field.type);
   const signatureImageUri = fillMode ? fieldImageUri(fieldValue) : null;
-  const digitBox = isCombDigitField(field);
   const numericBox = isNumericCombField(field);
   const textValue = textFieldDisplayValue(fieldValue);
-  const textInputRef = useRef<TextInput>(null);
-
-  useEffect(() => {
-    if (!fillMode || !digitBox || !isPrimary) return;
-    const timer = setTimeout(() => textInputRef.current?.focus(), 30);
-    return () => clearTimeout(timer);
-  }, [digitBox, fillMode, isPrimary]);
 
   const renderFillContent = () => {
     if (!fillMode) return null;

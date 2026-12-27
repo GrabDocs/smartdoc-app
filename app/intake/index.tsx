@@ -23,6 +23,7 @@ import { apiService } from '../../services/api';
 import { intakesListScreenKey } from '../../services/userScopedCache';
 import { screenCache } from '../../utils/screenCache';
 import { formatIntakeProgressLabel } from '../../utils/intakeProgress';
+import { formatYmd } from '../../utils/intakeView';
 import { parseUtcMs } from '../../utils/timeFormatting';
 import {
   INTAKE_DUE_BADGE_LABELS,
@@ -51,6 +52,13 @@ const ANDROID_TEXT_INPUT_PROPS =
   Platform.OS === 'android' ? { underlineColorAndroid: 'transparent' as const } : {};
 
 type ListTab = 'active' | 'schedules' | 'archived' | 'templates';
+
+const TABS: { key: ListTab; label: string }[] = [
+  { key: 'active', label: 'Active' },
+  { key: 'schedules', label: 'Schedules' },
+  { key: 'archived', label: 'Archived' },
+  { key: 'templates', label: 'Templates' },
+];
 
 const ACTIVE_STATUS_FILTERS = [
   { value: '', label: 'All' },
@@ -93,12 +101,6 @@ const STATUS_COLORS: Record<IntakeStatus, { bg: string; text: string }> = {
   in_review: { bg: '#FEF3C7', text: '#92400E' },
   completed: { bg: '#D1FAE5', text: '#065F46' },
   archived: { bg: '#E5E7EB', text: '#6B7280' },
-};
-
-const DUE_BADGE_COLORS: Record<string, { bg: string; text: string }> = {
-  on_track: { bg: '#ECFDF5', text: '#047857' },
-  due_tomorrow: { bg: '#FFFBEB', text: '#B45309' },
-  overdue: { bg: '#FEF2F2', text: '#B91C1C' },
 };
 
 function diskCacheKey(cacheKey: string | null): string | null {
@@ -591,42 +593,26 @@ export default function IntakeListScreen() {
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
-    title: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: colors.text,
-    },
-    placeholder: {
-      width: 24,
-    },
     tabsRow: {
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      paddingHorizontal: 16,
-      paddingTop: 12,
-      paddingBottom: 4,
-      gap: 8,
-    },
-    tabButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 16,
+      marginHorizontal: 16,
+      marginTop: 12,
+      marginBottom: 4,
+      padding: 3,
+      borderRadius: 10,
       backgroundColor: colors.surface,
     },
-    tabButtonActive: {
-      backgroundColor: colors.isDark ? 'rgba(59, 130, 246, 0.24)' : '#DBEAFE',
+    tabButton: {
+      flex: 1,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 2,
+      borderRadius: 8,
     },
-    tabButtonText: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: colors.textSecondary,
-    },
-    tabButtonTextActive: {
-      color: '#1D4ED8',
-      fontWeight: '600',
-    },
+    tabButtonActive: { backgroundColor: colors.isDark ? 'rgba(59, 130, 246, 0.24)' : colors.card },
+    tabButtonText: { fontSize: 14, fontWeight: '500', color: colors.textSecondary },
+    tabButtonTextActive: { color: colors.tint, fontWeight: '700' },
     searchContainer: {
       paddingHorizontal: 16,
       paddingTop: 10,
@@ -643,14 +629,14 @@ export default function IntakeListScreen() {
       backgroundColor: colors.surface,
       borderRadius: 8,
       paddingHorizontal: 12,
-      paddingVertical: 8,
+      minHeight: 44,
     },
     searchIcon: {
       marginRight: 8,
     },
     searchInput: {
       flex: 1,
-      fontSize: 14,
+      fontSize: 16,
       color: colors.text,
       padding: 0,
       backgroundColor: 'transparent',
@@ -710,168 +696,89 @@ export default function IntakeListScreen() {
       shadowRadius: 4,
       elevation: 3,
     },
-    cardTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 6,
-      marginBottom: 4,
-    },
-    cardTitle: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: colors.text,
-      flexShrink: 1,
-    },
-    badge: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 12,
-    },
-    badgeText: {
-      fontSize: 11,
-      fontWeight: '600',
-    },
-    clientName: {
-      fontSize: 13,
-      color: colors.textSecondary,
-      marginBottom: 8,
-    },
-    progressRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 6,
-    },
+    cardTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+    cardTitle: { flexGrow: 1, flexShrink: 1, fontSize: 17, fontWeight: '600', color: colors.text },
+    badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+    badgeText: { fontSize: 13, fontWeight: '600' },
+    metaText: { fontSize: 14, lineHeight: 20, color: colors.textSecondary, marginTop: 4 },
+    late: { color: colors.isDark ? '#FCA5A5' : '#B91C1C', fontWeight: '600' },
+    soon: { color: colors.isDark ? '#FCD34D' : '#B45309', fontWeight: '600' },
     progressBarBg: {
-      flex: 1,
       height: 6,
       borderRadius: 3,
-      backgroundColor: colors.surface,
-      marginRight: 10,
-    },
-    progressBarFill: {
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: '#007AFF',
-    },
-    progressLabel: {
-      fontSize: 12,
-      color: colors.textSecondary,
-    },
-    metaRow: {
-      flexDirection: 'row',
-      gap: 12,
-    },
-    metaText: {
-      fontSize: 11,
-      color: colors.textLight,
-    },
-    templateCard: {
-      backgroundColor: colors.card,
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.1,
-      shadowRadius: 4,
-      elevation: 3,
-    },
-    templateName: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: colors.text,
-    },
-    templateMeta: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      marginTop: 4,
-    },
-    templatePreview: {
-      fontSize: 11,
-      color: colors.textLight,
-      marginTop: 4,
-    },
-    templateActions: {
-      flexDirection: 'row',
-      gap: 8,
+      backgroundColor: colors.border,
       marginTop: 12,
+      marginBottom: 4,
+      overflow: 'hidden',
     },
-    templateActionBtn: {
-      flexDirection: 'row',
+    progressBarFill: { height: 6, borderRadius: 3, backgroundColor: colors.primary },
+    actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+    actionBtn: {
+      flex: 1,
+      minHeight: 44,
       alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 6,
-      backgroundColor: colors.surface,
-      gap: 4,
+      justifyContent: 'center',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
     },
-    templateActionPrimary: {
-      backgroundColor: '#007AFF',
-    },
-    templateActionText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: colors.text,
-    },
-    templateActionTextPrimary: {
-      color: '#fff',
-    },
+    actionPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+    actionText: { fontSize: 15, fontWeight: '600', color: colors.text },
+    actionTextPrimary: { color: '#fff' },
   }), [colors, listBottomPad]);
 
   const renderIntake = ({ item }: { item: Intake }) => {
     const statusColor = STATUS_COLORS[item.status] || STATUS_COLORS.draft;
-    const dueColor = item.due_badge ? DUE_BADGE_COLORS[item.due_badge] : null;
     const lastFile = timeAgo(item.last_file_received_at);
+    const urgent = item.due_badge === 'overdue' || item.due_badge === 'due_tomorrow' ? item.due_badge : null;
     const scheduleStatus = item.schedule?.status;
-    const scheduleColor = scheduleStatus
-      ? INTAKE_SCHEDULE_STATUS_COLORS[scheduleStatus] || INTAKE_SCHEDULE_STATUS_COLORS.active
+    const repeats = scheduleStatus
+      ? [
+          item.schedule?.cadence_summary || 'Scheduled',
+          scheduleStatus === 'active' ? null : INTAKE_SCHEDULE_STATUS_LABELS[scheduleStatus] || scheduleStatus,
+        ].filter(Boolean).join(' · ')
       : null;
-    const scheduleLabel = scheduleStatus
-      ? `Scheduled · ${INTAKE_SCHEDULE_STATUS_LABELS[scheduleStatus] || scheduleStatus}`
-      : null;
-    const subtitle = [item.client_name, item.schedule?.cadence_summary].filter(Boolean).join(' · ');
 
     return (
-      <TouchableOpacity style={dynamicStyles.card} onPress={() => router.push(`/intake/${item.id}`)}>
-        <View style={dynamicStyles.cardTitleRow}>
-          <Text style={dynamicStyles.cardTitle} numberOfLines={1} ellipsizeMode="tail">{item.title}</Text>
+      <TouchableOpacity
+        style={dynamicStyles.card}
+        onPress={() => router.push(`/intake/${item.id}`)}
+        accessibilityRole="button"
+      >
+        <Text style={dynamicStyles.cardTitle} numberOfLines={2}>{item.title}</Text>
+        <View style={[dynamicStyles.cardTitleRow, { alignItems: 'center', marginTop: 6 }]}>
+          <Text style={[dynamicStyles.metaText, { flex: 1, marginTop: 0 }]} numberOfLines={1}>
+            {item.client_name || ''}
+          </Text>
           <View style={[dynamicStyles.badge, { backgroundColor: statusColor.bg }]}>
             <Text style={[dynamicStyles.badgeText, { color: statusColor.text }]}>
               {INTAKE_STATUS_LABELS[item.status]}
             </Text>
           </View>
-          {item.due_badge && dueColor && (
-            <View style={[dynamicStyles.badge, { backgroundColor: dueColor.bg }]}>
-              <Text style={[dynamicStyles.badgeText, { color: dueColor.text }]}>
-                {INTAKE_DUE_BADGE_LABELS[item.due_badge]}
-              </Text>
-            </View>
-          )}
-          {scheduleLabel && scheduleColor ? (
-            <View style={[dynamicStyles.badge, { backgroundColor: scheduleColor.bg }]}>
-              <Text style={[dynamicStyles.badgeText, { color: scheduleColor.text }]}>
-                {scheduleLabel}
-              </Text>
-            </View>
-          ) : null}
         </View>
-        {subtitle ? (
-          <Text style={dynamicStyles.clientName} numberOfLines={1}>{subtitle}</Text>
-        ) : null}
-        <View style={dynamicStyles.progressRow}>
-          <View style={dynamicStyles.progressBarBg}>
-            <View style={[dynamicStyles.progressBarFill, { width: `${item.progress?.percent ?? 0}%` }]} />
-          </View>
-          <Text style={dynamicStyles.progressLabel}>
-            {formatIntakeProgressLabel(item.progress ?? { received: 0, total: 0, percent: 0 })}
+        <View style={dynamicStyles.progressBarBg}>
+          <View style={[dynamicStyles.progressBarFill, { width: `${item.progress?.percent ?? 0}%` }]} />
+        </View>
+        <Text style={dynamicStyles.metaText}>
+          {formatIntakeProgressLabel(item.progress ?? { received: 0, total: 0, percent: 0 })}
+        </Text>
+        {item.due_at ? (
+          <Text
+            style={[
+              dynamicStyles.metaText,
+              urgent === 'overdue' && dynamicStyles.late,
+              urgent === 'due_tomorrow' && dynamicStyles.soon,
+            ]}
+          >
+            Due {formatYmd(item.due_at)}
+            {urgent ? ` · ${INTAKE_DUE_BADGE_LABELS[urgent]}` : ''}
           </Text>
-        </View>
-        {lastFile && (
-          <View style={dynamicStyles.metaRow}>
-            <Text style={dynamicStyles.metaText}>Last file: {lastFile}</Text>
-          </View>
-        )}
+        ) : null}
+        {lastFile || repeats ? (
+          <Text style={dynamicStyles.metaText} numberOfLines={1}>
+            {[lastFile ? `Last file ${lastFile}` : null, repeats].filter(Boolean).join(' · ')}
+          </Text>
+        ) : null}
       </TouchableOpacity>
     );
   };
@@ -885,7 +792,7 @@ export default function IntakeListScreen() {
           const ms = parseUtcMs(item.next_run_at);
           if (Number.isNaN(ms)) return null;
           try {
-            return new Date(ms).toLocaleString();
+            return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
           } catch {
             return null;
           }
@@ -899,7 +806,7 @@ export default function IntakeListScreen() {
         onPress={() => router.push(`/intake/schedules/${item.id}` as any)}
       >
         <View style={dynamicStyles.cardTitleRow}>
-          <Text style={dynamicStyles.cardTitle} numberOfLines={1} ellipsizeMode="tail">
+          <Text style={dynamicStyles.cardTitle} numberOfLines={2}>
             {item.title}
           </Text>
           <View style={[dynamicStyles.badge, { backgroundColor: statusColor.bg }]}>
@@ -908,7 +815,7 @@ export default function IntakeListScreen() {
             </Text>
           </View>
         </View>
-        <Text style={dynamicStyles.clientName} numberOfLines={2}>
+        <Text style={dynamicStyles.metaText} numberOfLines={2}>
           {item.cadence_summary || item.frequency}
           {item.client_name ? ` · ${item.client_name}` : ''}
         </Text>
@@ -916,44 +823,34 @@ export default function IntakeListScreen() {
           <Text style={dynamicStyles.metaText}>
             Current: {current.period_label || current.title}
             {current.progress ? ` — ${current.progress.percent}%` : ''}
-            {current.status ? ` (${current.status})` : ''}
+            {current.status
+              ? ` (${INTAKE_STATUS_LABELS[current.status as IntakeStatus] || current.status})`
+              : ''}
           </Text>
         ) : null}
-        <Text style={[dynamicStyles.metaText, { marginTop: 4 }]}>
+        <Text style={dynamicStyles.metaText}>
           {item.collections_count ?? 0} collection{(item.collections_count ?? 0) === 1 ? '' : 's'}
           {nextLabel ? ` · Next ${nextLabel}` : ''}
         </Text>
         {item.status !== 'completed' ? (
-          <View style={dynamicStyles.templateActions}>
-            {item.status === 'active' ? (
-              <FeedbackTouchable
-                style={dynamicStyles.templateActionBtn}
-                onPress={() => void patchScheduleStatus(item.id, 'paused')}
-                disabled={busy}
-                loading={busy}
-              >
-                <Text style={dynamicStyles.templateActionText}>Pause</Text>
-              </FeedbackTouchable>
-            ) : null}
-            {item.status === 'paused' ? (
-              <FeedbackTouchable
-                style={[dynamicStyles.templateActionBtn, dynamicStyles.templateActionPrimary]}
-                onPress={() => void patchScheduleStatus(item.id, 'active')}
-                disabled={busy}
-                loading={busy}
-                spinnerColor="#fff"
-              >
-                <Text style={[dynamicStyles.templateActionText, dynamicStyles.templateActionTextPrimary]}>
-                  Resume
-                </Text>
-              </FeedbackTouchable>
-            ) : null}
+          <View style={dynamicStyles.actions}>
             <FeedbackTouchable
-              style={dynamicStyles.templateActionBtn}
+              style={[dynamicStyles.actionBtn, item.status === 'paused' && dynamicStyles.actionPrimary]}
+              onPress={() => void patchScheduleStatus(item.id, item.status === 'paused' ? 'active' : 'paused')}
+              disabled={busy}
+              loading={busy}
+              spinnerColor={item.status === 'paused' ? '#fff' : colors.tint}
+            >
+              <Text style={[dynamicStyles.actionText, item.status === 'paused' && dynamicStyles.actionTextPrimary]}>
+                {item.status === 'paused' ? 'Resume' : 'Pause'}
+              </Text>
+            </FeedbackTouchable>
+            <FeedbackTouchable
+              style={dynamicStyles.actionBtn}
               onPress={() => void patchScheduleStatus(item.id, 'completed')}
               disabled={busy}
             >
-              <Text style={[dynamicStyles.templateActionText, { color: '#B91C1C' }]}>End</Text>
+              <Text style={[dynamicStyles.actionText, { color: colors.error }]}>End</Text>
             </FeedbackTouchable>
           </View>
         ) : null}
@@ -961,86 +858,49 @@ export default function IntakeListScreen() {
     );
   };
 
-  const renderTemplate = ({ item }: { item: IntakeTemplate }) => (
-    <View style={dynamicStyles.templateCard}>
-      <Text style={dynamicStyles.templateName}>{item.name}</Text>
-      {item.industry_tag && (
-        <Text style={dynamicStyles.templateMeta}>{item.industry_tag}</Text>
-      )}
-      <Text style={dynamicStyles.templateMeta}>
-        {item.items?.length ?? 0} item{(item.items?.length ?? 0) === 1 ? '' : 's'}
-      </Text>
-      {item.items && item.items.length > 0 && (
-        <Text style={dynamicStyles.templatePreview} numberOfLines={1}>
-          {item.items.slice(0, 4).map((i) => i.label).join(' · ')}
-          {item.items.length > 4 ? ' …' : ''}
-        </Text>
-      )}
-      <View style={dynamicStyles.templateActions}>
-        <TouchableOpacity
-          style={[dynamicStyles.templateActionBtn, dynamicStyles.templateActionPrimary]}
-          onPress={() => router.push(`/intake/create?template=${item.id}`)}
-        >
-          <Text style={[dynamicStyles.templateActionText, dynamicStyles.templateActionTextPrimary]}>Use</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={dynamicStyles.templateActionBtn}
-          onPress={() => router.push(`/intake/template/${item.id}`)}
-        >
-          <Ionicons name="pencil" size={14} color={colors.text} />
-          <Text style={dynamicStyles.templateActionText}>Edit</Text>
-        </TouchableOpacity>
-        <FeedbackTouchable
-          style={dynamicStyles.templateActionBtn}
-          onPress={() => handleDeleteTemplate(item)}
-          disabled={deletingTemplateId === item.id}
-          loading={deletingTemplateId === item.id}
-          spinnerColor="#FF3B30"
-        >
-          <Ionicons name="trash-outline" size={14} color="#FF3B30" />
-        </FeedbackTouchable>
-      </View>
-    </View>
-  );
-
-  if (loading && !hasLoaded && activeTab !== 'templates' && activeTab !== 'schedules') {
+  const renderTemplate = ({ item }: { item: IntakeTemplate }) => {
+    const count = item.items?.length ?? 0;
     return (
-      <SafeAreaView style={dynamicStyles.container}>
-        <View style={dynamicStyles.header}>
-          <AppBackButton />
-          <AppHeaderTitle>Intake</AppHeaderTitle>
-          <View style={appHeaderActionsStyle}>
-            <TouchableOpacity
-              style={appHeaderButtonStyle}
-              onPress={handleRefresh}
-              disabled={refreshing}
-              accessibilityLabel="Refresh"
-              accessibilityRole="button"
-            >
-              <AppHeaderIcon name="refresh" color={refreshing ? '#999' : '#007AFF'} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={appHeaderButtonStyle}
-              onPress={() => router.push('/intake/create')}
-              accessibilityLabel="Create intake"
-              accessibilityRole="button"
-            >
-              <AppHeaderIcon name="add" color="#007AFF" />
-            </TouchableOpacity>
-          </View>
+      <View style={dynamicStyles.card}>
+        <Text style={dynamicStyles.cardTitle}>{item.name}</Text>
+        <Text style={dynamicStyles.metaText}>
+          {[item.industry_tag, `${count} item${count === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+        </Text>
+        {count > 0 ? (
+          <Text style={dynamicStyles.metaText} numberOfLines={2}>
+            {item.items.map((i) => i.label).join(', ')}
+          </Text>
+        ) : null}
+        <View style={dynamicStyles.actions}>
+          <TouchableOpacity
+            style={[dynamicStyles.actionBtn, dynamicStyles.actionPrimary]}
+            onPress={() => router.push(`/intake/create?template=${item.id}`)}
+            accessibilityRole="button"
+          >
+            <Text style={[dynamicStyles.actionText, dynamicStyles.actionTextPrimary]}>Use</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={dynamicStyles.actionBtn}
+            onPress={() => router.push(`/intake/template/${item.id}`)}
+            accessibilityRole="button"
+          >
+            <Text style={dynamicStyles.actionText}>Edit</Text>
+          </TouchableOpacity>
+          <FeedbackTouchable
+            style={[dynamicStyles.actionBtn, { flex: 0, width: 48 }]}
+            onPress={() => handleDeleteTemplate(item)}
+            disabled={deletingTemplateId === item.id}
+            loading={deletingTemplateId === item.id}
+            spinnerColor={colors.error}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${item.name}`}
+          >
+            <Ionicons name="trash-outline" size={20} color={colors.error} />
+          </FeedbackTouchable>
         </View>
-        <View style={dynamicStyles.tabsRow}>
-          <View style={[dynamicStyles.tabButton, dynamicStyles.tabButtonActive]}>
-            <Text style={[dynamicStyles.tabButtonText, dynamicStyles.tabButtonTextActive]}>Active</Text>
-          </View>
-        </View>
-        <View style={dynamicStyles.centerContainer}>
-          <ActivityIndicator size="large" color="#007AFF" />
-          <Text style={[dynamicStyles.loadingText, { marginTop: 12 }]}>Loading Intakes...</Text>
-        </View>
-      </SafeAreaView>
+      </View>
     );
-  }
+  };
 
   return (
     <SafeAreaView style={dynamicStyles.container}>
@@ -1069,38 +929,27 @@ export default function IntakeListScreen() {
       </View>
 
       <View style={dynamicStyles.tabsRow}>
-        <TouchableOpacity
-          style={[dynamicStyles.tabButton, activeTab === 'active' && dynamicStyles.tabButtonActive]}
-          onPress={() => handleTabChange('active')}
-        >
-          <Text style={[dynamicStyles.tabButtonText, activeTab === 'active' && dynamicStyles.tabButtonTextActive]}>
-            Active
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[dynamicStyles.tabButton, activeTab === 'schedules' && dynamicStyles.tabButtonActive]}
-          onPress={() => handleTabChange('schedules')}
-        >
-          <Text style={[dynamicStyles.tabButtonText, activeTab === 'schedules' && dynamicStyles.tabButtonTextActive]}>
-            Schedules
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[dynamicStyles.tabButton, activeTab === 'archived' && dynamicStyles.tabButtonActive]}
-          onPress={() => handleTabChange('archived')}
-        >
-          <Text style={[dynamicStyles.tabButtonText, activeTab === 'archived' && dynamicStyles.tabButtonTextActive]}>
-            Archived
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[dynamicStyles.tabButton, activeTab === 'templates' && dynamicStyles.tabButtonActive]}
-          onPress={() => handleTabChange('templates')}
-        >
-          <Text style={[dynamicStyles.tabButtonText, activeTab === 'templates' && dynamicStyles.tabButtonTextActive]}>
-            Templates
-          </Text>
-        </TouchableOpacity>
+        {TABS.map((tab) => {
+          const selected = activeTab === tab.key;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={[dynamicStyles.tabButton, selected && dynamicStyles.tabButtonActive]}
+              onPress={() => handleTabChange(tab.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+            >
+              <Text
+                style={[dynamicStyles.tabButtonText, selected && dynamicStyles.tabButtonTextActive]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {activeTab !== 'templates' ? (
@@ -1114,8 +963,8 @@ export default function IntakeListScreen() {
                   style={dynamicStyles.searchInput}
                   placeholder={
                     activeTab === 'schedules'
-                      ? 'Filter schedules by title or client…'
-                      : 'Filter by title, client, or upload code…'
+                      ? 'Search title or client'
+                      : 'Search title, client or code'
                   }
                   placeholderTextColor={colors.textSecondary}
                   value={searchInput}
@@ -1165,7 +1014,7 @@ export default function IntakeListScreen() {
             <Ionicons name="documents-outline" size={64} color={colors.textLight} />
             <Text style={dynamicStyles.emptyTitle}>No saved templates yet</Text>
             <Text style={dynamicStyles.emptyDescription}>
-              Build a checklist on New Intake or an existing intake, then choose Template.
+              Build a checklist on New Intake or an existing intake, then choose Save as template.
             </Text>
             <TouchableOpacity
               style={dynamicStyles.createButton}

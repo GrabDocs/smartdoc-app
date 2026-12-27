@@ -17,6 +17,14 @@ import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderIcon, { appHeaderButtonStyle } from '../../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import { FeedbackTouchable } from '../../../components/FeedbackTouchable';
+import {
+  ChoiceChips,
+  Field,
+  MonthDayField,
+  MonthField,
+  NumberField,
+  useIntakeFormStyles,
+} from '../../../components/intake/IntakeFormParts';
 import SaveToDestinationPicker, {
   emptySaveTo,
   saveToFromRecord,
@@ -44,12 +52,21 @@ const FREQ_OPTIONS: { value: IntakeScheduleFrequency; label: string }[] = [
   { value: 'yearly', label: 'Yearly' },
 ];
 
+const FREQ_UNITS: Record<Exclude<IntakeScheduleFrequency, 'once'>, string> = {
+  weekly: 'weeks',
+  monthly: 'months',
+  quarterly: 'quarters',
+  yearly: 'years',
+};
+
+const WEEKDAY_OPTIONS = INTAKE_WEEKDAY_OPTIONS.map((o) => ({ value: o.value, label: o.label.slice(0, 3) }));
+
 function formatWhen(iso?: string | null): string {
   if (!iso) return '—';
   const ms = parseUtcMs(iso);
   if (Number.isNaN(ms)) return '—';
   try {
-    return new Date(ms).toLocaleString();
+    return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   } catch {
     return '—';
   }
@@ -60,6 +77,7 @@ export default function IntakeScheduleDetailScreen() {
   const { id: idParam } = useLocalSearchParams<{ id: string }>();
   const scheduleId = Number(idParam);
   const colors = useThemeColors();
+  const form = useIntakeFormStyles();
 
   const [schedule, setSchedule] = useState<IntakeScheduleDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,16 +225,8 @@ export default function IntakeScheduleDetailScreen() {
           marginTop: 8,
           padding: 16,
         },
-        eyebrow: {
-          fontSize: 11,
-          fontWeight: '700',
-          letterSpacing: 0.6,
-          textTransform: 'uppercase',
-          color: '#0F766E',
-          marginBottom: 4,
-        },
         title: { fontSize: 20, fontWeight: '700', color: colors.text },
-        subtitle: { fontSize: 14, color: colors.textSecondary, marginTop: 4 },
+        subtitle: { fontSize: 16, color: colors.textSecondary, marginTop: 4 },
         badge: {
           alignSelf: 'flex-start',
           marginTop: 10,
@@ -224,54 +234,34 @@ export default function IntakeScheduleDetailScreen() {
           paddingVertical: 3,
           borderRadius: 12,
         },
-        badgeText: { fontSize: 11, fontWeight: '600' },
+        badgeText: { fontSize: 13, fontWeight: '600' },
         metaGrid: { marginTop: 16, gap: 12 },
-        metaLabel: { fontSize: 11, color: colors.textSecondary, marginBottom: 2 },
-        metaValue: { fontSize: 14, fontWeight: '600', color: colors.text },
+        metaLabel: { fontSize: 14, color: colors.textSecondary, marginBottom: 2 },
+        metaValue: { fontSize: 16, fontWeight: '600', color: colors.text },
         actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
         actionBtn: {
-          paddingHorizontal: 12,
-          paddingVertical: 8,
+          minHeight: 44,
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 16,
           borderRadius: 8,
           borderWidth: 1,
           borderColor: colors.border,
           backgroundColor: colors.surface,
         },
-        actionBtnPrimary: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
-        actionBtnDanger: { borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
-        actionText: { fontSize: 13, fontWeight: '600', color: colors.text },
+        actionBtnPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+        actionBtnDanger: {},
+        actionText: { fontSize: 15, fontWeight: '600', color: colors.text },
         actionTextPrimary: { color: '#fff' },
-        actionTextDanger: { color: '#B91C1C' },
-        sectionTitle: { fontSize: 16, fontWeight: '600', color: colors.text, marginBottom: 10 },
+        actionTextDanger: { color: colors.error },
+        sectionTitle: { fontSize: 17, fontWeight: '700', color: colors.text, marginBottom: 10 },
         collectionRow: {
           paddingVertical: 12,
           borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.border,
         },
-        collectionTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
-        collectionMeta: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
-        chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
-        chip: {
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 8,
-          backgroundColor: colors.surface,
-          borderWidth: 1,
-          borderColor: colors.border,
-        },
-        chipActive: { backgroundColor: '#CCFBF1', borderColor: '#0D9488' },
-        chipText: { fontSize: 12, fontWeight: '600', color: colors.text },
-        input: {
-          borderWidth: 1,
-          borderColor: colors.border,
-          borderRadius: 8,
-          paddingHorizontal: 10,
-          paddingVertical: 8,
-          color: colors.text,
-          marginBottom: 10,
-          backgroundColor: colors.background,
-        },
-        label: { fontSize: 13, fontWeight: '500', color: colors.text, marginBottom: 4 },
+        collectionTitle: { flex: 1, fontSize: 16, fontWeight: '600', color: colors.text },
+        collectionMeta: { fontSize: 14, color: colors.textSecondary, marginTop: 2 },
       }),
     [colors]
   );
@@ -298,7 +288,7 @@ export default function IntakeScheduleDetailScreen() {
           <AppHeaderTitle>Schedule</AppHeaderTitle>
         </View>
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#0D9488" />
+          <ActivityIndicator size="large" color="#007AFF" />
         </View>
       </SafeAreaView>
     );
@@ -338,12 +328,14 @@ export default function IntakeScheduleDetailScreen() {
           accessibilityLabel="Refresh"
           accessibilityRole="button"
         >
-          <AppHeaderIcon name="refresh" color={refreshing ? '#999' : '#0D9488'} />
+          <AppHeaderIcon name="refresh" color={refreshing ? '#999' : '#007AFF'} />
         </TouchableOpacity>
       </View>
 
       <ScrollView
         contentContainerStyle={{ paddingBottom: 40 }}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -351,12 +343,11 @@ export default function IntakeScheduleDetailScreen() {
               setRefreshing(true);
               void load(true);
             }}
-            tintColor="#0D9488"
+            tintColor="#007AFF"
           />
         }
       >
         <View style={styles.card}>
-          <Text style={styles.eyebrow}>Scheduled</Text>
           <Text style={styles.title}>{schedule.title}</Text>
           <Text style={styles.subtitle}>{schedule.cadence_summary || schedule.frequency}</Text>
           <View style={[styles.badge, { backgroundColor: statusColor.bg }]}>
@@ -458,6 +449,7 @@ export default function IntakeScheduleDetailScreen() {
         {editing ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Edit cadence</Text>
+            <Text style={form.label}>Where files go</Text>
             <SaveToDestinationPicker
               value={saveTo}
               onChange={setSaveTo}
@@ -465,100 +457,45 @@ export default function IntakeScheduleDetailScreen() {
               storageKey={`save_to_draft:schedule_${schedule.id}`}
               getFormDraft={() => ({ saveTo, editFreq, editDueAfter })}
             />
-            <Text style={styles.label}>Frequency</Text>
-            <View style={styles.chipRow}>
-              {FREQ_OPTIONS.map((o) => (
-                <TouchableOpacity
-                  key={o.value}
-                  style={[styles.chip, editFreq === o.value && styles.chipActive]}
-                  onPress={() => setEditFreq(o.value)}
-                >
-                  <Text style={styles.chipText}>{o.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <View style={{ height: 16 }} />
+            <Field label="Repeat">
+              <ChoiceChips options={FREQ_OPTIONS} value={editFreq} onChange={setEditFreq} />
+            </Field>
             {editFreq !== 'once' ? (
-              <>
-                <Text style={styles.label}>Every N</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="number-pad"
-                  value={String(editInterval)}
-                  onChangeText={(v) => setEditInterval(Math.max(1, parseInt(v, 10) || 1))}
-                />
-              </>
+              <NumberField
+                label={`Every how many ${FREQ_UNITS[editFreq]}?`}
+                value={editInterval}
+                onChange={setEditInterval}
+              />
             ) : null}
             {editFreq === 'weekly' ? (
-              <>
-                <Text style={styles.label}>Weekday</Text>
-                <View style={styles.chipRow}>
-                  {INTAKE_WEEKDAY_OPTIONS.map((o) => (
-                    <TouchableOpacity
-                      key={o.value}
-                      style={[styles.chip, editByWeekday === o.value && styles.chipActive]}
-                      onPress={() => setEditByWeekday(o.value)}
-                    >
-                      <Text style={styles.chipText}>{o.label.slice(0, 3)}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </>
+              <Field label="Weekday">
+                <ChoiceChips options={WEEKDAY_OPTIONS} value={editByWeekday} onChange={setEditByWeekday} />
+              </Field>
             ) : null}
+            {editFreq === 'yearly' ? <MonthField value={editByMonth} onChange={setEditByMonth} /> : null}
             {editFreq === 'monthly' || editFreq === 'quarterly' || editFreq === 'yearly' ? (
-              <>
-                <Text style={styles.label}>Day of month (1–28 or -1 last)</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numbers-and-punctuation"
-                  value={String(editByMonthDay)}
-                  onChangeText={(v) => {
-                    const n = parseInt(v, 10);
-                    if (v === '-' || v === '') setEditByMonthDay(v === '-' ? -1 : 1);
-                    else if (!Number.isNaN(n)) setEditByMonthDay(n);
-                  }}
-                />
-              </>
+              <MonthDayField value={editByMonthDay} onChange={setEditByMonthDay} />
             ) : null}
-            {editFreq === 'yearly' ? (
-              <>
-                <Text style={styles.label}>Month (1–12)</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="number-pad"
-                  value={String(editByMonth)}
-                  onChangeText={(v) => setEditByMonth(Math.min(12, Math.max(1, parseInt(v, 10) || 1)))}
-                />
-              </>
-            ) : null}
-            <Text style={styles.label}>Due after (days)</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="number-pad"
-              value={String(editDueAfter)}
-              onChangeText={(v) => setEditDueAfter(Math.max(1, parseInt(v, 10) || 1))}
-            />
-            <Text style={styles.label}>Stop reminding after (days)</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="number-pad"
-              value={String(editReminderMax)}
-              onChangeText={(v) => setEditReminderMax(Math.max(1, parseInt(v, 10) || 1))}
-            />
-            <Text style={styles.label}>Timezone</Text>
-            <TextInput
-              style={styles.input}
-              value={editTimezone}
-              onChangeText={setEditTimezone}
-              autoCapitalize="none"
-            />
+            <NumberField label="Days to reply after each request" value={editDueAfter} onChange={setEditDueAfter} />
+            <NumberField label="Stop reminding after (days)" value={editReminderMax} onChange={setEditReminderMax} />
+            <Field label="Timezone">
+              <TextInput
+                style={form.input}
+                value={editTimezone}
+                onChangeText={setEditTimezone}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </Field>
             <FeedbackTouchable
-              style={[styles.actionBtn, styles.actionBtnPrimary, { alignSelf: 'flex-start' }]}
+              style={form.primaryButton}
               onPress={() => void saveCadence()}
               disabled={busy}
               loading={busy}
               spinnerColor="#fff"
             >
-              <Text style={[styles.actionText, styles.actionTextPrimary]}>Save cadence</Text>
+              <Text style={form.primaryButtonText}>Save cadence</Text>
             </FeedbackTouchable>
           </View>
         ) : null}
@@ -568,7 +505,7 @@ export default function IntakeScheduleDetailScreen() {
             Collections ({schedule.collections?.length ?? 0})
           </Text>
           {(schedule.collections || []).length === 0 ? (
-            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: 15 }}>
               No Collections yet. The next request will create one.
             </Text>
           ) : (
@@ -586,7 +523,7 @@ export default function IntakeScheduleDetailScreen() {
                     <Text style={styles.collectionTitle} numberOfLines={1}>
                       {c.period_label || c.title}
                     </Text>
-                    <Ionicons name="chevron-forward" size={16} color={colors.textLight} />
+                    <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
                   </View>
                   <Text style={styles.collectionMeta}>
                     {statusLabel}

@@ -336,7 +336,7 @@ export default function IncomingImportScreen() {
                   style={styles.option}
                   onPress={() => run('Uploading…', async () => {
                     const result = await uploadDocumentForFillable(singleDocument, { workspaceId: chosenWorkspace });
-                    router.replace(hubPrepareEditorRoute(result.templateId) as any);
+                    router.replace(hubPrepareEditorRoute(result.templateRef) as any);
                   })}
                 >
                   <Text style={styles.optionTitle}>Prepare for Signature</Text>
@@ -346,7 +346,7 @@ export default function IncomingImportScreen() {
                   style={styles.option}
                   onPress={() => run('Uploading…', async () => {
                     const result = await uploadDocumentForFillable(singleDocument, { workspaceId: chosenWorkspace });
-                    router.replace(hubFillEditorRoute(result.templateId) as any);
+                    router.replace(hubFillEditorRoute(result.templateRef) as any);
                   })}
                 >
                   <Text style={styles.optionTitle}>Fill a document</Text>

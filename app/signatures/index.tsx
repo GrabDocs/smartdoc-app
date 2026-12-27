@@ -446,7 +446,7 @@ export default function SignaturesHubScreen() {
       const templateId = row.template
         ? templateDisplayId(row.template)
         : row.submission
-          ? String(row.submission.template_id)
+          ? (row.submission.template_public_id || String(row.submission.template_id))
           : null;
       return (
         <SignatureActivityListItem

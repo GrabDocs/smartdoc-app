@@ -2179,16 +2179,14 @@ export default function DraftEditScreen() {
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 8,
-      paddingVertical: 10,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
+      paddingTop: 6,
       backgroundColor: colors.headerBackground,
     },
     backBtn: { paddingHorizontal: 6, paddingVertical: 8 },
     titleWrap: { flex: 1, minWidth: 0, paddingHorizontal: 4 },
     title: { fontSize: 24, fontWeight: '700', color: colors.text, letterSpacing: -0.3 },
     titleInput: {
-      fontSize: 24,
+      fontSize: 20,
       fontWeight: '700',
       color: colors.text,
       letterSpacing: -0.3,
@@ -2197,6 +2195,18 @@ export default function DraftEditScreen() {
     },
     headerActions: { flexDirection: 'row', alignItems: 'center' },
     headerBtn: { padding: 8, marginTop: 4 },
+    headerSubRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      minHeight: 40,
+      paddingHorizontal: 16,
+      paddingBottom: 4,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.headerBackground,
+    },
+    headerStatus: { flex: 1, textAlign: 'right', fontSize: 14, color: colors.textSecondary },
     headerMenuBtn: { paddingHorizontal: 8, paddingVertical: 8 },
     headerMenuBtnText: { fontSize: 16, fontWeight: '600', color: colors.primary || '#007AFF' },
     offlineBanner: {
@@ -2494,22 +2504,6 @@ export default function DraftEditScreen() {
               />
             </View>
             <View style={dynamicStyles.headerActions}>
-              {saving ? (
-                <ActivityIndicator size="small" color={colors.textSecondary} style={{ marginRight: 4, padding: 8 }} />
-              ) : saveStatus === 'saved' ? (
-                <AppHeaderIcon name="checkmark-circle" color="#34C759" style={{ marginRight: 2, padding: 8 }} />
-              ) : null}
-              {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
-                <View style={{ marginRight: 8, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <ClientsButton itemType="file" itemId={draftId} compact />
-                  <CreateTaskLink
-                    label="Tasks"
-                    title={filename ? `Follow up: ${filename}` : undefined}
-                    source_type="file"
-                    source_id={draftId}
-                  />
-                </View>
-              ) : null}
               {isSplitMode && (
                 <TouchableOpacity
                   style={dynamicStyles.headerBtn}
@@ -2525,19 +2519,11 @@ export default function DraftEditScreen() {
                   )}
                 </TouchableOpacity>
               )}
-              {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
-                <TouchableOpacity
-                  style={dynamicStyles.headerBtn}
-                  onPress={() => setShowVersionHistory(true)}
-                  accessibilityLabel="Version history"
-                  accessibilityRole="button"
-                >
-                  <AppHeaderIcon name="time-outline" color={colors.primary || '#007AFF'} />
-                </TouchableOpacity>
-              ) : null}
               <TouchableOpacity
                 style={dynamicStyles.headerBtn}
                 onPress={() => { if (shareLink) setShowSendLinkModal(true); else setShowShareModal(true); }}
+                accessibilityLabel="Share"
+                accessibilityRole="button"
               >
                 <AppHeaderIcon name="share-outline" color={colors.primary || '#007AFF'} />
               </TouchableOpacity>
@@ -2550,10 +2536,34 @@ export default function DraftEditScreen() {
               >
                 <Text style={dynamicStyles.headerMenuBtnText}>Edit</Text>
               </TouchableOpacity>
-              <TouchableOpacity ref={editorMoreButtonRef} style={dynamicStyles.headerBtn} onPress={handleEditorMoreOptions}>
+              <TouchableOpacity ref={editorMoreButtonRef} style={dynamicStyles.headerBtn} onPress={handleEditorMoreOptions} accessibilityLabel="More options" accessibilityRole="button">
                 <AppHeaderIcon name="ellipsis-horizontal-circle" color={colors.primary || '#007AFF'} />
               </TouchableOpacity>
             </View>
+          </View>
+          <View style={dynamicStyles.headerSubRow}>
+            {draftId && !isNaN(draftId) && !draftsCache.isLocalDraftId(draftId) ? (
+              <>
+                <ClientsButton itemType="file" itemId={draftId} compact />
+                <CreateTaskLink
+                  label="Tasks"
+                  title={filename ? `Follow up: ${filename}` : undefined}
+                  source_type="file"
+                  source_id={draftId}
+                />
+              </>
+            ) : null}
+            <Text style={dynamicStyles.headerStatus} numberOfLines={1}>
+              {saving
+                ? 'Saving…'
+                : saveStatus === 'saved'
+                  ? 'Saved'
+                  : saveStatus === 'local'
+                    ? 'Saved on this device'
+                    : saveStatus === 'error'
+                      ? 'Not saved'
+                      : ''}
+            </Text>
           </View>
           {othersLabel ? (
             <TouchableOpacity

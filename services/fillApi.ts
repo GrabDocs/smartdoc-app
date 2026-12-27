@@ -25,6 +25,7 @@ export interface FillDocumentResponse {
 export interface FillSubmission {
   id: number;
   template_id: number;
+  template_public_id?: string | null;
   template_name?: string;
   filled_file_id?: number | null;
   filled_by_name?: string | null;

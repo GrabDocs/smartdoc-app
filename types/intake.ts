@@ -286,7 +286,7 @@ export const INTAKE_SCHEDULE_STATUS_LABELS: Record<string, string> = {
 };
 
 export const INTAKE_SCHEDULE_STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  active: { bg: '#CCFBF1', text: '#0F766E' },
+  active: { bg: '#DBEAFE', text: '#1D4ED8' },
   paused: { bg: '#FEF3C7', text: '#92400E' },
   completed: { bg: '#E5E7EB', text: '#6B7280' },
 };

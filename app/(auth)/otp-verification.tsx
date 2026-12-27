@@ -7,6 +7,7 @@ import {
     KeyboardAvoidingView,
     Platform,
     Pressable,
+    ScrollView,
     StyleSheet,
     Switch,
     Text,
@@ -76,6 +77,16 @@ function buildUserDataFromAuthCheckData(
 
 const OTP_LENGTH = 6;
 
+function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  return domain ? `${name.slice(0, 2)}***@${domain}` : 'your email address';
+}
+
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 4 ? `your phone ending in ${digits.slice(-4)}` : 'your phone number';
+}
+
 export default function OtpVerificationScreen() {
   const router = useRouter();
   const palette = useThemeColors();
@@ -83,6 +94,7 @@ export default function OtpVerificationScreen() {
   const { setUserFromExternal } = useAuth();
 
   const continueToMainApp = async (loginUser?: unknown) => {
+    Keyboard.dismiss();
     try {
       const webPath = await resolveDefaultHomeWebPath(loginUser);
       navigateTabsThenDefaultHome(router, webPath);
@@ -105,27 +117,12 @@ export default function OtpVerificationScreen() {
   const [trustDevice, setTrustDevice] = useState(
     params.rememberDevice === 'true' || params.rememberDevice === true
   );
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
 
   const hiddenInputRef = useRef<TextInput>(null);
   const cursorAnim = useRef(new Animated.Value(1)).current;
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const needsKeyboardRestoreRef = useRef(false);
-
-  useEffect(() => {
-    const show = Keyboard.addListener(
-      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
-      () => setKeyboardVisible(true),
-    );
-    const hide = Keyboard.addListener(
-      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
-      () => setKeyboardVisible(false),
-    );
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+  const verifyInFlightRef = useRef(false);
 
   // Blinking cursor animation
   useEffect(() => {
@@ -166,6 +163,8 @@ export default function OtpVerificationScreen() {
     };
 
     if (typeof input.isFocused === 'function' && input.isFocused()) {
+      // Already open: blurring here would close and reopen the keyboard.
+      if (Keyboard.isVisible()) return;
       input.blur();
       requestAnimationFrame(() => {
         setTimeout(reopen, Platform.OS === 'android' ? 40 : 16);
@@ -181,6 +180,7 @@ export default function OtpVerificationScreen() {
       const input = hiddenInputRef.current;
       if (!input) return;
       if (typeof input.isFocused === 'function' && input.isFocused()) {
+        if (Keyboard.isVisible()) return;
         input.blur();
         setTimeout(() => hiddenInputRef.current?.focus(), Platform.OS === 'android' ? 40 : 16);
       } else {
@@ -188,7 +188,7 @@ export default function OtpVerificationScreen() {
       }
     };
     const t1 = setTimeout(open, 200);
-    const t2 = setTimeout(open, 500);
+    const t2 = setTimeout(open, 800);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -227,7 +227,7 @@ export default function OtpVerificationScreen() {
   }, [timeLeft]);
 
   const handleOtpChange = (text: string) => {
-    if (isLoading) return;
+    if (verifyInFlightRef.current) return;
     const code = text.replace(/[^A-Za-z0-9]/g, '').slice(0, OTP_LENGTH);
     setOtpValue(code);
     setError('');
@@ -243,6 +243,8 @@ export default function OtpVerificationScreen() {
   };
 
   const handleVerifyOtp = async (code?: string) => {
+    // Autofill can report the same code twice before isLoading has re-rendered.
+    if (verifyInFlightRef.current) return;
     const finalCode = code ?? otpValue;
 
     if (finalCode.length !== OTP_LENGTH) {
@@ -250,6 +252,7 @@ export default function OtpVerificationScreen() {
       return;
     }
 
+    verifyInFlightRef.current = true;
     try {
       setError('');
       setIsLoading(true);
@@ -392,7 +395,7 @@ export default function OtpVerificationScreen() {
         setError(data.message || 'Incorrect code. Please try again.');
         setOtpValue('');
         triggerShake();
-        // Focus while editable=false (isLoading) is ignored — restore after finally.
+        // Reopen the keyboard after finally if the user had dismissed it.
         needsKeyboardRestoreRef.current = true;
       }
     } catch (err) {
@@ -400,6 +403,7 @@ export default function OtpVerificationScreen() {
       console.error('OTP verification error:', err);
       needsKeyboardRestoreRef.current = true;
     } finally {
+      verifyInFlightRef.current = false;
       setIsLoading(false);
     }
   };
@@ -448,7 +452,8 @@ export default function OtpVerificationScreen() {
   };
 
   const getMethodIcon = () => (params.method === 'sms' ? 'phone-portrait' : 'mail');
-  const getMethodText = () => (params.method === 'sms' ? 'phone number' : 'email address');
+  const destination =
+    params.method === 'sms' ? maskPhone(params.userPhone || '') : maskEmail(params.userEmail || '');
 
   const activeIndex = Math.min(otpValue.length, OTP_LENGTH - 1);
 
@@ -458,129 +463,135 @@ export default function OtpVerificationScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <SafeAreaView style={styles.content} edges={['top']}>
-        <View style={styles.iconContainer}>
-          {keyboardVisible ? (
-            <View style={styles.iconSpacer} />
-          ) : (
-            <View style={styles.iconWrapper}>
-              <Ionicons name={getMethodIcon()} size={40} color={Colors.primary} />
-            </View>
-          )}
-        </View>
+        {/* Anchored to the top: a centred layout jumps whenever the keyboard changes height. */}
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.iconWrapper}>
+            <Ionicons name={getMethodIcon()} size={32} color={Colors.primary} />
+          </View>
 
-        <Text style={styles.title}>Enter Verification Code</Text>
-        <Text style={styles.subtitle}>
-          We&apos;ve sent a 6-character code to your {getMethodText()}
-        </Text>
+          <Text style={styles.title}>Enter Verification Code</Text>
+          <Text style={styles.subtitle}>
+            We sent a 6-character code to{' '}
+            <Text style={styles.destination}>{destination}</Text>
+          </Text>
 
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-        {/* Hidden real input that captures all keyboard/autofill input */}
-        <TextInput
-          ref={hiddenInputRef}
-          value={otpValue}
-          onChangeText={handleOtpChange}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
-          keyboardType={Platform.OS === 'ios' ? 'default' : 'visible-password'}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          spellCheck={false}
-          maxLength={OTP_LENGTH}
-          textContentType="oneTimeCode"
-          autoComplete={Platform.OS === 'android'
-            ? (params.method === 'sms' ? 'sms-otp' : 'one-time-code')
-            : undefined}
-          importantForAutofill="yes"
-          editable={!isLoading}
-          showSoftInputOnFocus
-          style={styles.hiddenInput}
-          caretHidden
-          // Allow programmatic focus; taps go through the Pressable overlay.
-          accessible={false}
-        />
-
-        {/* Visual digit boxes — tap restores keyboard even after manual dismiss */}
-        <Pressable onPress={() => focusInput()}>
-          <Animated.View style={[styles.otpContainer, { transform: [{ translateX: shakeAnim }] }]}>
-            {Array.from({ length: OTP_LENGTH }).map((_, i) => {
-              const digit = otpValue[i];
-              const isActive = isFocused && i === activeIndex && !isLoading;
-              const isFilled = !!digit;
-
-              return (
-                <View
-                  key={i}
-                  style={[
-                    styles.otpBox,
-                    isFilled && styles.otpBoxFilled,
-                    isActive && styles.otpBoxActive,
-                    !!error && styles.otpBoxError,
-                  ]}
-                >
-                  {digit ? (
-                    <Text style={styles.otpDigit}>{digit}</Text>
-                  ) : isActive ? (
-                    <Animated.View style={[styles.cursor, { opacity: cursorAnim }]} />
-                  ) : null}
-                </View>
-              );
-            })}
-          </Animated.View>
-        </Pressable>
-
-        {timeLeft > 0 ? (
-          <Text style={styles.timerText}>Code expires in {formatTime(timeLeft)}</Text>
-        ) : (
-          <Text style={styles.expiredText}>Code has expired. Please request a new one.</Text>
-        )}
-
-        {/* Trust This Device */}
-        <View style={styles.trustDeviceContainer}>
-          <Switch
-            value={trustDevice}
-            onValueChange={setTrustDevice}
-            trackColor={{ false: palette.switchTrackOff, true: palette.switchTrackOn }}
-            thumbColor={palette.switchThumbAndroid(trustDevice)}
-            ios_backgroundColor={palette.switchTrackOff}
-            style={styles.trustDeviceSwitch}
+          {/* Hidden real input that captures all keyboard/autofill input */}
+          <TextInput
+            ref={hiddenInputRef}
+            value={otpValue}
+            onChangeText={handleOtpChange}
+            onFocus={() => setIsFocused(true)}
+            onBlur={() => setIsFocused(false)}
+            keyboardType={Platform.OS === 'ios' ? 'default' : 'visible-password'}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            spellCheck={false}
+            maxLength={OTP_LENGTH}
+            textContentType="oneTimeCode"
+            autoComplete={Platform.OS === 'android'
+              ? (params.method === 'sms' ? 'sms-otp' : 'one-time-code')
+              : undefined}
+            importantForAutofill="yes"
+            // Stays editable while verifying: turning it off closes the keyboard and makes
+            // the screen jump. handleOtpChange ignores input during that time.
+            showSoftInputOnFocus
+            style={styles.hiddenInput}
+            caretHidden
+            // Allow programmatic focus; taps go through the Pressable overlay.
+            accessible={false}
           />
-          <Text style={styles.trustDeviceLabel}>Trust this device for 60 days</Text>
-        </View>
 
-        <FeedbackTouchable
-          style={[
-            styles.verifyButton,
-            (isLoading || otpValue.length < OTP_LENGTH) && styles.buttonDisabled,
-          ]}
-          onPress={() => handleVerifyOtp()}
-          disabled={isLoading || otpValue.length < OTP_LENGTH}
-          loading={isLoading}
-          spinnerColor="#fff"
-        >
-          <Text style={styles.verifyButtonText}>Verify Code</Text>
-        </FeedbackTouchable>
+          {/* Visual digit boxes — tap restores keyboard even after manual dismiss */}
+          <Pressable onPress={() => focusInput()}>
+            <Animated.View style={[styles.otpContainer, { transform: [{ translateX: shakeAnim }] }]}>
+              {Array.from({ length: OTP_LENGTH }).map((_, i) => {
+                const digit = otpValue[i];
+                const isActive = isFocused && i === activeIndex && !isLoading;
+                const isFilled = !!digit;
 
-        <View style={styles.resendContainer}>
-          <Text style={styles.resendText}>Didn&apos;t receive the code? </Text>
+                return (
+                  <View
+                    key={i}
+                    style={[
+                      styles.otpBox,
+                      isFilled && styles.otpBoxFilled,
+                      isActive && styles.otpBoxActive,
+                      !!error && styles.otpBoxError,
+                    ]}
+                  >
+                    {digit ? (
+                      <Text style={styles.otpDigit}>{digit}</Text>
+                    ) : isActive ? (
+                      <Animated.View style={[styles.cursor, { opacity: cursorAnim }]} />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </Animated.View>
+          </Pressable>
+
+          {/* Fixed-height line so an error never moves the boxes or buttons. */}
+          <View style={styles.statusLine}>
+            {error ? (
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>
+            ) : timeLeft > 0 ? (
+              <Text style={styles.timerText}>Code expires in {formatTime(timeLeft)}</Text>
+            ) : (
+              <Text style={styles.errorText}>This code has expired. Request a new one.</Text>
+            )}
+          </View>
+
+          {/* Trust This Device */}
+          <View style={styles.trustDeviceContainer}>
+            <Switch
+              value={trustDevice}
+              onValueChange={setTrustDevice}
+              trackColor={{ false: palette.switchTrackOff, true: palette.switchTrackOn }}
+              thumbColor={palette.switchThumbAndroid(trustDevice)}
+              ios_backgroundColor={palette.switchTrackOff}
+              style={styles.trustDeviceSwitch}
+            />
+            <Text style={styles.trustDeviceLabel}>Trust this device for 60 days</Text>
+          </View>
+
           <FeedbackTouchable
-            onPress={handleResendOtp}
-            disabled={isResending || timeLeft > 540}
-            loading={isResending}
-            spinnerColor={Colors.primary}
+            style={[
+              styles.verifyButton,
+              (isLoading || otpValue.length < OTP_LENGTH) && styles.buttonDisabled,
+            ]}
+            onPress={() => handleVerifyOtp()}
+            disabled={isLoading || otpValue.length < OTP_LENGTH}
+            loading={isLoading}
+            spinnerColor="#fff"
           >
-            <Text style={[styles.resendLink, timeLeft > 540 && styles.resendLinkDisabled]}>
-              Resend Code
-            </Text>
+            <Text style={styles.verifyButtonText}>Verify Code</Text>
           </FeedbackTouchable>
-        </View>
 
-        <TouchableOpacity
-          style={styles.backToLoginButton}
-          onPress={() => router.replace('/(auth)')}
-        >
-          <Text style={styles.backToLoginText}>Back to Login</Text>
-        </TouchableOpacity>
+          <View style={styles.resendContainer}>
+            <Text style={styles.resendText}>Didn&apos;t receive the code? </Text>
+            <FeedbackTouchable
+              onPress={handleResendOtp}
+              disabled={isResending || timeLeft > 540}
+              loading={isResending}
+              spinnerColor={Colors.primary}
+            >
+              <Text style={[styles.resendLink, timeLeft > 540 && styles.resendLinkDisabled]}>
+                Resend Code
+              </Text>
+            </FeedbackTouchable>
+          </View>
+
+          <TouchableOpacity
+            style={styles.backToLoginButton}
+            onPress={() => router.replace('/(auth)')}
+          >
+            <Text style={styles.backToLoginText}>Back to Login</Text>
+          </TouchableOpacity>
+        </ScrollView>
       </SafeAreaView>
     </KeyboardAvoidingView>
   );
@@ -593,24 +604,19 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    padding: 20,
-    justifyContent: 'center',
   },
-  iconContainer: {
-    alignItems: 'center',
-    marginBottom: 30,
-    height: 80,
-    justifyContent: 'center',
-  },
-  iconSpacer: {
-    width: 80,
-    height: 80,
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 32,
+    paddingBottom: 32,
   },
   iconWrapper: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#e3f2fd',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#eff6ff',
+    alignSelf: 'center',
+    marginBottom: 20,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -624,13 +630,20 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 16,
     textAlign: 'center',
-    color: '#666',
-    marginBottom: 30,
+    color: '#4b5563',
+    marginBottom: 24,
+  },
+  destination: {
+    fontWeight: '600',
+    color: Colors.text,
+  },
+  statusLine: {
+    minHeight: 40,
+    marginBottom: 12,
   },
   errorText: {
-    color: '#ef4444',
+    color: '#b91c1c',
     textAlign: 'center',
-    marginBottom: 16,
     fontSize: 14,
   },
   hiddenInput: {
@@ -644,25 +657,24 @@ const styles = StyleSheet.create({
   },
   otpContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-    paddingHorizontal: 10,
+    justifyContent: 'center',
+    marginBottom: 12,
   },
   otpBox: {
     flex: 1,
-    maxWidth: 40,
-    height: 52,
-    marginHorizontal: 2,
+    maxWidth: 52,
+    height: 56,
+    marginHorizontal: 4,
     borderWidth: 2,
-    borderColor: '#e0e0e0',
-    borderRadius: 10,
+    borderColor: '#d1d5db',
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fafafa',
+    backgroundColor: '#fff',
   },
   otpBoxFilled: {
     borderColor: Colors.primary,
-    backgroundColor: '#f0f8ff',
+    backgroundColor: '#eff6ff',
   },
   otpBoxActive: {
     borderColor: Colors.primary,
@@ -675,11 +687,11 @@ const styles = StyleSheet.create({
   },
   otpBoxError: {
     borderColor: '#ef4444',
-    backgroundColor: '#fff5f5',
+    backgroundColor: '#fef2f2',
   },
   otpDigit: {
-    fontSize: 18,
-    fontWeight: 'bold',
+    fontSize: 24,
+    fontWeight: '800',
     color: Colors.text,
   },
   cursor: {
@@ -690,15 +702,8 @@ const styles = StyleSheet.create({
   },
   timerText: {
     textAlign: 'center',
-    color: '#666',
+    color: '#4b5563',
     fontSize: 14,
-    marginBottom: 20,
-  },
-  expiredText: {
-    textAlign: 'center',
-    color: '#ef4444',
-    fontSize: 14,
-    marginBottom: 20,
   },
   trustDeviceContainer: {
     flexDirection: 'row',
@@ -717,7 +722,7 @@ const styles = StyleSheet.create({
   },
   verifyButton: {
     backgroundColor: Colors.primary,
-    borderRadius: 8,
+    borderRadius: 12,
     height: 50,
     justifyContent: 'center',
     alignItems: 'center',
@@ -735,7 +740,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 12,
   },
   resendText: {
     color: '#666',

@@ -52,6 +52,12 @@ import { NotificationsInboxContent } from '../components/NotificationsInboxConte
 import { ProfileMenuPopover } from '../components/ProfileMenuPopover';
 import { UploadOptionsModal } from '../components/UploadOptionsModal';
 import PendingTasksModal from '../../components/clients/PendingTasksModal';
+import {
+  attentionIsDismissed,
+  attentionItemKeys,
+  readDismissedAttention,
+  writeDismissedAttention,
+} from '../../utils/attentionDismiss';
 import { useAuth } from '../context/auth';
 import { pushNotificationService } from '../services/pushNotifications';
 
@@ -253,6 +259,8 @@ function DashboardScreen() {
   const [reachInMeeting, setReachInMeeting] = useState(false);
   const [clientsCount, setClientsCount] = useState(0);
   const [attentionItems, setAttentionItems] = useState<AttentionQueueItem[]>([]);
+  const [dismissedAttention, setDismissedAttention] = useState<string[] | null>(null);
+  const [attentionDismissReady, setAttentionDismissReady] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [recentAppKeys, setRecentAppKeys] = useState<string[]>([]);
 
@@ -347,7 +355,12 @@ function DashboardScreen() {
     } catch {
       /* keep prior attention rather than flashing an empty block */
     }
-  }, [refreshVisibleApps, isHomeAppVisible]);
+    const scope = user?.id ? String(user.id) : '';
+    if (scope) {
+      setDismissedAttention(await readDismissedAttention(scope));
+      setAttentionDismissReady(true);
+    }
+  }, [refreshVisibleApps, isHomeAppVisible, user?.id]);
 
   const loadDashboardData = useCallback(async (forceRefresh = false) => {
     // console.log('🏠 Starting dashboard data load...');
@@ -847,6 +860,16 @@ function DashboardScreen() {
       i.attention?.status === 'needs_attention' ||
       i.attention?.status === 'waiting'
   );
+  const attentionKeys = attentionItemKeys(attentionItems);
+  const attentionDismissed =
+    !attentionDismissReady || attentionIsDismissed(attentionKeys, dismissedAttention);
+
+  const dismissAttention = () => {
+    const scope = user?.id ? String(user.id) : '';
+    if (!scope) return;
+    setDismissedAttention(attentionKeys);
+    void writeDismissedAttention(scope, attentionKeys);
+  };
 
   const handleNotificationBellPress = useCallback(() => {
     // Defer opening so the same pointer event cannot hit the modal backdrop (web + some native).
@@ -1203,13 +1226,23 @@ function DashboardScreen() {
         {/* Client attention — only if My Clients is visible and user has clients */}
         {isHomeAppVisible('clients') && clientsCount > 0 ? (
           <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-            {hasPendingAttention ? (
+            {hasPendingAttention && !attentionDismissed ? (
               <>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Text style={[dynamicStyles.sectionTitle, { marginBottom: 0 }]}>Needs attention</Text>
-                  <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
-                    <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
+                      <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={dismissAttention}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close Needs attention"
+                    >
+                      <Ionicons name="close" size={20} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
                 {attentionItems.slice(0, 5).map((item) => (
                   <TouchableOpacity
@@ -1250,7 +1283,7 @@ function DashboardScreen() {
                   <Text style={{ color: '#0D9488', fontWeight: '600', marginTop: 4 }}>View all clients</Text>
                 </TouchableOpacity>
               </>
-            ) : (
+            ) : hasPendingAttention ? null : (
               <View
                 style={{
                   backgroundColor: 'rgba(13,148,136,0.1)',

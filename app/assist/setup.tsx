@@ -33,12 +33,14 @@ import {
 const LOOKBACKS = [
   { id: '1w', label: '1 week' },
   { id: '30d', label: '30 days' },
+  { id: '90d', label: '90 days' },
+  { id: '1y', label: '1 year' },
   { id: 'custom', label: 'From' },
 ];
 
 function earliestLookbackDate(): Date {
   const earliest = new Date();
-  earliest.setDate(earliest.getDate() - 30);
+  earliest.setDate(earliest.getDate() - 365);
   return earliest;
 }
 
@@ -92,7 +94,7 @@ export default function AssistSetupScreen() {
     if (!saved) return;
     if (saved.lookback_mode) {
       const mode = String(saved.lookback_mode);
-      setLookback(mode === '1w' || mode === 'custom' ? mode : '30d');
+      setLookback(LOOKBACKS.some((option) => option.id === mode) ? mode : '30d');
     }
     if (saved.brief_local_time) {
       const t = String(saved.brief_local_time);
@@ -229,7 +231,7 @@ export default function AssistSetupScreen() {
       return;
     }
     if (lookback === 'custom' && fromAt && fromAt < earliestLookbackDate()) {
-      Alert.alert('Start date', 'Start date cannot be more than 30 days ago.');
+      Alert.alert('Start date', 'Start date cannot be more than 1 year ago.');
       return;
     }
     setSaving(true);
@@ -361,7 +363,7 @@ export default function AssistSetupScreen() {
         {lookback === 'custom' ? (
           <View style={{ marginTop: 8 }}>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              Uses your account timezone. Mail on or after this moment is imported, and the start cannot be more than 30 days ago.
+              Uses your account timezone. Mail on or after this moment is imported, and the start cannot be more than 1 year ago.
             </Text>
             {showIosFrom && Platform.OS === 'ios' ? (
               <View>

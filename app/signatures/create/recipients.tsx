@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
@@ -7,7 +6,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TouchableOpacity,
   View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../../components/FeedbackTouchable';
@@ -18,6 +16,7 @@ import { getEnvelope, putRecipients, updateEnvelopeDraft } from '../../../servic
 import type { RecipientInput } from '../../../types/signature';
 import { saveDraftStep } from '../../../services/signatureSessionCache';
 import { findInvalidEmails, invalidEmailsMessage, isValidEmail } from '../../../utils/emailValidation';
+import { reindexSigners } from '../../../utils/signatureRecipients';
 
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
@@ -28,7 +27,7 @@ export default function RecipientsScreen() {
   const colors = useThemeColors();
   const { user } = useAuth();
   const [recipients, setRecipients] = useState<RecipientInput[]>([
-    { email: '', name: '', role: 'signer', order_index: 0 },
+    { email: '', name: '', role: 'signer', order_index: 1 },
   ]);
   const [reminderEnabled, setReminderEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,14 +38,16 @@ export default function RecipientsScreen() {
       const existing = res.envelope.recipients ?? [];
       if (existing.length) {
         setRecipients(
-          existing.map((r) => ({
-            email: r.email,
-            name: r.name ?? undefined,
-            role: r.role,
-            order_index: r.order_index,
-            auth_required: r.auth_required,
-            phone_verification_required: r.phone_verification_required,
-            phone_number: r.phone_number ?? undefined })),
+          reindexSigners(
+            existing.map((r) => ({
+              email: r.email,
+              name: r.name ?? undefined,
+              role: r.role,
+              order_index: r.order_index,
+              auth_required: r.auth_required,
+              phone_verification_required: r.phone_verification_required,
+              phone_number: r.phone_number ?? undefined })),
+          ),
         );
       }
       setReminderEnabled(res.envelope.reminder_enabled ?? true);
@@ -81,7 +82,7 @@ export default function RecipientsScreen() {
       await updateEnvelopeDraft(envelopeId!, { reminder_enabled: reminderEnabled });
       await putRecipients(
         envelopeId!,
-        recipients.filter((r) => isValidEmail(r.email)).map((r) => ({
+        reindexSigners(recipients.filter((r) => isValidEmail(r.email))).map((r) => ({
           ...r,
           phone_number: r.phone_verification_required ? r.phone_number?.trim() : undefined })),
       );

@@ -28,8 +28,8 @@ export default function FillEntryScreen() {
       setBusy(true);
       const asset = await pickDocumentForFill();
       if (!asset?.uri) return;
-      const { templateId } = await uploadDocumentForFillable(asset);
-      router.replace(hubFillEditorRoute(templateId));
+      const { templateRef } = await uploadDocumentForFillable(asset);
+      router.replace(hubFillEditorRoute(templateRef));
     } catch (e: unknown) {
       Alert.alert('Upload failed', e instanceof Error ? e.message : 'Try again');
     } finally {

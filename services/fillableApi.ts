@@ -122,17 +122,32 @@ function isNonRetryableFillableError(err: unknown): boolean {
   return status === 400 || status === 422;
 }
 
+function templateRouteId(template: { id: number; public_id?: string }): string {
+  const publicId = template.public_id?.trim();
+  return publicId || String(template.id);
+}
+
 /** Find or create a fillable template for an account file. */
 export async function resolveFillableTemplateForFile(
   fileId: number,
   displayName: string,
 ): Promise<number> {
+  const resolved = await resolveFillableTemplateRefForFile(fileId, displayName);
+  return resolved.templateId;
+}
+
+async function resolveFillableTemplateRefForFile(
+  fileId: number,
+  displayName: string,
+): Promise<{ templateId: number; templateRef: string }> {
   const name = sanitizeDisplayFilename(displayName);
   const templates = await listFillableTemplates();
   const existing = templates.find((t) => t.file_id === fileId);
-  if (existing) return existing.id;
+  if (existing) {
+    return { templateId: existing.id, templateRef: templateRouteId(existing) };
+  }
   const created = await createFillableTemplate(fileId, name);
-  return created.id;
+  return { templateId: created.id, templateRef: templateRouteId(created) };
 }
 
 const FILLABLE_READY_POLL_MS = 1500;
@@ -196,13 +211,16 @@ export async function ensureFillableTemplateReady(
   fileId: number,
   displayName: string,
   options?: { waitForPages?: boolean },
-): Promise<{ templateId: number }> {
-  const templateId = await resolveFillableTemplateForFile(fileId, displayName);
+): Promise<{ templateId: number; templateRef: string }> {
+  const resolved = await resolveFillableTemplateRefForFile(fileId, displayName);
   if (options?.waitForPages === false) {
-    return { templateId };
+    return resolved;
   }
-  await waitForFillablePageImages(templateId);
-  return { templateId };
+  const ready = await waitForFillablePageImages(resolved.templateRef);
+  return {
+    templateId: resolved.templateId,
+    templateRef: ready.public_id?.trim() || resolved.templateRef,
+  };
 }
 
 export interface FillableTemplateFromLibrary {

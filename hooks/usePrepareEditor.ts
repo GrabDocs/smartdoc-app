@@ -146,7 +146,23 @@ export interface PrepareEditorActions {
 
 type TimestampedOp = UndoOperation & { _ts?: number };
 
-export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
+export interface PrepareEditorOptions {
+  /**
+   * Size the page to the screen width only, starting fully visible. The page then
+   * keeps its size when the controls below it or the keyboard change height.
+   */
+  fitWidth?: boolean;
+}
+
+/** Page padding inside PreparePageCanvas. */
+const CANVAS_PAD_V = 16;
+const CANVAS_PAD_H = 8;
+/** Room kept around a selected field for its delete and resize handles. */
+const REVEAL_MARGIN = 24;
+
+export function usePrepareEditor(
+  { fitWidth = false }: PrepareEditorOptions = {},
+): PrepareEditorState & PrepareEditorActions {
   const [fields, setFields] = useState<WizardField[]>([]);
   const [deletedFields, setDeletedFields] = useState<WizardField[]>([]);
   const [isDirty, setIsDirty] = useState(false);
@@ -159,7 +175,7 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const [pageImages, setPageImages] = useState<string[]>([]);
   const [pageDimensions, setPageDimensionsMap] = useState<Record<number, PageDimensions>>({});
   const [viewportSize, setViewportSizeState] = useState<ViewportSize>({ w: 0, h: 0 });
-  const [zoomLevel, setZoomLevelState] = useState(DEFAULT_ZOOM);
+  const [zoomLevel, setZoomLevelState] = useState(fitWidth ? 1 : DEFAULT_ZOOM);
   const [scrollPos, setScrollPosState] = useState({ x: 0, y: 0 });
   const [scrollCommandNonce, setScrollCommandNonce] = useState(0);
   const [prepareTool, setPrepareTool_] = useState<PrepareTool>('cursor');
@@ -190,7 +206,6 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   fieldsRef.current = fields;
   deletedFieldsRef.current = deletedFields;
   zoomRef.current = zoomLevel;
-  scrollRef.current = scrollPos;
   viewportRef.current = viewportSize;
   selectedRef.current = selectedFieldIds;
   prepareToolRef.current = prepareTool;
@@ -201,9 +216,21 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const pageDim = pageDimensions[currentPage] ?? { w: 0, h: 0 };
   pageDimRef.current = pageDim;
 
+  const fitScaleFor = useCallback(
+    (dim: PageDimensions, viewport: ViewportSize) =>
+      fitWidth
+        ? computeFitScale(
+            { width: dim.w, height: dim.h },
+            Math.max(0, viewport.w - CANVAS_PAD_H * 2),
+            Number.MAX_SAFE_INTEGER,
+          )
+        : computeFitScale({ width: dim.w, height: dim.h }, viewport.w, viewport.h),
+    [fitWidth],
+  );
   const fitScale = useMemo(
-    () => computeFitScale({ width: pageDim.w, height: pageDim.h }, viewportSize.w, viewportSize.h),
-    [pageDim.w, pageDim.h, viewportSize.w, viewportSize.h],
+    () =>
+      fitScaleFor({ w: pageDim.w, h: pageDim.h }, { w: viewportSize.w, h: viewportSize.h }),
+    [fitScaleFor, pageDim.w, pageDim.h, viewportSize.w, viewportSize.h],
   );
   fitScaleRef.current = fitScale;
 
@@ -356,6 +383,31 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
   const setScrollPos = useCallback((pos: { x: number; y: number }) => {
     applyProgrammaticScroll(pos);
   }, [applyProgrammaticScroll]);
+
+  // Opening the field panel shortens the page area; keep the selected field in view.
+  useEffect(() => {
+    if (!fitWidth || !primarySelectedFieldId || viewportSize.h <= 0) return;
+    const field = fieldsRef.current.find((f) => f.id === primarySelectedFieldId);
+    if (!field || (field.page ?? 0) !== currentPageRef.current) return;
+    if (field.x == null || field.y == null || field.w == null || field.h == null) return;
+    const { renderedW, renderedH } = computeRenderedSize(
+      { width: pageDimRef.current.w, height: pageDimRef.current.h },
+      fitScaleRef.current,
+      zoomRef.current,
+    );
+    const px = fieldToPixelRect(
+      { x: field.x, y: field.y, w: field.w, h: field.h },
+      renderedW,
+      renderedH,
+    );
+    const top = CANVAS_PAD_V + px.top - REVEAL_MARGIN;
+    const bottom = CANVAS_PAD_V + px.top + px.height + REVEAL_MARGIN;
+    const { x, y } = scrollRef.current;
+    let next = y;
+    if (bottom > next + viewportSize.h) next = bottom - viewportSize.h;
+    if (top < next) next = Math.max(0, top);
+    if (Math.abs(next - y) > 2) applyProgrammaticScroll({ x, y: next });
+  }, [applyProgrammaticScroll, fitWidth, primarySelectedFieldId, viewportSize.h]);
 
   // ─── zoom ────────────────────────────────────────────────────────────────
   const setZoomLevel = useCallback((level: number) => {
@@ -554,7 +606,7 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     const vs = viewportRef.current;
 
     if (dim.w > 0 && vs.w > 0 && vs.h > 0) {
-      const fs = computeFitScale({ width: dim.w, height: dim.h }, vs.w, vs.h);
+      const fs = fitScaleFor(dim, vs);
       const { renderedW, renderedH } = computeRenderedSize(
         { width: dim.w, height: dim.h }, fs, zoomRef.current,
       );
@@ -563,8 +615,6 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
         renderedW,
         renderedH,
       );
-      const CANVAS_PAD_V = 16;
-      const CANVAS_PAD_H = 8;
       const pageLeft = Math.max(0, (Math.max(vs.w, renderedW + CANVAS_PAD_H * 2) - renderedW) / 2);
       const fieldCenterX = pageLeft + px.left + px.width / 2;
       const fieldCenterY = CANVAS_PAD_V + px.top + px.height / 2;
@@ -581,7 +631,7 @@ export function usePrepareEditor(): PrepareEditorState & PrepareEditorActions {
     setFields((prev) =>
       prev.map((f) => f.id === fieldId ? { ...f, lastTouchedAt: Date.now() } : f),
     );
-  }, [pageDimensions, applyProgrammaticScroll, setGestureLocked]);
+  }, [pageDimensions, applyProgrammaticScroll, fitScaleFor, setGestureLocked]);
 
   const clearSelection = useCallback(() => {
     if (gestureLock.current) return;

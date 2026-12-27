@@ -1,36 +1,56 @@
 /**
- * PreparePdfScreen — thin shell wired to usePrepareEditor.
+ * PreparePdfScreen — place signature fields on a document.
  *
- * Responsibilities:
- * - Load template on mount
- * - Back navigation dirty guard (custom header back + beforeRemove for hardware/swipe back)
- * - Delegate all state/actions to the hook
- * - Compose header, tool palette, canvas, and properties sheet
+ * The page fills the screen. Below it is either the tray of field types or,
+ * once a field is selected, that field's settings. All editing state lives in
+ * usePrepareEditor.
  */
 
 import { useNavigation } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  ScrollView,
+  Animated,
+  Keyboard,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { GestureHandlerRootView, type ScrollView } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../../../components/FeedbackTouchable';
-import PrepareHeader from '../../../../components/signatures/prepare/PrepareHeader';
+import PrepareFieldTray from '../../../../components/signatures/prepare/PrepareFieldTray';
 import PreparePageCanvas from '../../../../components/signatures/prepare/PreparePageCanvas';
-import PreparePropertiesSheet, {
-  PREPARE_PROPERTIES_SHEET_HEIGHT,
-} from '../../../../components/signatures/prepare/PreparePropertiesSheet';
-import PrepareToolPalette from '../../../../components/signatures/prepare/PrepareToolPalette';
+import PreparePropertiesSheet from '../../../../components/signatures/prepare/PreparePropertiesSheet';
+import PrepareTopBar from '../../../../components/signatures/prepare/PrepareTopBar';
 import { usePrepareEditor } from '../../../../hooks/usePrepareEditor';
 import { useThemeColors } from '../../../../hooks/useThemeColors';
+
+/**
+ * Lifts the controls above the iOS keyboard without resizing the page.
+ * Android already resizes the window (softwareKeyboardLayoutMode).
+ */
+function useKeyboardLift(bottomInset: number): Animated.Value {
+  const lift = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const animate = (toValue: number, duration: number) =>
+      Animated.timing(lift, { toValue, duration, useNativeDriver: false }).start();
+    const show = Keyboard.addListener('keyboardWillShow', (e) =>
+      animate(-Math.max(0, e.endCoordinates.height - bottomInset), e.duration || 250),
+    );
+    const hide = Keyboard.addListener('keyboardWillHide', (e) => animate(0, e.duration || 250));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [bottomInset, lift]);
+  return lift;
+}
 
 export default function PreparePdfScreen() {
   const { templateId } = useLocalSearchParams<{ templateId: string }>();
@@ -38,63 +58,59 @@ export default function PreparePdfScreen() {
   const navigation = useNavigation();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
-  const editor = usePrepareEditor();
+  const editor = usePrepareEditor({ fitWidth: true });
+  const { load, save } = editor;
   const scrollRef = useRef<ScrollView>(null);
-  const [sheetHeight, setSheetHeight] = useState(PREPARE_PROPERTIES_SHEET_HEIGHT);
-  const sheetOpen = !!editor.primarySelectedFieldId;
-  const canvasBottomReserve = sheetOpen ? sheetHeight : 0;
+  const lift = useKeyboardLift(insets.bottom);
   // Keep a stable ref to isDirty so the beforeRemove listener doesn't go stale
   const isDirtyRef = useRef(editor.isDirty);
   isDirtyRef.current = editor.isDirty;
 
-  // Load template on mount
   useEffect(() => {
-    if (templateId) {
-      void editor.load(templateId);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateId]);
+    if (templateId) void load(templateId);
+  }, [load, templateId]);
 
-  // Intercept Android hardware back / swipe-back while dirty
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (!isDirtyRef.current) return;
-      e.preventDefault();
-      Alert.alert(
-        'Unsaved changes',
-        'You have unsaved changes. Discard and go back?',
-        [
+  // The only unsaved-changes prompt: covers the back button, swipe and hardware back.
+  useEffect(
+    () =>
+      navigation.addListener('beforeRemove', (e) => {
+        if (!isDirtyRef.current || !templateId) return;
+        e.preventDefault();
+        const leave = () => {
+          isDirtyRef.current = false;
+          navigation.dispatch(e.data.action);
+        };
+        Alert.alert('Save your fields?', undefined, [
           { text: 'Keep editing', style: 'cancel' },
+          { text: 'Discard', style: 'destructive', onPress: leave },
           {
-            text: 'Discard',
-            style: 'destructive',
-            onPress: () => navigation.dispatch(e.data.action),
+            text: 'Save',
+            onPress: () => {
+              void save(templateId).then((saved) => {
+                if (saved) leave();
+              });
+            },
           },
-        ],
-      );
-    });
-    return unsubscribe;
-  }, [navigation]);
+        ]);
+      }),
+    [navigation, save, templateId],
+  );
 
-  const handleBack = useCallback(() => {
-    if (editor.isDirty) {
-      Alert.alert(
-        'Unsaved changes',
-        'You have unsaved changes. Discard and go back?',
-        [
-          { text: 'Keep editing', style: 'cancel' },
-          { text: 'Discard', style: 'destructive', onPress: () => router.back() },
-        ],
-      );
-    } else {
-      router.back();
-    }
-  }, [editor.isDirty, router]);
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/signatures' as any);
+  }, [router]);
 
-  const handleSave = useCallback(() => {
+  const handleDone = async () => {
     if (!templateId) return;
-    void editor.save(templateId);
-  }, [editor, templateId]);
+    Keyboard.dismiss();
+    if (editor.isDirty) {
+      const saved = await save(templateId);
+      if (!saved) return;
+      isDirtyRef.current = false;
+    }
+    goBack();
+  };
 
   // ── Loading state ──────────────────────────────────────────────────────────
   if (editor.isLoading) {
@@ -103,8 +119,8 @@ export default function PreparePdfScreen() {
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={[styles.statusText, { color: colors.textSecondary }]}>
           {editor.isConverting
-            ? 'Preparing document for editing… this can take a bit longer the first time.'
-            : 'Loading template…'}
+            ? 'Preparing the document. This can take longer the first time.'
+            : 'Loading document…'}
         </Text>
       </SafeAreaView>
     );
@@ -114,18 +130,16 @@ export default function PreparePdfScreen() {
   if (editor.loadError) {
     return (
       <SafeAreaView style={[styles.centered, { backgroundColor: colors.background }]}>
-        <Text style={[styles.errorText, { color: colors.error ?? '#EF4444' }]}>
-          {editor.loadError}
-        </Text>
+        <Text style={[styles.errorText, { color: colors.error }]}>{editor.loadError}</Text>
         <FeedbackTouchable
           style={[styles.retryBtn, { backgroundColor: colors.primary }]}
-          onPress={() => (templateId ? editor.load(templateId) : undefined)}
+          onPress={() => (templateId ? load(templateId) : undefined)}
           spinnerColor="#fff"
         >
-          <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.retryText}>Try again</Text>
         </FeedbackTouchable>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backLink}>
-          <Text style={{ color: colors.textSecondary }}>Go back</Text>
+        <TouchableOpacity onPress={goBack} style={styles.backLink} accessibilityRole="button">
+          <Text style={[styles.backText, { color: colors.textSecondary }]}>Go back</Text>
         </TouchableOpacity>
       </SafeAreaView>
     );
@@ -134,38 +148,36 @@ export default function PreparePdfScreen() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaView
-        style={[styles.safe, { backgroundColor: colors.background }]}
+        style={[styles.root, { backgroundColor: colors.background }]}
         edges={['top', 'left', 'right']}
       >
-        {/* Header: back, undo/redo, page nav, zoom, save */}
-        <PrepareHeader
-          editor={editor}
-          onBack={handleBack}
-          onSave={handleSave}
-        />
+        <PrepareTopBar editor={editor} onBack={goBack} onDone={handleDone} />
 
-        {/* Tool palette: cursor + field types + field list */}
-        <PrepareToolPalette editor={editor} />
-
-        {/* Main canvas + overlays — reserve bottom space so the sheet does not cover the page */}
         <View
-          style={[
-            styles.canvasWrapper,
-            canvasBottomReserve > 0 ? { paddingBottom: canvasBottomReserve } : null,
-          ]}
+          style={[styles.canvas, { backgroundColor: colors.surface }]}
+          pointerEvents={editor.isSaving ? 'none' : 'auto'}
         >
-          <PreparePageCanvas
-            editor={editor}
-            scrollRef={scrollRef}
-          />
-
-          {/* Properties sheet slides up when a field is selected */}
-          <PreparePropertiesSheet
-            editor={editor}
-            bottomInset={insets.bottom}
-            onHeightChange={setSheetHeight}
-          />
+          <PreparePageCanvas editor={editor} scrollRef={scrollRef} />
         </View>
+
+        <Animated.View
+          style={[
+            styles.controls,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              paddingBottom: Math.max(8, insets.bottom),
+              transform: [{ translateY: lift }],
+            },
+          ]}
+          pointerEvents={editor.isSaving ? 'none' : 'auto'}
+        >
+          {editor.primarySelectedFieldId ? (
+            <PreparePropertiesSheet editor={editor} />
+          ) : (
+            <PrepareFieldTray editor={editor} />
+          )}
+        </Animated.View>
       </SafeAreaView>
     </GestureHandlerRootView>
   );
@@ -173,8 +185,8 @@ export default function PreparePdfScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safe: { flex: 1 },
-  canvasWrapper: { flex: 1, position: 'relative' },
+  canvas: { flex: 1, overflow: 'hidden' },
+  controls: { borderTopWidth: StyleSheet.hairlineWidth, zIndex: 1 },
   centered: {
     flex: 1,
     alignItems: 'center',
@@ -182,28 +194,15 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingHorizontal: 24,
   },
-  statusText: {
-    fontSize: 14,
-    marginTop: 12,
-  },
-  errorText: {
-    fontSize: 15,
-    textAlign: 'center',
-    lineHeight: 22,
-  },
+  statusText: { fontSize: 15, lineHeight: 21, textAlign: 'center' },
+  errorText: { fontSize: 15, textAlign: 'center', lineHeight: 22 },
   retryBtn: {
+    minHeight: 44,
     paddingHorizontal: 24,
-    paddingVertical: 10,
     borderRadius: 8,
-    marginTop: 4,
+    justifyContent: 'center',
   },
-  retryText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  backLink: {
-    marginTop: 8,
-    padding: 8,
-  },
+  retryText: { color: '#fff', fontWeight: '600', fontSize: 16 },
+  backLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  backText: { fontSize: 15 },
 });

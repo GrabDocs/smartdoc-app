@@ -29,6 +29,13 @@ import {
 } from '../../services/clientsApi';
 import { trackRecentApp } from '../../utils/recentApps';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
+import { useAuth } from '../context/auth';
+import {
+  attentionIsDismissed,
+  attentionItemKeys,
+  readDismissedAttention,
+  writeDismissedAttention,
+} from '../../utils/attentionDismiss';
 
 type FilterTab = 'all' | 'client' | 'us';
 
@@ -50,7 +57,10 @@ export default function ClientsIndexScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [dismissedAttention, setDismissedAttention] = useState<string[] | null>(null);
+  const [attentionDismissReady, setAttentionDismissReady] = useState(false);
   const [debouncedQ, setDebouncedQ] = useState('');
+  const { user } = useAuth();
 
   useEffect(() => {
     void trackRecentApp('clients');
@@ -90,8 +100,25 @@ export default function ClientsIndexScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
-    }, [load])
+      const scope = user?.id ? String(user.id) : '';
+      if (!scope) return;
+      void readDismissedAttention(scope).then((keys) => {
+        setDismissedAttention(keys);
+        setAttentionDismissReady(true);
+      });
+    }, [load, user?.id])
   );
+
+  const attentionKeys = attentionItemKeys(attention);
+  const attentionDismissed =
+    !attentionDismissReady || attentionIsDismissed(attentionKeys, dismissedAttention);
+
+  const dismissAttention = () => {
+    const scope = user?.id ? String(user.id) : '';
+    if (!scope) return;
+    setDismissedAttention(attentionKeys);
+    void writeDismissedAttention(scope, attentionKeys);
+  };
 
   const loadMore = async () => {
     if (loadingMore) return;
@@ -232,13 +259,23 @@ export default function ClientsIndexScreen() {
           contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
           ListHeaderComponent={
-            filter === 'all' && attention.length > 0 ? (
+            filter === 'all' && attention.length > 0 && !attentionDismissed ? (
               <View style={{ marginBottom: 16 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Needs attention</Text>
-                  <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
-                    <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
+                      <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={dismissAttention}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close Needs attention"
+                    >
+                      <Ionicons name="close" size={20} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
                 {attention.slice(0, 5).map((item) => (
                   <TouchableOpacity
@@ -259,6 +296,10 @@ export default function ClientsIndexScreen() {
                   All clients
                 </Text>
               </View>
+            ) : filter === 'all' && attention.length > 0 ? (
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 8 }]}>
+                All clients
+              </Text>
             ) : null
           }
           ListEmptyComponent={
