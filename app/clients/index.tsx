@@ -31,10 +31,9 @@ import { trackRecentApp } from '../../utils/recentApps';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import { useAuth } from '../context/auth';
 import {
-  attentionIsDismissed,
-  attentionItemKeys,
-  readDismissedAttention,
-  writeDismissedAttention,
+  attentionRowDismissKeys,
+  useDismissedAttention,
+  withoutDismissedAttention,
 } from '../../utils/attentionDismiss';
 
 type FilterTab = 'all' | 'client' | 'us';
@@ -57,8 +56,6 @@ export default function ClientsIndexScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [dismissedAttention, setDismissedAttention] = useState<string[] | null>(null);
-  const [attentionDismissReady, setAttentionDismissReady] = useState(false);
   const [debouncedQ, setDebouncedQ] = useState('');
   const { user } = useAuth();
 
@@ -100,25 +97,18 @@ export default function ClientsIndexScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
-      const scope = user?.id ? String(user.id) : '';
-      if (!scope) return;
-      void readDismissedAttention(scope).then((keys) => {
-        setDismissedAttention(keys);
-        setAttentionDismissReady(true);
-      });
-    }, [load, user?.id])
+    }, [load])
   );
 
-  const attentionKeys = attentionItemKeys(attention);
-  const attentionDismissed =
-    !attentionDismissReady || attentionIsDismissed(attentionKeys, dismissedAttention);
-
-  const dismissAttention = () => {
-    const scope = user?.id ? String(user.id) : '';
-    if (!scope) return;
-    setDismissedAttention(attentionKeys);
-    void writeDismissedAttention(scope, attentionKeys);
-  };
+  const {
+    dismissed: dismissedAttention,
+    ready: attentionDismissReady,
+    dismiss: dismissAttention,
+  } = useDismissedAttention(user?.id ? String(user.id) : '');
+  const visibleAttention = useMemo(
+    () => withoutDismissedAttention(attention, dismissedAttention),
+    [attention, dismissedAttention],
+  );
 
   const loadMore = async () => {
     if (loadingMore) return;
@@ -259,38 +249,42 @@ export default function ClientsIndexScreen() {
           contentContainerStyle={{ padding: 16, paddingBottom: listBottomPad }}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
           ListHeaderComponent={
-            filter === 'all' && attention.length > 0 && !attentionDismissed ? (
+            filter === 'all' &&
+            attentionDismissReady &&
+            (visibleAttention.length > 0 || (attention.length > 0 && hasMoreAttention)) ? (
               <View style={{ marginBottom: 16 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Needs attention</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
-                      <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
+                  <TouchableOpacity onPress={() => setTasksOpen(true)} hitSlop={8}>
+                    <Text style={{ color: '#0D9488', fontWeight: '700', fontSize: 13 }}>All pending</Text>
+                  </TouchableOpacity>
+                </View>
+                {visibleAttention.slice(0, 5).map((item) => (
+                  <View
+                    key={item.client.id}
+                    style={[styles.card, styles.attentionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  >
+                    <TouchableOpacity
+                      style={{ flex: 1, minWidth: 0 }}
+                      onPress={() => router.push(`/clients/${item.client.id}` as any)}
+                    >
+                      <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>
+                        {item.client.display_name}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                        {item.attention.next_step?.label ||
+                          attentionStatusLabel(item.attention.status)}
+                      </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      onPress={dismissAttention}
-                      hitSlop={8}
+                      onPress={() => dismissAttention(attentionRowDismissKeys(item))}
+                      hitSlop={10}
                       accessibilityRole="button"
-                      accessibilityLabel="Close Needs attention"
+                      accessibilityLabel={`Dismiss ${item.attention.next_step?.label || item.client.display_name}`}
                     >
-                      <Ionicons name="close" size={20} color={colors.textSecondary} />
+                      <Ionicons name="close" size={18} color={colors.textSecondary} />
                     </TouchableOpacity>
                   </View>
-                </View>
-                {attention.slice(0, 5).map((item) => (
-                  <TouchableOpacity
-                    key={item.client.id}
-                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-                    onPress={() => router.push(`/clients/${item.client.id}` as any)}
-                  >
-                    <Text style={[styles.cardTitle, { color: colors.text }]}>
-                      {item.client.display_name}
-                    </Text>
-                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                      {item.attention.next_step?.label ||
-                        attentionStatusLabel(item.attention.status)}
-                    </Text>
-                  </TouchableOpacity>
                 ))}
                 <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 12 }]}>
                   All clients
@@ -359,6 +353,8 @@ export default function ClientsIndexScreen() {
         visible={tasksOpen}
         onClose={() => setTasksOpen(false)}
         seedItems={attention}
+        dismissed={dismissedAttention}
+        onDismiss={dismissAttention}
       />
       <ClientPickerModal
         isOpen={showCreate}
@@ -420,6 +416,7 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 10,
   },
+  attentionCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   cardRow: {
     flexDirection: 'row',
     alignItems: 'center',

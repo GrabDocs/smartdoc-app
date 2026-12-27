@@ -67,8 +67,8 @@ import { parseUtcMs } from '../../utils/timeFormatting';
 import { truncateAskClientName, truncateChatHeaderTitle } from '../../utils/chatTitleDisplay';
 import { removeFileExtension } from '../../utils/fileUtils';
 import {
-  CHAT_COMPOSER_MAX_HEIGHT,
   CHAT_COMPOSER_MIN_HEIGHT,
+  insertMentionTrigger,
 } from '../../utils/chatComposerMetrics';
 import ChatComposerInput from '../../components/ChatComposerInput';
 import { getChatNetworkErrorMessage, isNetworkError, isRateLimitError } from '../../utils/networkErrors';
@@ -948,6 +948,11 @@ export default function ChatsScreen() {
   // across the onChangeText → onSelectionChange event ordering gap in React Native.
   const newMessageRef = useRef('');
   const mentionCursorRef = useRef(0);
+  const composerInputRef = useRef<TextInput>(null);
+  const [composerFocused, setComposerFocused] = useState(false);
+  useEffect(() => {
+    newMessageRef.current = newMessage;
+  }, [newMessage]);
 
   // Animation and abort controller refs
   const bounceAnim = useRef(new Animated.Value(1)).current;
@@ -1553,17 +1558,18 @@ export default function ChatsScreen() {
   }, [params.workspaceId, params.workspaceName]);
 
   const startBounceAnimation = () => {
-    // Keep only the button bounce animation
+    // Gently pulse the stop icon while a reply is in progress.
+    bounceAnim.stopAnimation();
     Animated.loop(
       Animated.sequence([
         Animated.timing(bounceAnim, {
-          toValue: 1.1,
-          duration: 500,
+          toValue: 0.45,
+          duration: 700,
           useNativeDriver: true,
         }),
         Animated.timing(bounceAnim, {
           toValue: 1,
-          duration: 500,
+          duration: 700,
           useNativeDriver: true,
         }),
       ])
@@ -6929,7 +6935,7 @@ export default function ChatsScreen() {
 
     // @ must be at the very start or preceded by whitespace
     const charBeforeAt = lastAtIndex === 0 ? ' ' : textBeforeCursor[lastAtIndex - 1];
-    if (charBeforeAt !== ' ' && lastAtIndex !== 0) {
+    if (!/\s/.test(charBeforeAt) && lastAtIndex !== 0) {
       setShowMentionModal(false);
       return;
     }
@@ -6937,7 +6943,7 @@ export default function ChatsScreen() {
     const queryAfterAt = textBeforeCursor.substring(lastAtIndex + 1);
 
     // A space after @ means the mention token is done / cancelled
-    if (queryAfterAt.includes(' ')) {
+    if (/\s/.test(queryAfterAt)) {
       setShowMentionModal(false);
       setMentionQuery('');
       setMentionStartIndex(-1);
@@ -7011,6 +7017,23 @@ export default function ChatsScreen() {
         }
       }, 3000);
     }
+  };
+
+  const startMentionFromButton = () => {
+    const input = composerInputRef.current;
+    const current = newMessage;
+    const cursor = input?.isFocused() ? mentionCursorRef.current : current.length;
+    const next = insertMentionTrigger(current, cursor);
+    if (next.text.length > 1000) return;
+    newMessageRef.current = next.text;
+    mentionCursorRef.current = next.cursor;
+    setNewMessage(next.text);
+    detectMention(next.text, next.cursor);
+    input?.focus();
+    requestAnimationFrame(() => {
+      composerInputRef.current?.setSelection(next.cursor, next.cursor);
+      if (newMessageRef.current === next.text) detectMention(next.text, next.cursor);
+    });
   };
 
   const selectMention = (item: any) => {
@@ -8932,11 +8955,11 @@ export default function ChatsScreen() {
               paddingHorizontal: 12,
               paddingVertical: 8,
               borderRadius: 10,
-              backgroundColor: 'rgba(13, 148, 136, 0.12)',
+              backgroundColor: colors.isDark ? 'rgba(59, 130, 246, 0.16)' : colors.primaryLight,
               gap: 8,
             }}
           >
-            <Ionicons name="people-outline" size={16} color="#0D9488" />
+            <Ionicons name="people-outline" size={16} color={colors.tint} />
             <Text style={{ flex: 1, color: colors.text, fontSize: 13 }} numberOfLines={1}>
               Asking about {truncateAskClientName(askClient.name)}
             </Text>
@@ -8998,7 +9021,7 @@ export default function ChatsScreen() {
                 style={{
                   borderRadius: 16,
                   borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: '#0D9488',
+                  borderColor: colors.tint,
                   paddingHorizontal: 12,
                   paddingVertical: 6,
                   backgroundColor: colors.card,
@@ -9007,7 +9030,7 @@ export default function ChatsScreen() {
                 }}
               >
                 <Text
-                  style={{ color: '#0D9488', fontSize: 12, fontWeight: '600' }}
+                  style={{ color: colors.tint, fontSize: 12, fontWeight: '600' }}
                   numberOfLines={1}
                 >
                   {chip}
@@ -9056,45 +9079,66 @@ export default function ChatsScreen() {
             );
           }}
         >
-          <ChatComposerInput
-            shellStyle={dynamicStyles.messageInputShell}
-            inputStyle={dynamicStyles.messageInput}
-            value={newMessage}
-            onChangeText={handleMentionInput}
-            editable={!connectivitySendDisabled}
-            onSelectionChange={(e) => {
-              const { start } = e.nativeEvent.selection;
-              mentionCursorRef.current = start;
-              detectMention(newMessageRef.current, start);
-            }}
-            placeholder={messageInputPlaceholder}
-            placeholderTextColor={colors.textSecondary}
-            returnKeyType="default"
-            maxLength={1000}
-          />
-          <Animated.View
-            style={[
-              dynamicStyles.composerSendWrap,
-              {
-                transform: [{ scale: bounceAnim }],
-              },
-            ]}
-          >
+          <View style={[dynamicStyles.composerBox, composerFocused && dynamicStyles.composerBoxFocused]}>
             <TouchableOpacity
-              style={[
-                dynamicStyles.sendButton,
-                ((!newMessage.trim() && !sendingMessage) || connectivitySendDisabled) && { opacity: 0.5 }
-              ]}
-              onPress={sendingMessage ? stopProcessing : () => void sendMessage()}
-              disabled={(!newMessage.trim() && !sendingMessage) || connectivitySendDisabled}
+              style={[dynamicStyles.composerMentionButton, showMentionModal && dynamicStyles.composerMentionButtonActive]}
+              onPress={startMentionFromButton}
+              disabled={connectivitySendDisabled || sendingMessage}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="Reference a document, bookmark, person, or workspace"
             >
-              {sendingMessage ? (
-                <Ionicons name="close" size={18} color="#fff" />
-              ) : (
-                <Ionicons name="arrow-up" size={18} color="#fff" />
-              )}
+              <Ionicons
+                name="at"
+                size={20}
+                color={showMentionModal ? colors.tint : colors.textSecondary}
+              />
             </TouchableOpacity>
-          </Animated.View>
+            <ChatComposerInput
+              ref={composerInputRef}
+              shellStyle={dynamicStyles.messageInputShell}
+              inputStyle={dynamicStyles.messageInput}
+              value={newMessage}
+              onChangeText={handleMentionInput}
+              editable={!connectivitySendDisabled}
+              onFocus={() => setComposerFocused(true)}
+              onBlur={() => setComposerFocused(false)}
+              onSelectionChange={(e) => {
+                const { start } = e.nativeEvent.selection;
+                mentionCursorRef.current = start;
+                detectMention(newMessageRef.current, start);
+              }}
+              placeholder={messageInputPlaceholder}
+              placeholderTextColor={colors.textSecondary}
+              selectionColor={colors.tint}
+              returnKeyType="default"
+              maxLength={1000}
+            />
+            <View style={dynamicStyles.composerSendWrap}>
+              <TouchableOpacity
+                style={[
+                  dynamicStyles.sendButton,
+                  sendingMessage && dynamicStyles.sendButtonStop,
+                  ((!newMessage.trim() && !sendingMessage) || connectivitySendDisabled) && dynamicStyles.sendButtonIdle,
+                ]}
+                onPress={sendingMessage ? stopProcessing : () => void sendMessage()}
+                disabled={(!newMessage.trim() && !sendingMessage) || connectivitySendDisabled}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={sendingMessage ? 'Stop response' : 'Send message'}
+              >
+                {sendingMessage ? (
+                  <Animated.View style={[dynamicStyles.composerStopIcon, { opacity: bounceAnim }]} />
+                ) : (
+                  <Ionicons
+                    name="arrow-up"
+                    size={20}
+                    color={!newMessage.trim() || connectivitySendDisabled ? colors.textSecondary : '#fff'}
+                  />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
 
         {isEmptyChat ? (
@@ -9768,14 +9812,38 @@ export default function ChatsScreen() {
     emptyChatBottomSpacer: {
       flex: 2,
     },
-    messageInputShell: {
+    composerBox: {
       flex: 1,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
       backgroundColor: colors.surface,
-      borderRadius: 22,
+      borderRadius: 25,
       borderWidth: 1,
       borderColor: colors.border,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
+      padding: 4,
+      gap: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.06,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    composerBoxFocused: {
+      borderColor: colors.tint,
+    },
+    composerMentionButton: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      marginBottom: 2,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    composerMentionButtonActive: {
+      backgroundColor: colors.isDark ? 'rgba(59, 130, 246, 0.18)' : colors.primaryLight,
+    },
+    messageInputShell: {
+      flex: 1,
       overflow: 'hidden',
     },
     messageInput: {
@@ -9787,15 +9855,27 @@ export default function ChatsScreen() {
       ...(Platform.OS === 'android' ? { borderWidth: 0 } : {}),
     },
     composerSendWrap: {
-      marginLeft: 6,
+      marginBottom: 2,
     },
     sendButton: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: '#007AFF',
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.primary,
       justifyContent: 'center',
       alignItems: 'center',
+    },
+    sendButtonIdle: {
+      backgroundColor: colors.border,
+    },
+    sendButtonStop: {
+      backgroundColor: colors.text,
+    },
+    composerStopIcon: {
+      width: 12,
+      height: 12,
+      borderRadius: 2.5,
+      backgroundColor: colors.surface,
     },
     modalOverlay: modalScrimOverlayStyle(colors.isDark, {
       justifyContent: 'center',

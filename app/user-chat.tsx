@@ -2233,14 +2233,24 @@ export default function UserChatScreen() {
     connectivityBannerText: {
       color: colors.text,
     },
-    messageInputShell: {
+    composerBox: {
       flex: 1,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
       backgroundColor: colors.surface,
-      borderRadius: 22,
+      borderRadius: 25,
       borderWidth: 1,
       borderColor: colors.border,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
+      padding: 4,
+      gap: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.06,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    messageInputShell: {
+      flex: 1,
       overflow: 'hidden',
     },
     messageInput: {
@@ -2252,15 +2262,18 @@ export default function UserChatScreen() {
       ...(Platform.OS === 'android' ? { borderWidth: 0 } : {}),
     },
     composerSendWrap: {
-      marginLeft: 6,
+      marginBottom: 2,
     },
     sendButton: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: '#007AFF',
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.primary,
       justifyContent: 'center',
       alignItems: 'center',
+    },
+    sendButtonIdle: {
+      backgroundColor: colors.border,
     },
     modalOverlay: {
       flex: 1,
@@ -2458,8 +2471,10 @@ export default function UserChatScreen() {
       flexShrink: 1,
     },
     composerAttachBtn: {
-      paddingHorizontal: 8,
-      paddingVertical: 8,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      marginBottom: 2,
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -2646,16 +2661,21 @@ export default function UserChatScreen() {
           },
         ]}
       >
+        <View style={dynamicStyles.composerBox}>
         {!isNewChat && selectedChat && !selectedChat.invite_pending ? (
           <TouchableOpacity
             style={dynamicStyles.composerAttachBtn}
             onPress={() => setShowAttachMenu(true)}
+            accessibilityRole="button"
             accessibilityLabel="Attach files"
+            hitSlop={4}
             disabled={sendingMessage || connectivitySendDisabled}
           >
-            <Ionicons name="attach" size={24} color={colors.primary || '#007AFF'} />
+            <Ionicons name="attach" size={22} color={colors.textSecondary} />
           </TouchableOpacity>
-        ) : null}
+        ) : (
+          <View style={{ width: 8 }} />
+        )}
         <ChatComposerInput
           ref={messageInputRef}
           shellStyle={dynamicStyles.messageInputShell}
@@ -2676,16 +2696,20 @@ export default function UserChatScreen() {
         />
         <View style={dynamicStyles.composerSendWrap}>
           <TouchableOpacity
-            style={[dynamicStyles.sendButton, !canSendMessage && { opacity: 0.5 }]}
+            style={[dynamicStyles.sendButton, !canSendMessage && !sendingMessage && dynamicStyles.sendButtonIdle]}
             onPress={handleSendMessage}
             disabled={!canSendMessage && !selectedRecipient}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
           >
             {sendingMessage ? (
               <ActivityIndicator size="small" color="#fff" />
             ) : (
-              <Ionicons name="arrow-up" size={18} color="#fff" />
+              <Ionicons name="arrow-up" size={20} color={canSendMessage ? '#fff' : colors.textSecondary} />
             )}
           </TouchableOpacity>
+        </View>
         </View>
       </View>
     </>

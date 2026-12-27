@@ -24,6 +24,7 @@ import {
   type PendingAttentionTask,
 } from '../../services/clientsApi';
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../../utils/dialogSurfaceStyles';
+import { pendingTaskDismissKeys, withoutDismissedAttention } from '../../utils/attentionDismiss';
 
 type Scope = 'all' | 'us' | 'client';
 
@@ -31,10 +32,14 @@ export default function PendingTasksModal({
   visible,
   onClose,
   seedItems,
+  dismissed,
+  onDismiss,
 }: {
   visible: boolean;
   onClose: () => void;
   seedItems: AttentionQueueItem[];
+  dismissed: ReadonlySet<string>;
+  onDismiss: (keys: string[]) => void;
 }) {
   const router = useRouter();
   const colors = useThemeColors();
@@ -104,7 +109,10 @@ export default function PendingTasksModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, applyCache, loadMore]);
 
-  const tasks = useMemo(() => flattenPendingAttentionTasks(items), [items]);
+  const tasks = useMemo(
+    () => flattenPendingAttentionTasks(withoutDismissedAttention(items, dismissed)),
+    [items, dismissed],
+  );
   const filtered = useMemo(() => {
     const needle = q.toLowerCase();
     return tasks.filter((t) => {
@@ -118,10 +126,11 @@ export default function PendingTasksModal({
   }, [tasks, q, scope]);
 
   useEffect(() => {
-    if (!visible || !q || loadingMoreRef.current || !hasMoreRef.current) return;
+    if (!visible || loadingMoreRef.current || !hasMoreRef.current) return;
+    if (!q && (dismissed.size === 0 || items.length === 0)) return;
     if (filtered.length >= 12) return;
     void loadMore(false);
-  }, [visible, q, filtered.length, loadMore]);
+  }, [visible, q, filtered.length, loadMore, items.length, dismissed.size]);
 
   const openTask = useCallback(
     (task: PendingAttentionTask) => {
@@ -144,6 +153,7 @@ export default function PendingTasksModal({
       const dot = task.overdue ? '#EF4444' : onUs ? '#3B82F6' : '#F59E0B';
       const dueLabel = formatPendingTaskDue(task.due_at);
       return (
+        <View style={styles.rowWrap}>
         <TouchableOpacity onPress={() => openTask(task)} style={styles.row}>
           <View style={[styles.dot, { backgroundColor: dot }]} />
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -184,9 +194,19 @@ export default function PendingTasksModal({
             </Text>
           </View>
         </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => onDismiss(pendingTaskDismissKeys(task))}
+          hitSlop={8}
+          style={styles.dismiss}
+          accessibilityRole="button"
+          accessibilityLabel={`Dismiss ${task.label}`}
+        >
+          <Ionicons name="close" size={18} color={colors.textSecondary} />
+        </TouchableOpacity>
+        </View>
       );
     },
-    [colors, openTask],
+    [colors, openTask, onDismiss],
   );
 
   const subtitle =
@@ -345,7 +365,10 @@ const styles = StyleSheet.create({
   scopeRow: { flexDirection: 'row', gap: 8 },
   scopeChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
   list: { flex: 1 },
+  rowWrap: { flexDirection: 'row', alignItems: 'center' },
+  dismiss: { padding: 8 },
   row: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,

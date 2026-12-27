@@ -38,7 +38,6 @@ import { useDraftsSplitOptional } from '../../../contexts/DraftsSplitContext';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { apiClient } from '../../../services/api';
 import { toAlertMessage } from '../../../utils/alertUtils';
-import { findInvalidEmails, invalidEmailsMessage, parseEmailList } from '../../../utils/emailValidation';
 import {
   anchoredPopoverCardStyle,
   anchoredPopoverOverlayStyle,
@@ -52,13 +51,13 @@ import { draftsCache, isNetworkError } from '../../../utils/draftsCache';
 import { syncSingleLocalDraft } from '../../../utils/draftsOfflineSync';
 import { saveLastOpenedDraft } from '../../../utils/lastOpenedDraft';
 import { secureStorage } from '../../../utils/storage';
-import { FeedbackTouchable } from '../../../components/FeedbackTouchable';
 import { AnimatedHeaderContainer } from '../../components/AnimatedHeaderContainer';
 import { TapToToggleHeaderView } from '../../components/TapToToggleHeaderView';
 import { useAuth } from '../../context/auth';
 
 import AppBackButton from '../../../components/AppBackButton';
 import DraftFindBar from '../../../components/drafts/DraftFindBar';
+import NoteShareSheet from '../../../components/drafts/NoteShareSheet';
 import VersionHistorySheet from '../../components/drafts/VersionHistorySheet';
 import {
   DRAFT_EDITOR_FEATURES_JS,
@@ -802,27 +801,7 @@ export default function DraftEditScreen() {
   const [presenceEditors, setPresenceEditors] = useState<Map<string, string>>(new Map());
   const [showShareModal, setShowShareModal] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
-  const [showSendLinkModal, setShowSendLinkModal] = useState(false);
   const [showEditorsModal, setShowEditorsModal] = useState(false);
-  const [shareLink, setShareLink] = useState<string | null>(null);
-  const [shareLinkExpiresInDays, setShareLinkExpiresInDays] = useState<number | undefined>(undefined);
-  const [linkLoading, setLinkLoading] = useState(false);
-  const [shareRole, setShareRole] = useState<'viewer' | 'member' | 'admin'>('viewer');
-  const [shareExpirationDays, setShareExpirationDays] = useState('');
-  const [shareEmails, setShareEmails] = useState('');
-  const [shareMessage, setShareMessage] = useState('');
-  const [sendingEmail, setSendingEmail] = useState(false);
-  const [externalShares, setExternalShares] = useState<Array<{
-    id: number;
-    share_type: string;
-    role: string;
-    is_active: boolean;
-    expires_at: string | null;
-    revoked_at: string | null;
-    created_at: string;
-    token?: string;
-  }>>([]);
-  const [loadingShares, setLoadingShares] = useState(false);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [showColorPicker, setShowColorPicker] = useState<'fore' | 'back' | null>(null);
@@ -884,100 +863,6 @@ export default function DraftEditScreen() {
       if (localSaveToastTimerRef.current) clearTimeout(localSaveToastTimerRef.current);
     };
   }, []);
-
-  // Load external shares when modals open
-  useEffect(() => {
-    if ((showShareModal || showSendLinkModal) && draftId && !isNaN(draftId)) {
-      loadExternalShares();
-    }
-  }, [showShareModal, showSendLinkModal, draftId]);
-
-  const loadExternalShares = useCallback(async () => {
-    if (!draftId || isNaN(draftId)) return;
-    setLoadingShares(true);
-    try {
-      const res = await apiClient.getFileExternalShares(draftId);
-      if ((res as any)?.success) {
-        setExternalShares((res as any).shares || []);
-      }
-    } catch (e: any) {
-      // Only pass strings to console - passing objects can cause "cannot be cast to String" native crash
-      const msg = e?.message ?? (typeof e?.response?.data?.message === 'string' ? e.response.data.message : null) ?? 'Unknown error';
-      console.error('Failed to load external shares:', msg);
-    } finally {
-      setLoadingShares(false);
-    }
-  }, [draftId, userId]);
-
-  const handleRevokeShare = useCallback(async (shareId: number) => {
-    if (!draftId || isNaN(draftId)) return;
-    Alert.alert(
-      'Revoke Share Link',
-      'Are you sure you want to revoke this share link? It will no longer be accessible.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Revoke',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const res = await apiClient.revokeFileShare(draftId, shareId);
-              if ((res as any)?.success) {
-                Alert.alert('Success', 'Share link revoked');
-                loadExternalShares();
-                // Clear shareLink if the revoked share matches the current one
-                if (shareLink) {
-                  const share = externalShares.find(s => s.id === shareId);
-                  if (share?.token && shareLink.includes(share.token)) {
-                    setShareLink(null);
-                  }
-                }
-              } else {
-                Alert.alert('Error', toAlertMessage((res as any)?.message, 'Failed to revoke share link'));
-              }
-            } catch (e: any) {
-              Alert.alert('Error', toAlertMessage(e?.message ?? e?.response?.data?.message, 'Failed to revoke share link'));
-            }
-          },
-        },
-      ]
-    );
-  }, [draftId, shareLink, externalShares, loadExternalShares]);
-
-  const handleDeleteShare = useCallback(async (shareId: number) => {
-    if (!draftId || isNaN(draftId)) return;
-    Alert.alert(
-      'Delete Share Link',
-      'Are you sure you want to permanently delete this revoked share link? This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const res = await apiClient.deleteFileShare(draftId, shareId);
-              if ((res as any)?.success) {
-                Alert.alert('Success', 'Share link deleted');
-                loadExternalShares();
-              } else {
-                Alert.alert('Error', toAlertMessage((res as any)?.message, 'Failed to delete share link'));
-              }
-            } catch (e: any) {
-              Alert.alert('Error', toAlertMessage(e?.message ?? e?.response?.data?.message, 'Failed to delete share link'));
-            }
-          },
-        },
-      ]
-    );
-  }, [draftId, loadExternalShares]);
-
-  // Reset share link state when modals close
-  useEffect(() => {
-    if (!showShareModal && !showSendLinkModal) {
-      // Don't reset shareLink here - keep it so user can reopen send modal
-    }
-  }, [showShareModal, showSendLinkModal]);
 
   const socketRef = useRef<Socket | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2075,89 +1960,7 @@ export default function DraftEditScreen() {
     webViewRef.current?.injectJavaScript(gdCall('gdPasteText', text));
   }, []);
 
-  const handleCreateShareLink = useCallback(async () => {
-    if (!draftId || isNaN(draftId)) return;
-    setLinkLoading(true);
-    try {
-      const expiresInDays = shareExpirationDays.trim() ? parseInt(shareExpirationDays.trim(), 10) : undefined;
-      const effectiveExpiry = expiresInDays && !isNaN(expiresInDays) ? expiresInDays : undefined;
-      const res = await apiClient.createFileShareLink(draftId, {
-        role: shareRole,
-        expires_in_days: effectiveExpiry,
-      });
-      const link = (res as any)?.link ?? null;
-      setShareLink(link);
-      setShareLinkExpiresInDays(effectiveExpiry);
-      if (link) {
-        // Reload shares to show the new link
-        await loadExternalShares();
-        // Close create modal and open send modal
-        setShowShareModal(false);
-        setShowSendLinkModal(true);
-      } else {
-        Alert.alert('Error', toAlertMessage((res as any)?.message, 'Failed to create link'));
-      }
-    } catch (e: any) {
-      Alert.alert('Error', toAlertMessage(e?.message ?? e?.response?.data?.message, 'Failed to create link'));
-    } finally {
-      setLinkLoading(false);
-    }
-  }, [draftId, shareRole, shareExpirationDays]);
-
-  const handleCopyLink = useCallback(async (link?: string) => {
-    const linkToCopy = link || shareLink;
-    if (linkToCopy) {
-      await Clipboard.setStringAsync(linkToCopy);
-      Alert.alert('Copied', 'Link copied to clipboard');
-    }
-  }, [shareLink]);
-
-  const handleShareLink = useCallback((link: string) => {
-    setShareLink(link);
-    setShowShareModal(false);
-    setShowSendLinkModal(true);
-  }, []);
-
-  const handleSendInviteEmail = useCallback(async () => {
-    if (!shareLink || !draftId) {
-      Alert.alert('Create link first', 'Create a share link before sending by email.');
-      return;
-    }
-    const emails = parseEmailList(shareEmails);
-    if (emails.length === 0) {
-      Alert.alert('Error', 'Enter at least one valid email address.');
-      return;
-    }
-    const invalid = findInvalidEmails(emails);
-    if (invalid.length > 0) {
-      Alert.alert('Error', invalidEmailsMessage(invalid));
-      return;
-    }
-    setSendingEmail(true);
-    try {
-      await apiClient.sendFileShareLinkEmail(draftId, {
-        share_link: shareLink,
-        emails,
-        message: shareMessage || undefined,
-      });
-      Alert.alert('Sent', `Invitation sent to ${emails.length} recipient(s).`);
-      setShareEmails('');
-      setShareMessage('');
-      setShowSendLinkModal(false);
-    } catch (e: any) {
-      Alert.alert('Error', toAlertMessage(e?.message ?? e?.response?.data?.message, 'Failed to send email'));
-    } finally {
-      setSendingEmail(false);
-    }
-  }, [draftId, shareLink, shareEmails, shareMessage]);
-
   const displayFilename = stripExtension(filename);
-  const roleOptions: { value: 'viewer' | 'member' | 'admin'; label: string }[] = [
-    { value: 'viewer', label: 'Viewer' },
-    { value: 'member', label: 'Member' },
-    { value: 'admin', label: 'Admin' },
-  ];
-
   const [headerBlockHeight, setHeaderBlockHeight] = useState(56);
   const onHeaderBlockLayout = useCallback((e: LayoutChangeEvent) => {
     const h = Math.ceil(e.nativeEvent.layout.height);
@@ -2345,12 +2148,6 @@ export default function DraftEditScreen() {
       paddingBottom: 16,
       flexGrow: 0,
     },
-    modalBodySendLink: {
-      paddingHorizontal: 12,
-      paddingTop: 6,
-      paddingBottom: 12,
-      flexGrow: 0,
-    },
     modalHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2364,21 +2161,6 @@ export default function DraftEditScreen() {
     modalTitleRow: { flexDirection: 'row', alignItems: 'center', flex: 1 },
     modalTitle: { fontSize: 18, fontWeight: '600', color: colors.text, marginLeft: 8 },
     modalCloseBtn: { padding: 8, margin: -8 },
-    modalFileName: { fontSize: 14, color: colors.textSecondary, marginBottom: 16 },
-    modalLabel: { fontSize: 14, fontWeight: '600', color: colors.text, marginBottom: 6 },
-    modalLabelHint: { fontSize: 12, color: colors.textSecondary, marginBottom: 4 },
-    modalRoleRow: { flexDirection: 'row', marginBottom: 12 },
-    modalRoleOption: {
-      flex: 1,
-      marginRight: 8,
-      paddingVertical: 10,
-      paddingHorizontal: 8,
-      borderRadius: 8,
-      borderWidth: 1,
-      alignItems: 'center',
-    },
-    modalRoleOptionActive: { borderColor: '#007AFF', backgroundColor: '#007AFF20' },
-    modalRoleOptionInactive: { borderColor: colors.border, backgroundColor: colors.background },
     modalBtn: {
       backgroundColor: '#007AFF',
       paddingVertical: 10,
@@ -2388,62 +2170,6 @@ export default function DraftEditScreen() {
       marginBottom: 0,
     },
     modalBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-    modalBtnSecondary: {
-      backgroundColor: 'transparent',
-      borderWidth: 1,
-      borderColor: colors.border,
-      paddingVertical: 10,
-      paddingHorizontal: 16,
-      borderRadius: 10,
-      alignItems: 'center',
-      marginBottom: 0,
-    },
-    modalBtnSecondaryText: { color: colors.text, fontSize: 16, fontWeight: '600' },
-    modalBtnGreen: { backgroundColor: '#34C759' },
-    modalInput: {
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 8,
-      padding: 10,
-      fontSize: 14,
-      color: colors.text,
-      backgroundColor: colors.background,
-      minHeight: 40,
-      marginBottom: 10,
-    },
-    modalLinkRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-    modalLinkInput: {
-      flex: 1,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 8,
-      padding: 10,
-      fontSize: 13,
-      color: colors.text,
-      backgroundColor: colors.background,
-    },
-    modalCopyBtn: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, backgroundColor: '#007AFF' },
-    modalCopyBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
-    modalSection: { marginBottom: 20 },
-    modalSectionSendLink: { marginBottom: 12 },
-    modalSectionTitle: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
-    modalSectionTitleSendLink: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-    modalSectionTitleText: { fontSize: 15, fontWeight: '600', color: colors.text, marginLeft: 6 },
-    shareLinksContainer: { marginBottom: 10, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
-    shareLinksTitle: { fontSize: 14, fontWeight: '600', color: colors.text, marginBottom: 12, flexDirection: 'row', alignItems: 'center' },
-    shareLinkItem: {
-      flexDirection: 'column',
-      paddingVertical: 6,
-      paddingHorizontal: 0,
-      marginBottom: 6,
-    },
-    shareLinkInfo: { flex: 1, minWidth: 0, marginBottom: 8 },
-    shareLinkType: { fontSize: 13, fontWeight: '600', color: colors.text },
-    shareLinkDetails: { fontSize: 11, color: colors.textSecondary, marginTop: 4 },
-    shareLinkActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    shareLinkRevokeBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6, backgroundColor: '#FF3B30' },
-    shareLinkRevokeBtnText: { color: '#fff', fontSize: 12, fontWeight: '600' },
-    shareLinkDeleteBtn: { padding: 6, borderRadius: 6, backgroundColor: '#FF3B30' },
     popoverOverlay: anchoredPopoverOverlayStyle(isDarkMode),
     popoverCard: anchoredPopoverCardStyle(colors, isDarkMode),
     popoverItem: {
@@ -2521,7 +2247,7 @@ export default function DraftEditScreen() {
               )}
               <TouchableOpacity
                 style={dynamicStyles.headerBtn}
-                onPress={() => { if (shareLink) setShowSendLinkModal(true); else setShowShareModal(true); }}
+                onPress={() => setShowShareModal(true)}
                 accessibilityLabel="Share"
                 accessibilityRole="button"
               >
@@ -2984,289 +2710,12 @@ export default function DraftEditScreen() {
         />
       ) : null}
 
-      {/* Create Link Modal */}
-      <Modal visible={showShareModal} transparent animationType="fade">
-        <KeyboardAvoidingView 
-          style={{ flex: 1 }} 
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-        >
-          <TouchableOpacity
-            activeOpacity={1}
-            style={dynamicStyles.modalOverlay}
-            onPress={() => {
-              setShowShareModal(false);
-            }}
-          >
-            <TouchableOpacity activeOpacity={1} onPress={e => e.stopPropagation()} style={[dynamicStyles.modalBox, { minWidth: 320, maxWidth: 480 }]}>
-            <View style={[dynamicStyles.modalHeader, { paddingBottom: 12 }]}>
-              <View style={dynamicStyles.modalTitleRow}>
-                <Ionicons name="link-outline" size={22} color="#007AFF" />
-                <Text style={dynamicStyles.modalTitle}>Create Share Link</Text>
-              </View>
-              <TouchableOpacity
-                style={dynamicStyles.modalCloseBtn}
-                onPress={() => { setShowShareModal(false); }}
-              >
-                <Ionicons name="close" size={24} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView 
-              style={{ maxHeight: Dimensions.get('window').height * 0.65, flexGrow: 0 }}
-              contentContainerStyle={[dynamicStyles.modalBody, { padding: 16, paddingBottom: 20 }]}
-              showsVerticalScrollIndicator={true}
-              keyboardShouldPersistTaps="handled"
-              bounces={false}
-            >
-              <Text style={[dynamicStyles.modalFileName, { marginBottom: 16 }]} numberOfLines={1}>{displayFilename}</Text>
-
-              <Text style={[dynamicStyles.modalLabel, { marginBottom: 8 }]}>Access Role</Text>
-              <View style={[dynamicStyles.modalRoleRow, { marginBottom: 16 }]}>
-                {roleOptions.map(opt => (
-                  <TouchableOpacity
-                    key={opt.value}
-                    style={[
-                      dynamicStyles.modalRoleOption,
-                      shareRole === opt.value ? dynamicStyles.modalRoleOptionActive : dynamicStyles.modalRoleOptionInactive,
-                      { paddingVertical: 8, paddingHorizontal: 10 },
-                    ]}
-                    onPress={() => setShareRole(opt.value)}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '600',
-                        color: shareRole === opt.value ? '#007AFF' : colors.text,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <Text style={[dynamicStyles.modalLabel, { marginBottom: 4 }]}>Expiration (days)</Text>
-              <Text style={[dynamicStyles.modalLabelHint, { marginBottom: 8 }]}>Leave empty for no expiration</Text>
-              <TextInput
-                style={[dynamicStyles.modalInput, { marginBottom: 20 }]}
-                placeholder=""
-                placeholderTextColor={colors.textSecondary}
-                value={shareExpirationDays}
-                onChangeText={setShareExpirationDays}
-                keyboardType="number-pad"
-              />
-              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 12 }}>
-                <TouchableOpacity
-                  style={[dynamicStyles.modalBtnSecondary, { marginBottom: 0, paddingVertical: 10, paddingHorizontal: 16 }]}
-                  onPress={() => { setShowShareModal(false); }}
-                >
-                  <Text style={dynamicStyles.modalBtnSecondaryText}>Cancel</Text>
-                </TouchableOpacity>
-                <FeedbackTouchable
-                  style={[dynamicStyles.modalBtn, { marginBottom: 0, marginLeft: 12, minWidth: 100, paddingVertical: 10, paddingHorizontal: 16 }]}
-                  onPress={handleCreateShareLink}
-                  disabled={linkLoading}
-                  loading={linkLoading}
-                  spinnerColor="#fff"
-                >
-                  <Text style={dynamicStyles.modalBtnText}>Create Link</Text>
-                </FeedbackTouchable>
-              </View>
-
-              {/* Existing Share Links */}
-              {externalShares.length > 0 && (
-                <View style={[dynamicStyles.shareLinksContainer, { marginTop: 20, marginBottom: 8, paddingBottom: 8 }]}>
-                  {loadingShares ? (
-                    <ActivityIndicator size="small" color={colors.primary || '#007AFF'} />
-                  ) : (
-                    <View>
-                      {externalShares.map((share) => {
-                        const isRevoked = share.revoked_at || !share.is_active;
-                        const shareLinkUrl = share.share_type === 'link' && share.token
-                          ? `${API_BASE_URL}/share/link?token=${share.token}`
-                          : null;
-                        return (
-                          <View key={share.id} style={[dynamicStyles.shareLinkItem, { paddingVertical: 4, marginBottom: 4 }]}>
-                            <View style={dynamicStyles.shareLinkInfo}>
-                              {shareLinkUrl && !isRevoked && (
-                                <Text style={[dynamicStyles.shareLinkDetails, { fontSize: 12, marginTop: 0 }]} numberOfLines={1}>
-                                  {shareLinkUrl}
-                                </Text>
-                              )}
-                              {isRevoked && shareLinkUrl && (
-                                <Text style={[dynamicStyles.shareLinkDetails, { fontSize: 12, marginTop: 0, color: colors.textSecondary }]} numberOfLines={1}>
-                                  {shareLinkUrl}
-                                </Text>
-                              )}
-                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-                                <View style={{ flex: 1 }}>
-                                  {share.expires_at && (
-                                    <Text style={dynamicStyles.shareLinkDetails}>
-                                      Expires: {new Date(share.expires_at).toLocaleDateString()}
-                                    </Text>
-                                  )}
-                                  {isRevoked && (
-                                    <Text style={{ fontSize: 11, color: '#FF3B30', marginTop: share.expires_at ? 2 : 0 }}>(revoked)</Text>
-                                  )}
-                                </View>
-                                {!isRevoked && shareLinkUrl && (
-                                  <View style={dynamicStyles.shareLinkActions}>
-                                    <TouchableOpacity
-                                      style={[dynamicStyles.modalCopyBtn, { paddingVertical: 6, paddingHorizontal: 10 }]}
-                                      onPress={() => handleShareLink(shareLinkUrl)}
-                                    >
-                                      <Ionicons name="share-outline" size={16} color="#fff" />
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                      style={[dynamicStyles.modalCopyBtn, { paddingVertical: 6, paddingHorizontal: 10 }]}
-                                      onPress={() => handleCopyLink(shareLinkUrl)}
-                                    >
-                                      <Ionicons name="copy-outline" size={16} color="#fff" />
-                                    </TouchableOpacity>
-                                    <FeedbackTouchable
-                                      style={[dynamicStyles.shareLinkRevokeBtn, { paddingVertical: 6, paddingHorizontal: 10 }]}
-                                      onPress={() => handleRevokeShare(share.id)}
-                                      spinnerColor="#fff"
-                                      replaceWithSpinner={false}
-                                    >
-                                      <Ionicons name="ban-outline" size={16} color="#fff" />
-                                    </FeedbackTouchable>
-                                    <FeedbackTouchable
-                                      style={[dynamicStyles.shareLinkDeleteBtn, { padding: 6 }]}
-                                      onPress={() => handleDeleteShare(share.id)}
-                                      spinnerColor="#fff"
-                                      replaceWithSpinner={false}
-                                    >
-                                      <Ionicons name="trash-outline" size={16} color="#fff" />
-                                    </FeedbackTouchable>
-                                  </View>
-                                )}
-                                {isRevoked && (
-                                  <FeedbackTouchable
-                                    style={[dynamicStyles.shareLinkDeleteBtn, { padding: 6 }]}
-                                    onPress={() => handleDeleteShare(share.id)}
-                                    spinnerColor="#fff"
-                                    replaceWithSpinner={false}
-                                  >
-                                    <Ionicons name="trash-outline" size={16} color="#fff" />
-                                  </FeedbackTouchable>
-                                )}
-                              </View>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  )}
-                </View>
-              )}
-            </ScrollView>
-          </TouchableOpacity>
-        </TouchableOpacity>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Send Link Modal - Shows link and email form */}
-      <Modal visible={showSendLinkModal} transparent animationType="fade">
-        <KeyboardAvoidingView 
-          style={{ flex: 1 }} 
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-        >
-          <TouchableOpacity
-            activeOpacity={1}
-            style={dynamicStyles.modalOverlay}
-            onPress={() => {
-              setShowSendLinkModal(false);
-            }}
-          >
-            <TouchableOpacity activeOpacity={1} onPress={e => e.stopPropagation()} style={[dynamicStyles.modalBox, { minWidth: 320, maxWidth: 480 }]}>
-            <View style={[dynamicStyles.modalHeader, { paddingBottom: 6 }]}>
-              <View style={dynamicStyles.modalTitleRow}>
-                <Ionicons name="mail-outline" size={22} color="#007AFF" />
-                <Text style={dynamicStyles.modalTitle}>Send Share Link</Text>
-              </View>
-              <TouchableOpacity
-                style={dynamicStyles.modalCloseBtn}
-                onPress={() => { setShowSendLinkModal(false); }}
-              >
-                <Ionicons name="close" size={24} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={dynamicStyles.modalBodySendLink} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={true} bounces={false}>
-              <Text style={[dynamicStyles.modalFileName, { marginBottom: 10 }]} numberOfLines={1}>{displayFilename}</Text>
-
-              {shareLink ? (
-                <>
-                  <View style={dynamicStyles.modalSectionSendLink}>
-                    <View style={dynamicStyles.modalLinkRow}>
-                      <TextInput
-                        style={dynamicStyles.modalLinkInput}
-                        value={shareLink}
-                        editable={false}
-                        selectTextOnFocus
-                      />
-                      <TouchableOpacity style={[dynamicStyles.modalCopyBtn, { marginLeft: 8 }]} onPress={handleCopyLink}>
-                        <Text style={dynamicStyles.modalCopyBtnText}>Copy</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-
-                  <View style={[dynamicStyles.modalSectionSendLink, { marginBottom: 0 }]}>
-                    <View style={dynamicStyles.modalSectionTitleSendLink}>
-                      <Ionicons name="mail-outline" size={18} color={colors.text} />
-                      <Text style={dynamicStyles.modalSectionTitleText}>Send via Email</Text>
-                    </View>
-                    <TextInput
-                      style={[dynamicStyles.modalInput, { minHeight: 60, marginBottom: 8 }]}
-                      placeholder="Email Addresses (comma or newline separated)"
-                      placeholderTextColor={colors.textSecondary}
-                      value={shareEmails}
-                      onChangeText={setShareEmails}
-                      multiline
-                    />
-                    <TextInput
-                      style={[dynamicStyles.modalInput, { minHeight: 50, marginBottom: 10 }]}
-                      placeholder="Add a personal message..."
-                      placeholderTextColor={colors.textSecondary}
-                      value={shareMessage}
-                      onChangeText={setShareMessage}
-                      multiline
-                    />
-                    <FeedbackTouchable
-                      style={[dynamicStyles.modalBtn, dynamicStyles.modalBtnGreen, { marginBottom: 0 }]}
-                      onPress={handleSendInviteEmail}
-                      disabled={sendingEmail}
-                      loading={sendingEmail}
-                      spinnerColor="#fff"
-                    >
-                      <Text style={dynamicStyles.modalBtnText}>Send Email</Text>
-                    </FeedbackTouchable>
-                  </View>
-                </>
-              ) : (
-                <View style={{ paddingVertical: 20 }}>
-                  <Text style={[dynamicStyles.modalLabelHint, { textAlign: 'center' }]}>
-                    No share link available. Create a link first.
-                  </Text>
-                  <TouchableOpacity
-                    style={[dynamicStyles.modalBtn, { marginTop: 16 }]}
-                    onPress={() => {
-                      setShowSendLinkModal(false);
-                      setShowShareModal(true);
-                    }}
-                  >
-                    <Text style={dynamicStyles.modalBtnText}>Create Link</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </ScrollView>
-          </TouchableOpacity>
-        </TouchableOpacity>
-        </KeyboardAvoidingView>
-      </Modal>
+      <NoteShareSheet
+        visible={showShareModal}
+        fileId={draftId}
+        title={displayFilename}
+        onClose={() => setShowShareModal(false)}
+      />
 
       <Modal visible={editMenuVisible} transparent animationType="fade" onRequestClose={() => setEditMenuVisible(false)}>
         <TouchableWithoutFeedback onPress={() => setEditMenuVisible(false)}>
@@ -3328,22 +2777,11 @@ export default function DraftEditScreen() {
                 style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]}
                 onPress={() => {
                   setEditorMenuVisible(false);
-                  if (shareLink) setShowSendLinkModal(true);
-                  else setShowShareModal(true);
+                  setTimeout(() => setShowShareModal(true), 300);
                 }}
               >
                 <Ionicons name="share-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
                 <Text style={dynamicStyles.popoverItemText}>Share / Invite</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]}
-                onPress={() => {
-                  setEditorMenuVisible(false);
-                  setShowShareModal(true);
-                }}
-              >
-                <Ionicons name="link-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />
-                <Text style={dynamicStyles.popoverItemText}>Manage Links</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[dynamicStyles.popoverItem, dynamicStyles.popoverItemBorder]} onPress={openFind}>
                 <Ionicons name="search-outline" size={20} color={colors.text} style={dynamicStyles.popoverItemIcon} />

@@ -23,6 +23,7 @@ import {
   CHAT_COMPOSER_MIN_HEIGHT,
   CHAT_COMPOSER_V_PAD,
   clampComposerHeight,
+  composerMeasureText,
   composerShouldScroll,
 } from '../utils/chatComposerMetrics';
 
@@ -31,7 +32,8 @@ const ANDROID_TEXT_INPUT_PROPS =
 
 const INPUT_PAD = {
   paddingHorizontal: 2,
-  paddingVertical: CHAT_COMPOSER_V_PAD,
+  paddingTop: CHAT_COMPOSER_V_PAD,
+  paddingBottom: CHAT_COMPOSER_V_PAD,
 };
 
 export type ChatComposerInputProps = Omit<
@@ -89,18 +91,6 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
     const clampedHeight = clampComposerHeight(inputHeight);
     const scrollAtMax = composerShouldScroll(clampedHeight);
 
-    const keepCaretVisible = useCallback(() => {
-      if (!scrollAtMax || text.length === 0) return;
-      const len = text.length;
-      requestAnimationFrame(() => {
-        innerRef.current?.setSelection(len, len);
-      });
-    }, [scrollAtMax, text]);
-
-    useEffect(() => {
-      keepCaretVisible();
-    }, [text, scrollAtMax, keepCaretVisible]);
-
     const sharedTextStyle = {
       fontSize: CHAT_COMPOSER_FONT_SIZE,
       lineHeight: CHAT_COMPOSER_LINE_HEIGHT,
@@ -136,7 +126,7 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
                 applyHeight(event.nativeEvent.layout.height);
               }}
             >
-              {text.length > 0 ? text : ' '}
+              {composerMeasureText(text)}
             </Text>
           ) : null}
           <TextInput
@@ -147,10 +137,7 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
             multiline
             blurOnSubmit={false}
             scrollEnabled={scrollAtMax}
-            onChangeText={(next) => {
-              onChangeText?.(next);
-              keepCaretVisible();
-            }}
+            onChangeText={onChangeText}
             style={[
               inputStyle,
               sharedTextStyle,
@@ -160,9 +147,6 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
                 maxHeight: CHAT_COMPOSER_MAX_HEIGHT,
               },
             ]}
-            onContentSizeChange={() => {
-              keepCaretVisible();
-            }}
           />
         </View>
       </View>

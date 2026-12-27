@@ -4730,7 +4730,8 @@ class ApiService {
     category?: string, 
     dateFrom?: string, 
     dateTo?: string, 
-    search?: string
+    search?: string,
+    options?: { amountMin?: number; amountMax?: number; page?: number; perPage?: number }
   ): Promise<ApiResponse> {
     try {
       console.log(`📊 Getting receipt analytics (${days ? `${days} days` : 'custom range'}${category ? `, category: ${category}` : ''}${search ? `, search: ${search}` : ''})`);
@@ -4742,6 +4743,10 @@ class ApiService {
       if (dateFrom) params.date_from = dateFrom;
       if (dateTo) params.date_to = dateTo;
       if (search) params.search = search;
+      if (options?.amountMin !== undefined) params.amount_min = options.amountMin;
+      if (options?.amountMax !== undefined) params.amount_max = options.amountMax;
+      if (options?.page) params.page = options.page;
+      if (options?.perPage) params.per_page = options.perPage;
       const response = await this.client.get('/api/v1/web/analysis/receipts', { params });
       console.log('✅ Receipt analytics loaded from web endpoint');
       return response.data;
@@ -4893,7 +4898,8 @@ class ApiService {
     category?: string, 
     dateFrom?: string, 
     dateTo?: string, 
-    search?: string
+    search?: string,
+    options?: { amountMin?: number; amountMax?: number; page?: number; perPage?: number }
   ): Promise<ApiResponse> {
     try {
       console.log(`📊 Getting invoice analytics (${days ? `${days} days` : 'custom range'}${category ? `, category: ${category}` : ''}${search ? `, search: ${search}` : ''})`);
@@ -4905,6 +4911,10 @@ class ApiService {
       if (dateFrom) params.date_from = dateFrom;
       if (dateTo) params.date_to = dateTo;
       if (search) params.search = search;
+      if (options?.amountMin !== undefined) params.amount_min = options.amountMin;
+      if (options?.amountMax !== undefined) params.amount_max = options.amountMax;
+      if (options?.page) params.page = options.page;
+      if (options?.perPage) params.per_page = options.perPage;
       const response = await this.client.get('/api/v1/web/analysis/invoices', { params });
       console.log('✅ Invoice analytics loaded from web endpoint');
       return response.data;
