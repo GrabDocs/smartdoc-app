@@ -1,5 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import React, { useState } from 'react';
+import MaskedPhone from '../MaskedPhone';
+import { maskPhoneNumber } from '../../utils/phoneUtils';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { Card, ListRow, Notice, SectionHeader, Segmented, useScreenPalette } from '../ui/screenKit';
 
@@ -71,13 +73,13 @@ export default function CallsSetupGuide({ captureNumber }: { captureNumber: stri
           <ListRow
             first
             icon="copy-outline"
-            title={captureNumber}
+            title="Capture number"
             detail="Your GrabDocs number. Tap to copy."
             onPress={async () => {
               await Clipboard.setStringAsync(captureNumber);
-              Alert.alert('Copied', captureNumber);
+              Alert.alert('Copied', maskPhoneNumber(captureNumber));
             }}
-            trailing={null}
+            trailing={<MaskedPhone phone={captureNumber} color={palette.text} muted={palette.muted} />}
             palette={palette}
           />
         </Card>
@@ -89,7 +91,7 @@ export default function CallsSetupGuide({ captureNumber }: { captureNumber: stri
       <View>
         <SectionHeader label="Forward your calls" palette={palette} />
         <Segmented options={CLIENTS} value={client} onChange={setClient} palette={palette} />
-        {renderSteps(FORWARD_STEPS[client](captureNumber))}
+        {renderSteps(FORWARD_STEPS[client](maskPhoneNumber(captureNumber)))}
       </View>
 
       <View>

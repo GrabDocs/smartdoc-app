@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import MaskedPhone from '../../components/MaskedPhone';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -528,7 +529,7 @@ export default function ClientDetailScreen() {
               <Text style={{ color: colors.textSecondary, marginTop: 6 }}>{primaryEmail(client)}</Text>
             ) : null}
             {client?.phone ? (
-              <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{client.phone}</Text>
+              <MaskedPhone phone={client.phone} color={colors.textSecondary} muted={colors.textSecondary} textStyle={{ marginTop: 2, fontWeight: '400' }} />
             ) : null}
             {client?.address ? (
               <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{client.address}</Text>
@@ -692,7 +693,7 @@ export default function ClientDetailScreen() {
                 ) : client?.phone || client?.address ? (
                   <View style={{ marginBottom: 16 }}>
                     {client.phone ? (
-                      <Text style={{ color: colors.text, marginBottom: 4 }}>{client.phone}</Text>
+                      <MaskedPhone phone={client.phone} color={colors.text} muted={colors.textSecondary} textStyle={{ marginBottom: 4, fontWeight: '400' }} />
                     ) : null}
                     {client.address ? (
                       <Text style={{ color: colors.text }}>{client.address}</Text>

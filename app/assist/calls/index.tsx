@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import MaskedPhone from '../../../components/MaskedPhone';
+import { maskPhoneNumber, maskPhonesInText } from '../../../utils/phoneUtils';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
 import {
@@ -218,9 +220,13 @@ export default function AssistCallsScreen() {
               <Text style={{ color: bannerMuted, marginTop: 8, fontSize: 12 }}>
                 GrabDocs capture number
               </Text>
-              <Text style={{ color: bannerTitle, fontWeight: '700', fontSize: 18, marginTop: 2 }}>
-                {health.phone}
-              </Text>
+              <MaskedPhone
+                phone={health.phone}
+                color={bannerTitle}
+                muted={bannerMuted}
+                textStyle={{ fontWeight: '700', fontSize: 18, marginTop: 2 }}
+                style={{ marginTop: 2 }}
+              />
               <Text style={{ color: bannerMuted, marginTop: 4, fontSize: 12 }}>
                 Forward your personal number here. Open setup instructions for eSIM and forwarding steps.
               </Text>
@@ -228,7 +234,7 @@ export default function AssistCallsScreen() {
                 <TouchableOpacity
                   onPress={async () => {
                     await Clipboard.setStringAsync(String(health.phone));
-                    Alert.alert('Copied', String(health.phone));
+                    Alert.alert('Copied', maskPhoneNumber(health.phone));
                   }}
                 >
                   <Text style={{ color: '#0284C7', fontWeight: '700' }}>Copy number</Text>
@@ -324,7 +330,8 @@ export default function AssistCallsScreen() {
             <Text style={{ color: colors.textSecondary }}>No captured calls yet.</Text>
           }
           renderItem={({ item }) => {
-            const party = otherParty(item);
+            const partyNumber = otherParty(item);
+            const party = maskPhoneNumber(partyNumber);
             const when = formatCallWhen(item.started_at);
             return (
               <TouchableOpacity
@@ -337,13 +344,25 @@ export default function AssistCallsScreen() {
                 }
               >
                 <Text style={{ fontWeight: '600', color: colors.text }}>
-                  {item.headline || party || 'Call'}
+                  {maskPhonesInText(item.headline) || party || 'Call'}
                 </Text>
-                <Text style={{ color: colors.textSecondary, marginTop: 4, fontSize: 12 }}>
-                  {directionLabel(item.direction)}
-                  {party ? ` · ${party}` : ''}
-                  {when ? ` · ${when}` : ''} · {callMediaLabel(item.recording_status, item.transcript_status)}
-                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                    {directionLabel(item.direction)}
+                    {partyNumber ? ' · ' : ''}
+                  </Text>
+                  {partyNumber ? (
+                    <MaskedPhone
+                      phone={partyNumber}
+                      color={colors.textSecondary}
+                      muted={colors.textSecondary}
+                      textStyle={{ fontSize: 12, fontWeight: '400' }}
+                    />
+                  ) : null}
+                  <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                    {when ? ` · ${when}` : ''} · {callMediaLabel(item.recording_status, item.transcript_status)}
+                  </Text>
+                </View>
               </TouchableOpacity>
             );
           }}

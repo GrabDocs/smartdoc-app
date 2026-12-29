@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
+import { maskPhonesInText } from '../../utils/phoneUtils';
 import {
   ActivityIndicator,
   ScrollView,
@@ -62,7 +63,8 @@ function citationLabel(c: any): string {
     return `• calendar ${c.title || 'Event'}${when ? ` (${when})` : ''}`;
   }
   const when = formatAssistCitationDate(c.date);
-  return `• ${c.kind} ${c.subject || c.headline || c.filename || c.id}${when ? ` (${when})` : ''}`;
+  const label = `• ${c.kind} ${c.subject || c.headline || c.filename || c.id}${when ? ` (${when})` : ''}`;
+  return c.kind === 'call' ? maskPhonesInText(label) : label;
 }
 
 function messagesToTurns(

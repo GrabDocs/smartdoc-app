@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StackActions } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
+import MaskedPhone from '../../components/MaskedPhone';
+import { maskPhoneNumber } from '../../utils/phoneUtils';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -2818,8 +2820,18 @@ export default function MeetingCallScreen() {
                   {meetingInfoData?.phone_number && (
                     <View style={dynamicStyles.infoRow}>
                       <View style={dynamicStyles.infoItemFull}>
-                        <Text style={dynamicStyles.infoLabel}>Phone</Text>
-                        <Text style={dynamicStyles.infoValue}>{meetingInfoData.phone_number}</Text>
+                        <Text style={dynamicStyles.infoLabel}>Phone (tap to copy)</Text>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel={`Copy phone number ${maskPhoneNumber(meetingInfoData.phone_number)}`}
+                          onPress={() => {
+                            void Clipboard.setStringAsync(String(meetingInfoData.phone_number)).then(() =>
+                              Toast.show({ type: 'success', text1: 'Phone number copied' }),
+                            );
+                          }}
+                        >
+                          <MaskedPhone phone={meetingInfoData.phone_number} textStyle={dynamicStyles.infoValue} />
+                        </TouchableOpacity>
                       </View>
                     </View>
                   )}

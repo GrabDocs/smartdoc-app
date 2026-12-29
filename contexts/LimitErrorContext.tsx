@@ -132,7 +132,7 @@ function getTitle(limitType?: string, errorCode?: string): string {
     return 'Storage Limit Reached';
   }
   if (errorCode === 'extra_credits_capped') {
-    return 'Extra AI Credits used up';
+    return 'Extra platform credits used up';
   }
   if (
     errorCode === 'insufficient_tokens' ||

@@ -242,7 +242,7 @@ export function EmailSetupPane({
         if (settings.grabdocs_research_enabled == null) {
           Alert.alert(
             'GrabDocs research',
-            'Use GrabDocs to look up calendar, documents, and workspace data while drafting replies. Uses AI credits per research.',
+            'Use GrabDocs to look up calendar, documents, and workspace data while drafting replies. Uses platform credits per research.',
             [
               {
                 text: 'Not now',
@@ -700,7 +700,7 @@ export function EmailSetupPane({
               <>
                 <Text style={[styles.name, { fontSize: 15 }]}>Use GrabDocs when drafting replies?</Text>
                 <Text style={[styles.sub, { marginTop: 6, lineHeight: 18 }]}>
-                  Look up calendar, documents, and workspace data while drafting. Uses AI credits per research.
+                  Look up calendar, documents, and workspace data while drafting. Uses platform credits per research.
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                   <TouchableOpacity

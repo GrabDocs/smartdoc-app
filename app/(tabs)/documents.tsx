@@ -1391,7 +1391,7 @@ export default function QuickFilesScreen() {
               const ls = (doc.lifecycle_state || '').toLowerCase();
               if (ls === 'deleted') return false;
               const recordingName = (doc.original_filename || doc.filename || '').toLowerCase();
-              if (recordingName.startsWith('assist-call-') && recordingName.endsWith('.wav')) return false;
+              if ((recordingName.startsWith('assist-call-') && recordingName.endsWith('.wav')) || (recordingName.startsWith('office-call-') && recordingName.endsWith('.mp3'))) return false;
               return true;
             })
             .map((doc: ApiDocument) => {

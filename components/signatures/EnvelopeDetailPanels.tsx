@@ -1,5 +1,6 @@
 import React from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
+import MaskedPhone from '../MaskedPhone';
 import { Ionicons } from '@expo/vector-icons';
 import { FeedbackTouchable } from '../FeedbackTouchable';
 import { resendCooldownKey, useResendCooldown, formatRemainingCountdown } from '../../hooks/useResendCooldown';
@@ -83,10 +84,18 @@ function RecipientRow({
           ) : null}
         </View>
         {recipient.phone_verification_required && recipient.role === 'signer' ? (
-          <Text style={[styles.phoneNote, { color: colors.textSecondary }]}>
-            Phone verification required
-            {recipient.phone_number ? ` (${recipient.phone_number})` : ''}
-          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+            <Text style={[styles.phoneNote, { color: colors.textSecondary }]}>
+              Phone verification required
+              {recipient.phone_number ? ' (' : ''}
+            </Text>
+            {recipient.phone_number ? (
+              <>
+                <MaskedPhone phone={recipient.phone_number} color={colors.textSecondary} muted={colors.textSecondary} textStyle={styles.phoneNote} />
+                <Text style={[styles.phoneNote, { color: colors.textSecondary }]}>)</Text>
+              </>
+            ) : null}
+          </View>
         ) : null}
         {recipient.decline_reason ? (
           <Text style={[styles.declineReason, { color: '#B91C1C' }]} numberOfLines={2}>

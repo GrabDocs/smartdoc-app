@@ -18,6 +18,7 @@ import PhoneNumberInput from '../../components/PhoneNumberInput';
 import { apiService } from '../../services/api';
 import { navigateTabsThenDefaultHome, resolveDefaultHomeWebPath } from '../../utils/defaultHomePath';
 import { isValidEmail } from '../../utils/emailValidation';
+import MaskedPhone from '../../components/MaskedPhone';
 import { isValidPhoneNumber, parsePhoneNumber } from '../../utils/phoneUtils';
 import { useAuth } from '../context/auth';
 import {
@@ -364,9 +365,10 @@ export default function PhoneLoginScreen() {
     const renderVerifyStep = () => (
         <View style={styles.stepContainer}>
             <Text style={styles.stepTitle}>Enter Verification Code</Text>
-            <Text style={styles.stepDescription}>
-                We sent a 6-character code to {maskedPhone}
-            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                <Text style={styles.stepDescription}>We sent a 6-character code to </Text>
+                <MaskedPhone phone={phoneNumber || maskedPhone} textStyle={styles.stepDescription} />
+            </View>
 
             {testOtp ? (
                 <View style={styles.testModeContainer}>

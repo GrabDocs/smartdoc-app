@@ -133,7 +133,7 @@ export default function ExtraAiCreditsBanner({
     >
       <View style={styles.row}>
         <Text style={[styles.text, { color: colors.isDark ? '#FDE68A' : '#78350F' }]}>
-          Included AI credits are used. You&apos;re currently using extra credits
+          Included platform credits are used. You&apos;re currently using extra credits
           {cents ? (
             <>
               : <Text style={styles.amount}>${dollars} this period</Text>, billed on your next invoice.

@@ -35,6 +35,7 @@ import {
   syncSubscription,
   waitForBillingCycleSync,
   topupPackPriceUsd,
+  topupPackLabel,
   customTopupCredits,
   CUSTOM_TOPUP_RATE_LABEL,
   usagePercent,
@@ -137,7 +138,7 @@ function transformStats(data: SettingsUsageStatsResponse): TransformedUsage {
     metrics: [
       {
         key: 'ai',
-        title: 'AI Credit',
+        title: 'Platform credit',
         subtitle: data.is_company_usage ? 'Company-wide monthly credits' : 'Monthly credit usage',
         used: ai.used || 0,
         limit: ai.limit ?? 5000,
@@ -734,7 +735,7 @@ export default function BillingScreen() {
           </View>
           {usage.isCompanyUsage ? (
             <Text style={[styles.subtitle, { marginBottom: 0 }]}>
-              Shared AI credits across all company members
+              Shared platform credits across all company members
             </Text>
           ) : null}
         </View>
@@ -817,7 +818,7 @@ export default function BillingScreen() {
               {usage?.enterpriseAccessUntil
                 ? ` Access until ${new Date(usage.enterpriseAccessUntil).toLocaleDateString()}.`
                 : ''}{' '}
-              Extra AI credits can still be purchased below.
+              Extra platform credits can still be purchased below.
             </Text>
           </View>
         ) : null}
@@ -886,8 +887,8 @@ export default function BillingScreen() {
             <Text style={styles.title}>Add credits</Text>
             <Text style={styles.subtitle}>
               {isEnterprise
-                ? 'Buy extra AI credits for the company pool. Checkout opens on grabdocs.com. Negotiated subscription and seats are invoiced separately.'
-                : 'Buy extra AI credits. Available on paid plans only; top-up credits expire if your subscription expires without a renewal in place.'}
+                ? 'Buy extra platform credits for the company pool. Checkout opens on grabdocs.com. Negotiated subscription and seats are invoiced separately.'
+                : 'Buy extra platform credits. Available on paid plans only; top-up credits expire if your subscription expires without a renewal in place.'}
             </Text>
             {packsLoading ? (
               <ActivityIndicator color="#2563EB" />
@@ -895,7 +896,7 @@ export default function BillingScreen() {
               <View style={{ flexDirection: addCreditsTwoCol ? 'row' : 'column', gap: 8, alignItems: 'stretch' }}>
               <View style={{ flex: 1, gap: 8, minWidth: 0 }}>
               {packs.map((pack) => {
-                const label = pack.pack_id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                const label = topupPackLabel(pack.pack_id);
                 const price = topupPackPriceUsd(pack.pack_id);
                 return (
                   <View

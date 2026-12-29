@@ -705,10 +705,10 @@ export function NotificationsInboxContent({
                 />
               </View>
               <View style={dynamicStyles.body}>
-                <Text style={dynamicStyles.title} numberOfLines={1}>
+                <Text style={dynamicStyles.title} numberOfLines={variant === 'screen' ? undefined : 1}>
                   {n.title}
                 </Text>
-                <Text style={dynamicStyles.message} numberOfLines={2}>
+                <Text style={dynamicStyles.message} numberOfLines={variant === 'screen' ? undefined : 2}>
                   {n.message}
                 </Text>
                 <Text style={dynamicStyles.time}>
@@ -855,13 +855,42 @@ export function NotificationsInboxContent({
     );
   }
 
-  return <View style={styles.modalRoot}>{headerRow}{listBody}</View>;
+  return (
+    <View style={styles.modalRoot}>
+      {headerRow}
+      {listBody}
+      {notifications.length > 0 && (
+        <TouchableOpacity
+          onPress={() => {
+            onDismiss?.();
+            router.push('/notifications' as any);
+          }}
+          style={[styles.viewAll, { borderTopColor: colors.border }]}
+          accessibilityRole="button"
+          accessibilityLabel="View all notifications"
+        >
+          <Text style={styles.viewAllText}>View all notifications</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   modalRoot: { flex: 1 },
   list: { flex: 1 },
   listModal: { flexGrow: 1, flexShrink: 1, minHeight: 200 },
+  viewAll: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  viewAllText: {
+    fontSize: 14,
+    color: '#007AFF',
+    fontWeight: '500',
+  },
   emptyContainer: { flexGrow: 1, minHeight: 200 },
   centered: {
     minHeight: 120,

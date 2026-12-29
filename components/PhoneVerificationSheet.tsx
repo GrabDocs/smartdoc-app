@@ -18,6 +18,7 @@ import PhoneNumberInput from './PhoneNumberInput';
 import { FeedbackTouchable } from './FeedbackTouchable';
 import { useThemeColors } from '../hooks/useThemeColors';
 import { apiService } from '../services/api';
+import MaskedPhone from './MaskedPhone';
 import { isValidPhoneNumber } from '../utils/phoneUtils';
 
 const OTP_LENGTH = 6;
@@ -211,15 +212,20 @@ export default function PhoneVerificationSheet({
               contentContainerStyle={styles.scrollContent}
               bounces={false}
             >
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                {step === 'phone'
-                  ? mode === 'change'
+              {step === 'phone' ? (
+                <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                  {mode === 'change'
                     ? 'Enter your new number. We’ll text a code before saving.'
                     : mode === 'verify'
                       ? 'We’ll text a code to confirm the number on your account.'
-                      : 'We’ll text a code to confirm this number before it’s saved.'
-                  : `Code sent to ${phone}`}
-              </Text>
+                      : 'We’ll text a code to confirm this number before it’s saved.'}
+                </Text>
+              ) : (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Code sent to </Text>
+                  <MaskedPhone phone={phone} color={colors.textSecondary} muted={colors.textSecondary} textStyle={styles.subtitle} />
+                </View>
+              )}
 
               {step === 'phone' ? (
                 <>

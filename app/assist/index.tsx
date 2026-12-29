@@ -58,6 +58,11 @@ import {
 } from '../../services/assistApi';
 import { isNetworkError } from '../../utils/networkErrors';
 import { trackRecentApp } from '../../utils/recentApps';
+import { maskPhonesInText } from '../../utils/phoneUtils';
+
+function briefText(item: AssistBriefItem, text?: string | null) {
+  return (item.source_refs || []).some((r) => r?.kind === 'call') ? maskPhonesInText(text) : text;
+}
 
 function itemHasOpenableSource(item: AssistBriefItem): boolean {
   return (item.source_refs || []).some((r) =>
@@ -70,7 +75,7 @@ function briefGenerateErrorMessage(error: any): string {
     return 'No connection. Connect to the internet and try again.';
   }
   const reason = error?.response?.data?.reason || error?.response?.data?.error;
-  if (reason === 'paused_credits') return 'Not enough AI credits to build today’s brief.';
+  if (reason === 'paused_credits') return 'Not enough platform credits to build today’s brief.';
   if (reason === 'llm_unavailable' || reason === 'llm_failed') {
     return 'Could not build the brief right now. Try again in a moment.';
   }
@@ -625,8 +630,8 @@ export default function AssistTodayScreen() {
           <Text style={[styles.itemMeta, { color: palette.muted }]}>
             {[typeLabel(item.item_type), due ? `Due ${due}` : null].filter(Boolean).join(' · ')}
           </Text>
-          <Text style={[styles.itemTitle, { color: palette.text }]}>{item.title}</Text>
-          {item.detail ? <Text style={[styles.itemDetail, { color: palette.muted }]}>{item.detail}</Text> : null}
+          <Text style={[styles.itemTitle, { color: palette.text }]}>{briefText(item, item.title)}</Text>
+          {item.detail ? <Text style={[styles.itemDetail, { color: palette.muted }]}>{briefText(item, item.detail)}</Text> : null}
           <View style={styles.itemActions}>
             {open ? <TextAction label="Mark done" onPress={() => void markDone(item)} palette={palette} /> : null}
             {item.status === 'done' || item.status === 'dismissed' ? (
@@ -641,7 +646,7 @@ export default function AssistTodayScreen() {
                 hitSlop={12}
                 style={styles.itemMenu}
                 accessibilityRole="button"
-                accessibilityLabel={`More actions for ${item.title}`}
+                accessibilityLabel={`More actions for ${briefText(item, item.title)}`}
               >
                 <Ionicons name="ellipsis-horizontal" size={20} color={palette.muted} />
               </TouchableOpacity>

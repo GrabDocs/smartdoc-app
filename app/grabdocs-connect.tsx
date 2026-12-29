@@ -945,7 +945,7 @@ export default function GrabdocsConnectScreen() {
     } catch (err: any) {
       const data = err?.response?.data;
       if (data?.error_code === 'insufficient_credits') {
-        const message = data?.error || 'Not enough AI credits to start sync. Add credits, then start sync again.';
+        const message = data?.error || 'Not enough platform credits to start sync. Add credits, then start sync again.';
         setCreditShortfall(message);
         showToast(message, 'error');
       } else {
@@ -1354,7 +1354,7 @@ export default function GrabdocsConnectScreen() {
             ) : null}
             {liveConn.credits_paused ? (
               <Text style={[styles.note, { color: amber }]}>
-                Sync paused: you are out of AI credits. It resumes automatically when credits are
+                Sync paused: you are out of platform credits. It resumes automatically when credits are
                 available.
               </Text>
             ) : null}
@@ -1375,7 +1375,7 @@ export default function GrabdocsConnectScreen() {
             ) : null}
             {liveConn.credits_spent_last_sync ? (
               <Text style={[styles.noteSmall, { color: muted }]}>
-                Last sync used {liveConn.credits_spent_last_sync.toLocaleString()} AI credits
+                Last sync used {liveConn.credits_spent_last_sync.toLocaleString()} platform credits
               </Text>
             ) : null}
             {rateLimited ? (
@@ -1684,7 +1684,7 @@ export default function GrabdocsConnectScreen() {
           </Text>
           {sharedCreditsRemaining != null ? (
             <Text style={[styles.noteSmall, { color: muted }]}>
-              AI credits remaining: {sharedCreditsRemaining.toLocaleString()}
+              Platform credits remaining: {sharedCreditsRemaining.toLocaleString()}
             </Text>
           ) : null}
         </View>

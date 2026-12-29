@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import MaskedPhone from '../../../components/MaskedPhone';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -105,12 +106,19 @@ export default function ReviewSendScreen() {
         {(envelope?.recipients ?? [])
           .filter((r) => r.role === 'signer')
           .map((r, i) => (
-            <Text key={i} style={{ color: colors.textSecondary, fontSize: 13, marginBottom: 4 }}>
-              {r.name || r.email}
-              {r.phone_verification_required
-                ? ` — Phone verification${r.phone_number ? ` (${r.phone_number})` : ''}`
-                : ''}
-            </Text>
+            <View key={i} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                {r.name || r.email}
+                {r.phone_verification_required ? ' — Phone verification' : ''}
+                {r.phone_verification_required && r.phone_number ? ' (' : ''}
+              </Text>
+              {r.phone_verification_required && r.phone_number ? (
+                <>
+                  <MaskedPhone phone={r.phone_number} color={colors.textSecondary} muted={colors.textSecondary} textStyle={{ fontSize: 13, fontWeight: '400' }} />
+                  <Text style={{ color: colors.textSecondary, fontSize: 13 }}>)</Text>
+                </>
+              ) : null}
+            </View>
           ))}
         <Text style={[styles.section, { color: colors.text }]}>
           Field assignments: {envelope?.field_assignments?.length ?? 0}

@@ -93,6 +93,24 @@ export function formatNationalDisplay(countryCode: string, nationalDigits: strin
   return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 10)} ${digits.slice(10)}`;
 }
 
+/** Mask a phone number for display, keeping the last 4 digits (same format as Settings). */
+export function maskPhoneNumber(value?: string | null): string {
+  const raw = String(value ?? '').trim();
+  if (!raw || raw.includes('*')) return raw;
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return raw;
+  if (digits.length < 4) return '***';
+  return `***-***-${digits.slice(-4)}`;
+}
+
+/** Mask E.164-style phone numbers embedded in a sentence. */
+export function maskPhonesInText(text?: string | null): string {
+  return String(text ?? '').replace(
+    /\+(?:1[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\d{8,15})(?!\d)/g,
+    (match) => maskPhoneNumber(match),
+  );
+}
+
 export function isValidPhoneNumber(value: string, minNationalDigits = 7): boolean {
   const full = value.trim();
   if (/^\+[1-9]\d{7,14}$/.test(full)) return true;

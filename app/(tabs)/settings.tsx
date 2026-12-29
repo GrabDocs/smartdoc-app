@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
+import MaskedPhone from '../../components/MaskedPhone';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -2003,15 +2004,23 @@ export default function SettingsScreen() {
                     ? 'Verify phone'
                     : 'Add phone'}
               </Text>
-              <Text style={dynamicStyles.settingSubtitle}>
-                {hasPhoneOnFile()
-                  ? `${profile?.masked_phone_number || profile?.phone_number}${
-                      profile?.phone_verified_at
-                        ? ' · Verified · Tap to change or remove'
-                        : ' · Unverified · Tap to finish'
-                    }`
-                  : 'Used for login and account verification'}
-              </Text>
+              {hasPhoneOnFile() ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <MaskedPhone
+                    phone={profile?.phone_number || profile?.masked_phone_number}
+                    color={colors.textSecondary}
+                    muted={colors.textSecondary}
+                    textStyle={[dynamicStyles.settingSubtitle, { fontWeight: '400' }]}
+                  />
+                  <Text style={dynamicStyles.settingSubtitle}>
+                    {profile?.phone_verified_at
+                      ? ' · Verified · Tap to change or remove'
+                      : ' · Unverified · Tap to finish'}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={dynamicStyles.settingSubtitle}>Used for login and account verification</Text>
+              )}
             </View>
             <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
           </TouchableOpacity>
@@ -2780,13 +2789,20 @@ export default function SettingsScreen() {
                       : profile.username}
                   </Text>
                   <Text style={dynamicStyles.profileEmail}>{profile.email}</Text>
-                  <Text style={[dynamicStyles.profileEmail, { marginTop: 4 }]}>
-                    {profile.phone_number || profile.masked_phone_number
-                      ? `Phone • ${profile.masked_phone_number || profile.phone_number}${
-                          profile.phone_verified_at ? ' ✓ Verified' : ' (unverified)'
-                        }`
-                      : 'No phone on file'}
-                  </Text>
+                  {profile.phone_number || profile.masked_phone_number ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+                      <Text style={dynamicStyles.profileEmail}>Phone • </Text>
+                      <MaskedPhone
+                        phone={profile.phone_number || profile.masked_phone_number}
+                        textStyle={dynamicStyles.profileEmail}
+                      />
+                      <Text style={dynamicStyles.profileEmail}>
+                        {profile.phone_verified_at ? ' ✓ Verified' : ' (unverified)'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={[dynamicStyles.profileEmail, { marginTop: 4 }]}>No phone on file</Text>
+                  )}
                   <Text style={[dynamicStyles.profileEmail, { marginTop: 4, fontSize: 13, opacity: 0.8 }]}>
                     Member since • {formatJoinDate(profile.created_at)} •{' '}
                     {planDisplayName || (profile.is_admin ? 'Enterprise' : 'Free Plan')}

@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import MaskedPhone from '../../components/MaskedPhone';
+import { maskPhoneNumber } from '../../utils/phoneUtils';
 import { useNetworkState } from 'expo-network';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,6 +12,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -488,6 +491,11 @@ export default function AssistSettingsScreen() {
     Alert.alert('Copied', address);
   };
 
+  const copyNumber = async (number: string) => {
+    await Clipboard.setStringAsync(number);
+    Alert.alert('Copied', maskPhoneNumber(number));
+  };
+
   const openPhoneSettings = () => router.push({
     pathname: '/(tabs)/settings',
     params: { openPhone: '1', section: 'profile' },
@@ -536,27 +544,39 @@ export default function AssistSettingsScreen() {
             first
             title="Text to schedule"
             detail={smsSchedulingReady
-              ? `Text ${scheduleCapture} from your phone to add an event.`
+              ? `Text ${maskPhoneNumber(scheduleCapture)} from your phone to add an event.`
               : !scheduleCapture ? 'Choose a GrabDocs number for calls first.' : 'Add your verified phone below first.'}
             value={smsSchedulingReady && scheduleSms}
             onChange={(next) => { if (smsSchedulingReady) setScheduleSms(next); }}
             disabled={!smsSchedulingReady}
             palette={palette}
           />
-          <ListRow
-            icon="call-outline"
-            title={schedulePhoneReady ? scheduleOwnerPhone! : 'No phone set'}
-            detail="Only texts from this phone are accepted"
-            trailing={(
-              <TextAction
-                label={phoneBusy ? 'Saving…' : schedulePhoneReady ? 'Remove' : 'Use my phone'}
-                disabled={phoneBusy || offline}
-                onPress={schedulePhoneReady ? confirmRemoveSchedulePhone : () => void updateSchedulePhone(true)}
-                palette={palette}
-              />
-            )}
-            palette={palette}
-          />
+          {smsSchedulingReady && scheduleCapture ? (
+            <ListRow
+              icon="copy-outline"
+              title="Copy scheduling number"
+              onPress={() => void copyNumber(scheduleCapture)}
+              trailing={<MaskedPhone phone={scheduleCapture} color={palette.text} muted={palette.muted} />}
+              palette={palette}
+            />
+          ) : null}
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 12 }}>
+            <Ionicons name="call-outline" size={20} color={palette.muted} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {schedulePhoneReady ? (
+                <MaskedPhone phone={scheduleOwnerPhone} color={palette.text} muted={palette.muted} textStyle={{ fontSize: 16, fontWeight: '500' }} />
+              ) : (
+                <Text style={{ color: palette.text, fontSize: 16, fontWeight: '500' }}>No phone set</Text>
+              )}
+              <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>Only texts from this phone are accepted</Text>
+            </View>
+            <TextAction
+              label={phoneBusy ? 'Saving…' : schedulePhoneReady ? 'Remove' : 'Use my phone'}
+              disabled={phoneBusy || offline}
+              onPress={schedulePhoneReady ? confirmRemoveSchedulePhone : () => void updateSchedulePhone(true)}
+              palette={palette}
+            />
+          </View>
         </Card>
       </View>
 
@@ -668,14 +688,31 @@ export default function AssistSettingsScreen() {
           />
         ) : null}
         <Card palette={palette}>
-          <ListRow first icon="call-outline" title={captureNumber} detail="Your GrabDocs number. Forward your calls here." palette={palette} />
-          <ListRow
-            icon="phone-portrait-outline"
-            title={hasVerifiedPhone ? ringDisplay : 'No verified phone yet'}
-            detail="The phone Assist rings. Tap to change it in Settings."
+          <TouchableOpacity
+            onPress={() => void copyNumber(captureNumber)}
+            style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 12 }}
+          >
+            <Ionicons name="call-outline" size={20} color={palette.muted} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <MaskedPhone phone={captureNumber} color={palette.text} muted={palette.muted} textStyle={{ fontSize: 16, fontWeight: '500' }} />
+              <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>Your GrabDocs number. Forward your calls here. Tap to copy.</Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={openPhoneSettings}
-            palette={palette}
-          />
+            style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border }}
+          >
+            <Ionicons name="phone-portrait-outline" size={20} color={palette.muted} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {hasVerifiedPhone ? (
+                <MaskedPhone phone={ringDisplay} color={palette.text} muted={palette.muted} textStyle={{ fontSize: 16, fontWeight: '500' }} />
+              ) : (
+                <Text style={{ color: palette.text, fontSize: 16, fontWeight: '500' }}>No verified phone yet</Text>
+              )}
+              <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>The phone Assist rings. Tap to change it in Settings.</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </TouchableOpacity>
           <ListRow
             icon="checkmark-done-outline"
             title="I've set up forwarding"

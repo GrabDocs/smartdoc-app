@@ -16,6 +16,7 @@ import {
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { apiClient } from '../../../services/api';
 import { getAssistCall } from '../../../services/assistApi';
+import { maskPhoneNumber, maskPhonesInText } from '../../../utils/phoneUtils';
 
 function absoluteAssistUrl(path?: string | null): string | null {
   if (!path) return null;
@@ -72,18 +73,20 @@ export default function AssistCallDetailScreen() {
     };
   }, [audioUrl, call?.id]);
 
-  const otherParty =
-    (call?.direction || '') === 'outbound' ? call?.to_number || '' : call?.from_number || '';
+  const otherParty = maskPhoneNumber(
+    (call?.direction || '') === 'outbound' ? call?.to_number : call?.from_number,
+  );
+  const callTitle = maskPhonesInText(call?.headline) || otherParty || 'Call';
 
   const hero: MeetingRecapHero | undefined = useMemo(() => {
     if (!call) return undefined;
     return {
-      title: call.headline || otherParty || 'Call',
+      title: callTitle,
       dateLabel: formatCallDate(call.started_at),
       durationLabel: formatMeetingDurationLabel(call.started_at, call.ended_at, call.duration_seconds),
       attendees: otherParty ? [otherParty] : undefined,
     };
-  }, [call, otherParty]);
+  }, [call, otherParty, callTitle]);
 
   const enrichment: MeetingRecapEnrichment | null = call?.recap_v2 || null;
   const summaryContent =
@@ -115,7 +118,7 @@ export default function AssistCallDetailScreen() {
       ) : call.transcript_status === 'unavailable' && !transcriptContent && !summaryContent ? (
         <View style={{ padding: 16 }}>
           <Text style={[styles.h1, { color: colors.text }]}>
-            {call.headline || otherParty || 'Call'}
+            {callTitle}
           </Text>
           <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
             {hero?.dateLabel ? `${hero.dateLabel} · ` : ''}
@@ -140,7 +143,7 @@ export default function AssistCallDetailScreen() {
           {call.transcript_status === 'pending' || call.transcript_status === 'paused_credits' ? (
             <Text style={{ color: colors.textSecondary, marginBottom: 8, paddingHorizontal: 4 }}>
               {call.transcript_status === 'paused_credits'
-                ? 'Transcript paused — not enough AI credits.'
+                ? 'Transcript paused — not enough platform credits.'
                 : 'Transcript pending…'}
             </Text>
           ) : null}

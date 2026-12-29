@@ -269,18 +269,28 @@ export function topupPackPriceUsd(packId: string): number | null {
   return null;
 }
 
+const TOPUP_PACK_LABELS: Record<string, string> = {
+  growth_pack: 'Starter Pack',
+  enterprise_pack: 'Growth Pack',
+  starter_pack: 'Starter Pack',
+};
+
+/** Customer-facing pack name. $15 / 150,000 is Starter; $30 / 300,000 is Growth. */
+export function topupPackLabel(packId: string): string {
+  const key = String(packId || '').trim();
+  if (TOPUP_PACK_LABELS[key]) return TOPUP_PACK_LABELS[key];
+  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || 'Pack';
+}
+
 export const CUSTOM_TOPUP_MIN_USD = 100;
 export const CUSTOM_TOPUP_MAX_USD = 1000;
-export const CUSTOM_TOPUP_RATE_LABEL = '66,667 credits per $1';
+export const CUSTOM_TOPUP_CREDITS_PER_USD = 10_000;
+export const CUSTOM_TOPUP_RATE_LABEL = '10,000 credits per $1';
 
 export function customTopupCredits(amountUsd: number): number | null {
   if (!Number.isInteger(amountUsd)) return null;
   if (amountUsd < CUSTOM_TOPUP_MIN_USD || amountUsd > CUSTOM_TOPUP_MAX_USD) return null;
-  const scaled = amountUsd * 2_000_000;
-  const step = 30_000;
-  let thousandUnits = Math.floor(scaled / step);
-  if ((scaled % step) * 2 >= step) thousandUnits += 1;
-  return thousandUnits * 1000;
+  return amountUsd * CUSTOM_TOPUP_CREDITS_PER_USD;
 }
 
 export function formatCreditsLabel(tokens: number): string {
