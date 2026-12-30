@@ -11,6 +11,7 @@ import {
     ActivityIndicator,
     Alert,
     Animated,
+    BackHandler,
     Dimensions,
     FlatList,
     Keyboard,
@@ -838,6 +839,7 @@ export default function ChatsScreen() {
   const inputContainerRef = useRef<View>(null);
   const [inputContainerY, setInputContainerY] = useState(0);
   const [inputContainerHeight, setInputContainerHeight] = useState(68);
+  const [chatContainerHeight, setChatContainerHeight] = useState(0);
   
   // Swipeable refs to manage open swipeables in chat list (only one open at a time)
   const chatSwipeableRefs = useRef<Map<number, Swipeable>>(new Map());
@@ -7019,7 +7021,44 @@ export default function ChatsScreen() {
     }
   };
 
+  const stripActiveMentionToken = () => {
+    const text = newMessageRef.current || newMessage;
+    const atIndex = mentionStartIndex >= 0 ? mentionStartIndex : text.lastIndexOf('@');
+    if (atIndex === -1) return text;
+    let end = atIndex + 1;
+    while (end < text.length && text[end] !== ' ' && text[end] !== '\n') {
+      end += 1;
+    }
+    return `${text.slice(0, atIndex)}${text.slice(end)}`;
+  };
+
+  const dismissMentionPicker = () => {
+    const next = stripActiveMentionToken();
+    newMessageRef.current = next;
+    mentionCursorRef.current = Math.min(mentionCursorRef.current, next.length);
+    setNewMessage(next);
+    setShowMentionModal(false);
+    setMentionQuery('');
+    setMentionStartIndex(-1);
+    requestAnimationFrame(() => {
+      composerInputRef.current?.focus();
+    });
+  };
+
+  useEffect(() => {
+    if (!showMentionModal) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      dismissMentionPicker();
+      return true;
+    });
+    return () => sub.remove();
+  }, [showMentionModal, mentionStartIndex, newMessage]);
+
   const startMentionFromButton = () => {
+    if (showMentionModal) {
+      dismissMentionPicker();
+      return;
+    }
     const input = composerInputRef.current;
     const current = newMessage;
     const cursor = input?.isFocused() ? mentionCursorRef.current : current.length;
@@ -8352,6 +8391,10 @@ export default function ChatsScreen() {
   }, [historySheet.close]);
 
   const handleConversationHeaderBack = useCallback(() => {
+    if (showMentionModal) {
+      dismissMentionPicker();
+      return;
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -8363,7 +8406,7 @@ export default function ChatsScreen() {
     isStreamingRef.current = false;
     isStreamCompleteRef.current = false;
     router.back();
-  }, [router]);
+  }, [router, showMentionModal, mentionStartIndex, newMessage]);
 
   const handleOpenChatHistory = useCallback(() => {
     // Always allow history while a response is in flight — do not gate on sendingMessage.
@@ -8678,6 +8721,14 @@ export default function ChatsScreen() {
       (Array.isArray(openStartRawHdr) && (openStartRawHdr[0] === '1' || openStartRawHdr[0] === 'true'));
     const headerChat =
       selectedChat ?? (openingComposerFromDeepLink ? DEFAULT_CHAT_ASSISTANT : undefined);
+    const mentionAnchorBottom =
+      chatContainerHeight > 0 && inputContainerY > 0
+        ? Math.max(0, chatContainerHeight - inputContainerY)
+        : isSheet
+          ? inputContainerHeight
+          : keyboardTop != null
+            ? composerKeyboardLift + inputContainerHeight
+            : bottomNavInset + inputContainerHeight;
 
     return (
     <SafeAreaView style={dynamicStyles.container} edges={isSheet ? [] : ['top', 'bottom']}>
@@ -8729,9 +8780,18 @@ export default function ChatsScreen() {
             paddingBottom: composerBottomInset,
           },
         ]}
+        onLayout={(event) => {
+          const next = event.nativeEvent.layout.height;
+          setChatContainerHeight((prev) => (Math.abs(prev - next) < 2 ? prev : next));
+        }}
       >
         {isEmptyChat ? (
-          <View style={dynamicStyles.emptyChatTopSpacer} />
+          <Pressable
+            style={dynamicStyles.emptyChatTopSpacer}
+            onPress={() => {
+              if (showMentionModal) dismissMentionPicker();
+            }}
+          />
         ) : null}
         {/* ── TOP AREA: messages or loading (hidden in empty state — 60/40 spacers position the input) ── */}
         {!isEmptyChat && (messagesLoading ? (
@@ -8783,7 +8843,10 @@ export default function ChatsScreen() {
               }}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
-              onTouchStart={() => setShowQuickChatTypes(false)}
+              onTouchStart={() => {
+                setShowQuickChatTypes(false);
+                if (showMentionModal) dismissMentionPicker();
+              }}
               scrollEnabled={true}
               nestedScrollEnabled={true}
               removeClippedSubviews={false}
@@ -8850,29 +8913,50 @@ export default function ChatsScreen() {
             A Modal would hijack keyboard focus; this approach keeps the TextInput active while
             the dropdown floats above the keyboard using zIndex. */}
         {showMentionModal && (
+          <Pressable
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: mentionAnchorBottom,
+              zIndex: 150,
+            }}
+            onPress={dismissMentionPicker}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss mention list"
+          />
+        )}
+        {showMentionModal && (
           <View
             style={{
               position: 'absolute',
               left: 0,
               right: 0,
-              // Sit just above the input bar. inputContainerHeight is measured live via onLayout
-              // so it stays accurate as the TextInput grows (multiline) or shrinks.
-              bottom: isSheet
-                ? inputContainerHeight
-                : keyboardTop != null
-                  ? composerKeyboardLift + inputContainerHeight
-                  : bottomNavInset + inputContainerHeight,
-              // Cap height so the dropdown never fills more than 40% of the visible area
-              // above the keyboard — keeps messages and the text input visible at all times.
-              maxHeight: keyboardTop != null
-                ? Math.min(220, Math.max(80, keyboardTop * 0.4))
-                : 220,
+              // Anchor to the measured composer. Empty ChatGD keeps a spacer
+              // under the textbox, so container-bottom math covers the input.
+              bottom: mentionAnchorBottom,
+              maxHeight: Math.min(
+                260,
+                Math.max(120, (inputContainerY > 0 ? inputContainerY : 220) - 8),
+              ),
               zIndex: 200,
               elevation: 20,
             }}
             pointerEvents="box-none"
           >
             <View style={dynamicStyles.mentionDropdown} pointerEvents="auto">
+              <View style={dynamicStyles.mentionDropdownHeader}>
+                <Text style={dynamicStyles.mentionDropdownHeaderText}>Reference</Text>
+                <TouchableOpacity
+                  onPress={dismissMentionPicker}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close mention list"
+                >
+                  <Ionicons name="close" size={20} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
               {mentionResults.length > 0 ? (
                 <>
                   <FlatList
@@ -9086,7 +9170,7 @@ export default function ChatsScreen() {
               disabled={connectivitySendDisabled || sendingMessage}
               hitSlop={4}
               accessibilityRole="button"
-              accessibilityLabel="Reference a document, bookmark, person, or workspace"
+              accessibilityLabel={showMentionModal ? 'Close mention list' : 'Reference a document, bookmark, person, or workspace'}
             >
               <Ionicons
                 name="at"
@@ -9142,7 +9226,12 @@ export default function ChatsScreen() {
         </View>
 
         {isEmptyChat ? (
-          <View style={dynamicStyles.emptyChatBottomSpacer} />
+          <Pressable
+            style={dynamicStyles.emptyChatBottomSpacer}
+            onPress={() => {
+              if (showMentionModal) dismissMentionPicker();
+            }}
+          />
         ) : null}
 
       </View>
@@ -10002,14 +10091,30 @@ export default function ChatsScreen() {
       borderTopColor: colors.border || '#e0e0e0',
       borderRadius: 8,
       marginHorizontal: 8,
+      overflow: 'hidden',
+      maxHeight: 260,
       shadowColor: '#000',
       shadowOffset: { width: 0, height: -2 },
       shadowOpacity: 0.1,
       shadowRadius: 4,
       elevation: 10, // For Android
     },
+    mentionDropdownHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border || '#e0e0e0',
+    },
+    mentionDropdownHeaderText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
     mentionDropdownList: {
-      flex: 1,
+      maxHeight: 210,
     },
     mentionDropdownItem: {
       flexDirection: 'row',
