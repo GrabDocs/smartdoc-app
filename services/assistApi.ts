@@ -460,6 +460,33 @@ export function formatAssistCitationDate(raw?: string | null): string {
   }
 }
 
+const OFFICE = `${BASE}/office`;
+
+export async function getOfficeConversations() {
+  const res = await client().get(`${OFFICE}/conversations`);
+  return res.data;
+}
+
+export async function getOfficeCalls() {
+  const res = await client().get(`${OFFICE}/calls`);
+  return res.data;
+}
+
+export async function getOfficeCall(callId: number) {
+  const res = await client().get(`${OFFICE}/calls/${callId}`);
+  return res.data;
+}
+
+export async function getOfficeSmsThread(threadId: number) {
+  const res = await client().get(`${OFFICE}/sms-threads/${threadId}`);
+  return res.data;
+}
+
+export async function getOfficeEmailThread(threadId: number) {
+  const res = await client().get(`${OFFICE}/email-threads/${threadId}`);
+  return res.data;
+}
+
 export async function getArchiveProgress() {
   const res = await client().get(`${BASE}/archive/progress`);
   return res.data;

@@ -67,6 +67,19 @@ import { AuthProvider, useAuth } from './context/auth';
 import { LimitErrorProvider } from '../contexts/LimitErrorContext';
 import { getNotificationScreen, parseNotificationPath, initializePushNotifications, pushNotificationService, isJoinRequestNotificationAction, executeJoinRequestNotificationAction, isEmailReplyNotificationAction, getEmailReplyComposeScreen, isReachMeetingStartedNotificationType, getReachMeetingJoinPath, MEETING_STATUS_CHANGED_EVENT } from './services/pushNotifications';
 import ReachMeetingStartedBanner from './components/ReachMeetingStartedBanner';
+import SecureChatBanner from './components/SecureChatBanner';
+import { io, type Socket } from 'socket.io-client';
+import { API_BASE_URL, STORAGE_KEYS } from '../constants/Config';
+import { secureStorage } from '../utils/storage';
+import {
+  OPEN_SECURE_CHAT_EVENT,
+  getOpenSecureChatId,
+  parseSecureChatId,
+  shouldShowSecureChatBanner,
+} from '../utils/openSecureChat';
+import { isOwnSecureChatMessage, liveSecureChatBannerCopy } from '../utils/secureChatLiveBanner';
+import { resetAppIconBadge } from '../utils/appIconBadge';
+import { refreshAppIconBadge, refreshSecureChatUnread } from '../utils/secureChatUnread';
 import IncomingShareBridge from '../components/incoming/IncomingShareBridge';
 import {
   canonicalizeReachMeetingId,
@@ -118,6 +131,10 @@ function RootLayoutNav() {
     notificationId?: number;
     /** Epoch ms when the meeting-start event was received / created — banner auto-hides after 30 min. */
     startedAtMs: number;
+  } | null>(null);
+  const [secureChatBanner, setSecureChatBanner] = useState<{
+    chatId: number | null;
+    message: string;
   } | null>(null);
   const dismissedMeetingIdsRef = useRef<Set<string>>(new Set());
   // Latest authenticated user, readable from notification listener callbacks without re-registering.
@@ -192,6 +209,8 @@ function RootLayoutNav() {
   useEffect(() => {
     if (!user) {
       setMeetingStartedBanner(null);
+      setSecureChatBanner(null);
+      resetAppIconBadge();
       return;
     }
     let mounted = true;
@@ -204,6 +223,23 @@ function RootLayoutNav() {
 
         if (type === 'meeting_status_changed' || isReachMeetingStartedNotificationType(type)) {
           DeviceEventEmitter.emit(MEETING_STATUS_CHANGED_EVENT, data);
+        }
+
+        if (type === 'chat_message') {
+          void refreshSecureChatUnread();
+          const chatId = parseSecureChatId(data.chat_id ?? data.conversation_id);
+          if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
+          const message =
+            (typeof content.body === 'string' && content.body.trim()) ||
+            (typeof content.title === 'string' && content.title.trim()) ||
+            'You have a new secure message.';
+          setSecureChatBanner((prev) => {
+            if (prev && prev.chatId != null && chatId != null && prev.chatId === chatId) {
+              return prev.message ? prev : { chatId, message };
+            }
+            return { chatId, message };
+          });
+          return;
         }
 
         if (!isReachMeetingStartedNotificationType(type)) return;
@@ -240,6 +276,113 @@ function RootLayoutNav() {
       receivedNotifListenerRef.current = null;
     };
   }, [user, maybeShowMeetingStartedBanner]);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener(OPEN_SECURE_CHAT_EVENT, (chatId: number | null) => {
+      setSecureChatBanner((prev) => {
+        if (!prev) return prev;
+        if (prev.chatId != null && chatId != null && prev.chatId === chatId) return null;
+        return prev;
+      });
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
+  // Live Secure Messaging: show the in-app banner even when a push is delayed or unavailable.
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    let socket: Socket | null = null;
+
+    const presentLiveBanner = (payload: any) => {
+      if (cancelled || !userRef.current) return;
+      if (AppState.currentState === 'background') return;
+      if (isOwnSecureChatMessage(payload, userRef.current.id)) return;
+      const chatId = parseSecureChatId(payload?.chat_id ?? payload?.message?.chat_id);
+      if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
+      const message = liveSecureChatBannerCopy(payload);
+      setSecureChatBanner((prev) => {
+        if (prev && prev.chatId != null && chatId != null && prev.chatId === chatId) {
+          return prev;
+        }
+        return { chatId, message };
+      });
+    };
+
+    void (async () => {
+      try {
+        const token = await secureStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
+        if (!token || cancelled) return;
+        const isLocalApi = /localhost|127\.0\.0\.1|192\.168\.|10\.\d+\./.test(API_BASE_URL);
+        socket = io(API_BASE_URL, {
+          auth: { token },
+          transports: isLocalApi ? ['polling', 'websocket'] : ['websocket'],
+          upgrade: isLocalApi,
+          reconnection: true,
+          reconnectionDelay: 1000,
+          reconnectionAttempts: 5,
+          timeout: 20000,
+          path: '/socket.io/',
+        });
+        if (cancelled) {
+          socket.removeAllListeners();
+          socket.disconnect();
+          socket = null;
+          return;
+        }
+        const joinUserRoom = () => {
+          const uid = userRef.current?.id;
+          if (uid != null) socket?.emit('join_user_room', { user_id: uid });
+        };
+        socket.on('connect', joinUserRoom);
+        socket.on('new_chat_message', presentLiveBanner);
+        socket.on('chat_notification', presentLiveBanner);
+        socket.on('new_chat_message', () => {
+          void refreshSecureChatUnread();
+        });
+        socket.on('chat_notification', () => {
+          void refreshSecureChatUnread();
+        });
+        socket.on('chat_receipts_updated', () => {
+          void refreshSecureChatUnread();
+        });
+      } catch {
+        /* non-fatal */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      socket?.removeAllListeners();
+      socket?.disconnect();
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) {
+      resetAppIconBadge();
+      return;
+    }
+    void refreshAppIconBadge();
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const openSub = DeviceEventEmitter.addListener(OPEN_SECURE_CHAT_EVENT, () => {
+      void refreshSecureChatUnread();
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        void refreshSecureChatUnread();
+      }, 800);
+    });
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshAppIconBadge();
+    });
+    return () => {
+      openSub.remove();
+      appSub.remove();
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [user?.id]);
 
   // When app returns to foreground, surface any unread meeting-started inbox items.
   useEffect(() => {
@@ -761,7 +904,7 @@ function RootLayoutNav() {
         <View />
       </Pressable>
       {/* Persistent Network Indicator - hidden on meeting screen for full-screen UX */}
-      {!isMeetingScreen && !meetingStartedBanner && (
+      {!isMeetingScreen && !meetingStartedBanner && !secureChatBanner && (
         <SafeAreaView
           style={styles.networkIndicatorContainer}
           edges={['top']}
@@ -863,6 +1006,21 @@ Go to Settings → Security & 2FA to turn it on."
           message={meetingStartedBanner.message}
           onJoin={handleMeetingStartedJoin}
           onDismiss={handleMeetingStartedDismiss}
+        />
+      )}
+      {secureChatBanner && !meetingStartedBanner && !isMeetingScreen && !isJoinMeetingScreen && (
+        <SecureChatBanner
+          message={secureChatBanner.message}
+          onOpen={() => {
+            const chatId = secureChatBanner.chatId;
+            setSecureChatBanner(null);
+            if (chatId != null) {
+              router.push(`/user-chat?chatId=${chatId}` as any);
+            } else {
+              router.push('/user-chat' as any);
+            }
+          }}
+          onDismiss={() => setSecureChatBanner(null)}
         />
       )}
     </>

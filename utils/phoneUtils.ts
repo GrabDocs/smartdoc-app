@@ -111,6 +111,57 @@ export function maskPhonesInText(text?: string | null): string {
   );
 }
 
+const DIGIT_WORDS: Record<string, string> = {
+  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+};
+const SPOKEN_DIGIT = `(?:${Object.keys(DIGIT_WORDS).join('|')})\\b`;
+const WRITTEN_PHONE = '\\d{3}, ?\\d{3}, ?\\d{4}|(?:\\+ ?)?\\(?\\d(?:[ \\t.()\\-]{0,2}\\d){6,18}';
+const TRANSCRIPT_PHONE_SOURCE = `\\b${SPOKEN_DIGIT}(?:[ \\t,.\\-]*${SPOKEN_DIGIT}){6,18}|${WRITTEN_PHONE}`;
+
+/** Replace phone numbers in free text or a transcript, including spoken digits and local formats. */
+export function mapTranscriptPhones<T>(
+  text: string | null | undefined,
+  render: (phone: string, index: number) => T | string,
+): Array<T | string> {
+  const source = String(text ?? '');
+  const out: Array<T | string> = [];
+  const pattern = new RegExp(TRANSCRIPT_PHONE_SOURCE, 'gi');
+  let kept = 0;
+  let match = pattern.exec(source);
+  while (match) {
+    const start = match.index;
+    const before = source.charAt(start - 1);
+    const raw = match[0];
+    const spoken = /^[a-z]/i.test(raw);
+    const digits = spoken
+      ? (raw.toLowerCase().match(/[a-z]+/g) || []).map((word) => DIGIT_WORDS[word] || '').join('')
+      : raw.replace(/\D/g, '');
+    const end = start + raw.length;
+    const after = source.charAt(end);
+    const isDate = /^\(?\d{4}-\d{2}-\d{2}/.test(raw) || /^\(?\d{1,2}[-.]\d{1,2}[-.]\d{4}/.test(raw);
+    const embedded = /[\w$@]/.test(before) || /[\w@]/.test(after);
+    const longEnough = spoken || digits.length >= 10 || (raw.startsWith('+') && digits.length >= 8)
+      || /^\d{3}[-.]\d{4}$/.test(raw);
+    if (!isDate && !embedded && longEnough) {
+      const phone = spoken ? digits : raw.trim();
+      if (start > kept) out.push(source.slice(kept, start));
+      out.push(render(phone, out.length));
+      kept = end;
+    } else if (isDate) {
+      pattern.lastIndex = start + 10;
+      match = pattern.exec(source);
+      continue;
+    }
+    match = pattern.exec(source);
+  }
+  if (kept < source.length) out.push(source.slice(kept));
+  return out;
+}
+
+export function maskTranscriptPhones(text?: string | null): string {
+  return mapTranscriptPhones(text, (phone) => maskPhoneNumber(phone)).join('');
+}
+
 export function isValidPhoneNumber(value: string, minNationalDigits = 7): boolean {
   const full = value.trim();
   if (/^\+[1-9]\d{7,14}$/.test(full)) return true;

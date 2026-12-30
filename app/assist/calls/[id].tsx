@@ -17,7 +17,7 @@ import {
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { apiClient } from '../../../services/api';
 import { getAssistCall } from '../../../services/assistApi';
-import { maskPhoneNumber, maskPhonesInText } from '../../../utils/phoneUtils';
+import { maskPhoneNumber, maskTranscriptPhones } from '../../../utils/phoneUtils';
 
 function absoluteAssistUrl(path?: string | null): string | null {
   if (!path) return null;
@@ -64,20 +64,23 @@ function AssistCallDetailScreen() {
   }, [id, ownerId]);
 
   const audioUrl = absoluteAssistUrl(call?.audio_url);
+  const playbackUrl = audioUrl && ownerId && !audioUrl.includes('owner_user_id=')
+    ? `${audioUrl}${audioUrl.includes('?') ? '&' : '?'}owner_user_id=${ownerId}`
+    : audioUrl;
   const recording: MeetingRecapRecording | null = useMemo(() => {
-    if (!audioUrl) return null;
+    if (!playbackUrl) return null;
     return {
-      streamUrl: audioUrl,
+      streamUrl: playbackUrl,
       trackType: 'audio',
       label: 'Recording',
       assetId: call?.id != null ? `assist_call_${call.id}` : undefined,
     };
-  }, [audioUrl, call?.id]);
+  }, [playbackUrl, call?.id]);
 
   const otherParty = maskPhoneNumber(
     (call?.direction || '') === 'outbound' ? call?.to_number : call?.from_number,
   );
-  const callTitle = maskPhonesInText(call?.headline) || otherParty || 'Call';
+  const callTitle = maskTranscriptPhones(call?.headline) || otherParty || 'Call';
 
   const hero: MeetingRecapHero | undefined = useMemo(() => {
     if (!call) return undefined;
@@ -89,17 +92,29 @@ function AssistCallDetailScreen() {
     };
   }, [call, otherParty, callTitle]);
 
-  const enrichment: MeetingRecapEnrichment | null = call?.recap_v2 || null;
+  const enrichment: MeetingRecapEnrichment | null = call?.recap_v2
+    ? {
+        ...call.recap_v2,
+        chapters: (call.recap_v2.chapters || []).map((chapter: { title?: string }) => ({
+          ...chapter,
+          title: maskTranscriptPhones(chapter?.title),
+        })),
+        action_items: (call.recap_v2.action_items || []).map((item: { text?: string }) => ({
+          ...item,
+          text: maskTranscriptPhones(item?.text),
+        })),
+      }
+    : null;
   const summaryContent =
-    call?.summary_content ||
+    (call?.summary_content ? maskTranscriptPhones(call.summary_content) : null) ||
     (call?.summary || (call?.action_items || []).length || (call?.key_points || []).length
       ? JSON.stringify({
-          summary: call?.summary,
-          key_points: call?.key_points || [],
-          action_items: call?.action_items || [],
+          summary: maskTranscriptPhones(call?.summary),
+          key_points: (call?.key_points || []).map((item: string) => maskTranscriptPhones(item)),
+          action_items: (call?.action_items || []).map((item: string) => maskTranscriptPhones(item)),
         })
       : null);
-  const transcriptContent = call?.transcript_srt || call?.transcript_text || null;
+  const transcriptContent = maskTranscriptPhones(call?.transcript_srt || call?.transcript_text || '') || null;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>

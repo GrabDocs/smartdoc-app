@@ -53,6 +53,11 @@ describe('resolveAppDeepLinkPath', () => {
     expect(resolveAppDeepLinkPath('/integrations')).toBe('/integrations');
     expect(resolveAppDeepLinkPath('grabdocs://integrations')).toBe('/integrations');
     expect(resolveAppDeepLinkPath('/grabdocs-connect')).toBe('/grabdocs-connect');
+    expect(resolveAppDeepLinkPath('/settings?tab=billing')).toBe('/billing?tab=billing');
+    expect(resolveAppDeepLinkPath('https://app.grabdocs.com/settings?tab=billing')).toBe(
+      '/billing?tab=billing',
+    );
+    expect(resolveAppDeepLinkPath('/pricing')).toBe('/billing?tab=billing');
   });
 
   it('maps fill and upload-to links onto native screens', () => {

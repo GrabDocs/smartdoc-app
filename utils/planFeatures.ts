@@ -69,7 +69,7 @@ const PLAN_FEATURE_INFO: Record<PlanFeatureKey, { label: string; tier: PlanTier;
   feature_assist: {
     label: 'Assist',
     tier: 'Premium',
-    purpose: 'See what needs attention today, update the calendar by text or email, and keep call follow-up with the work.',
+    purpose: 'Have the Office Assistant answer office calls, texts, and email, then keep the daily brief, calendar updates, and follow-up with the work.',
   },
   feature_call_recording: {
     label: 'Call recording',
@@ -166,4 +166,4 @@ export function planUpgradeMessage(key: PlanFeatureKey | string, label?: string)
   return `${name} is a ${tier} feature. Upgrade in Settings → Billing.`;
 }
 
-export const BILLING_SETTINGS_PATH = '/billing';
+export const BILLING_SETTINGS_PATH = '/billing?tab=billing';

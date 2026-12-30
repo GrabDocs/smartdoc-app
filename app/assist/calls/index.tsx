@@ -173,7 +173,7 @@ function AssistCallsScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <View style={styles.header}>
         <AppBackButton />
-        <AppHeaderTitle>Calls</AppHeaderTitle>
+        <AppHeaderTitle>Phone calls</AppHeaderTitle>
         <View style={{ width: 40 }} />
       </View>
       {health ? (
@@ -213,7 +213,7 @@ function AssistCallsScreen() {
               <Ionicons name="warning" size={20} color="#D97706" />
             ) : null}
             <Text style={{ fontWeight: '700', color: bannerTitle }}>
-              {healthy ? 'Calls is set up' : `Status: ${health.status}`}
+              {healthy ? 'Phone calls are set up' : `Status: ${health.status}`}
             </Text>
           </View>
           {health.phone ? (
@@ -446,7 +446,7 @@ export default function AssistCallsRoute() {
   const params = useLocalSearchParams<{ owner_user_id?: string }>();
   if (params.owner_user_id) return <AssistCallsScreen />;
   return (
-    <PlanFeatureGate feature="feature_call_recording" title="Calls">
+    <PlanFeatureGate feature="feature_call_recording" title="Phone calls">
       <AssistCallsScreen />
     </PlanFeatureGate>
   );

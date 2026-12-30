@@ -21,6 +21,9 @@ describe('plan features', () => {
     expect(planFeaturePurpose('feature_schedule_by_text', 'Schedule by text or email')).toBe(
       'Text or email Assist to create events, check the calendar, or reschedule.',
     );
+    expect(planFeaturePurpose('feature_assist')).toBe(
+      'Have the Office Assistant answer office calls, texts, and email, then keep the daily brief, calendar updates, and follow-up with the work.',
+    );
   });
 
   test('plan lock follows web allowlists and recipient chats', () => {

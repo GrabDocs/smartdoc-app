@@ -5,11 +5,13 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { useThemeColors } from '../../hooks/useThemeColors';
 import {
   getAuthToken,
+  isAssistAudioUrl,
   logRecordingPlaybackError,
   playbackErrorMessage,
   prepareAudioPlayback,
   prepareVideoPlayback,
   recordingDownloadUrl,
+  startAssistAudioCacheDownload,
   startRecordingCacheDownload,
   startStreamFileDownload,
 } from '../../utils/meetingRecordingPlayback';
@@ -100,8 +102,19 @@ const MeetingCachedRecordingPlayer = forwardRef<MeetingCachedPlayerHandle, Props
 
           const prepared = await prepareAudioPlayback(streamUrl, assetId);
           if (cancelled) return;
-          const playUri = prepared.cachedUri || prepared.finalUrl;
-          setLoadingMessage(prepared.cachedUri ? 'Loading...' : 'Loading audio...');
+          let playUri = prepared.cachedUri || prepared.finalUrl;
+          if (!prepared.cachedUri && isAssistAudioUrl(streamUrl)) {
+            setLoadingMessage('Loading audio...');
+            const cached = await startAssistAudioCacheDownload({
+              downloadUrl: prepared.finalUrl,
+              assetId,
+              sourceUrl: streamUrl,
+            });
+            if (cancelled) return;
+            if (cached) playUri = cached;
+          } else {
+            setLoadingMessage(prepared.cachedUri ? 'Loading...' : 'Loading audio...');
+          }
           const { sound } = await Audio.Sound.createAsync(
             { uri: playUri },
             { shouldPlay: false, isMuted: false, volume: 1.0 },
@@ -183,6 +196,37 @@ const MeetingCachedRecordingPlayer = forwardRef<MeetingCachedPlayerHandle, Props
       } catch (e) {
         if (cancelled) return;
         const message = e instanceof Error ? e.message : String(e);
+        if (audio && isAssistAudioUrl(streamUrl) && !cancelled) {
+          try {
+            const prepared = await prepareAudioPlayback(streamUrl, assetId);
+            const cached = await startAssistAudioCacheDownload({
+              downloadUrl: prepared.finalUrl,
+              assetId,
+              sourceUrl: streamUrl,
+            });
+            if (cached) {
+              setLoadingMessage('Loading audio...');
+              const { sound } = await Audio.Sound.createAsync(
+                { uri: cached },
+                { shouldPlay: false, isMuted: false, volume: 1.0 }
+              );
+              if (cancelled) {
+                await sound.unloadAsync().catch(() => {});
+                return;
+              }
+              soundRef.current = sound;
+              const seek = pendingSeekRef.current;
+              pendingSeekRef.current = null;
+              if (seek != null) await sound.setPositionAsync(seek);
+              await sound.playAsync();
+              setAudioPlaying(true);
+              setBuffering(false);
+              return;
+            }
+          } catch {
+            /* show original error */
+          }
+        }
         if (audio && (message.includes('format is not supported') || message.includes('-11828'))) {
           try {
             const token = await getAuthToken();

@@ -170,6 +170,55 @@ function isValidAssistDueDate(value: string): boolean {
   );
 }
 
+function AssistShortcutRows({
+  first,
+  showPhoneCalls,
+  showOfficeAssistant,
+  palette,
+  onPhoneCalls,
+  onOfficeAssistant,
+  onPeople,
+}: {
+  first?: boolean;
+  showPhoneCalls: boolean;
+  showOfficeAssistant: boolean;
+  palette: ReturnType<typeof useScreenPalette>;
+  onPhoneCalls: () => void;
+  onOfficeAssistant: () => void;
+  onPeople: () => void;
+}) {
+  return (
+    <>
+      {showPhoneCalls ? (
+        <ListRow
+          first={first}
+          icon="call-outline"
+          title="Phone calls"
+          onPress={onPhoneCalls}
+          palette={palette}
+        />
+      ) : null}
+      {showOfficeAssistant ? (
+        <ListRow
+          first={Boolean(first) && !showPhoneCalls}
+          icon="business-outline"
+          title="Office Assistant"
+          detail="Calls, SMS, and email"
+          onPress={onOfficeAssistant}
+          palette={palette}
+        />
+      ) : null}
+      <ListRow
+        first={Boolean(first) && !showPhoneCalls && !showOfficeAssistant}
+        icon="people-outline"
+        title="People"
+        onPress={onPeople}
+        palette={palette}
+      />
+    </>
+  );
+}
+
 export default function AssistTodayScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ owner_user_id?: string; ask?: string }>();
@@ -204,6 +253,7 @@ export default function AssistTodayScreen() {
   const [doneOpen, setDoneOpen] = useState(false);
   const [dismissedOpen, setDismissedOpen] = useState(false);
   const [callsEnabled, setCallsEnabled] = useState(false);
+  const [officeEnabled, setOfficeEnabled] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [sectionPanel, setSectionPanel] = useState<{
     key: SectionKey;
@@ -263,10 +313,11 @@ export default function AssistTodayScreen() {
     setSyncStalled((cursors || []).some((c: any) => archiveCursorStalled(c)));
     setSetupCompleted(Boolean(brief?.setup_completed));
     setCallsEnabled(Boolean(brief?.calls_enabled));
+    setOfficeEnabled(Boolean(brief?.office_enabled) && brief?.office_can_admin !== false && !ownerId);
     setCanGenerateBrief(Boolean(brief?.can_generate) && !brief?.brief);
     setCanRegenerateBrief(Boolean(brief?.can_regenerate) && Boolean(brief?.brief));
     setNeedsBriefRefresh(Boolean(brief?.needs_refresh));
-  }, []);
+  }, [ownerId]);
 
   const loadBrief = useCallback(async () => {
     const brief = await getTodayBrief(ownerId);
@@ -722,25 +773,18 @@ export default function AssistTodayScreen() {
           </View>
           <View style={kitStyles.section}>
             <Card palette={palette}>
-              {callsEnabled && recordingAllowed ? (
-                <ListRow
-                  first
-                  icon="call-outline"
-                  title="Calls"
-                  onPress={() => router.push(
-                    (ownerId
-                      ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
-                      : '/assist/calls') as any,
-                  )}
-                  palette={palette}
-                />
-              ) : null}
-              <ListRow
-                first={!(callsEnabled && recordingAllowed)}
-                icon="people-outline"
-                title="People"
-                onPress={() => router.push('/assist/people' as any)}
+              <AssistShortcutRows
+                first
+                showPhoneCalls={callsEnabled && recordingAllowed}
+                showOfficeAssistant={officeEnabled && !ownerId}
                 palette={palette}
+                onPhoneCalls={() => router.push(
+                  (ownerId
+                    ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
+                    : '/assist/calls') as any,
+                )}
+                onOfficeAssistant={() => router.push('/assist/office' as any)}
+                onPeople={() => router.push('/assist/people' as any)}
               />
             </Card>
           </View>
@@ -761,19 +805,18 @@ export default function AssistTodayScreen() {
               </View>
             ))}
           </View>
-          {callsEnabled && recordingAllowed ? (
-            <ListRow
-              icon="call-outline"
-              title="Calls"
-              onPress={() => router.push(
-                (ownerId
-                  ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
-                  : '/assist/calls') as any,
-              )}
-              palette={palette}
-            />
-          ) : null}
-          <ListRow icon="people-outline" title="People" onPress={() => router.push('/assist/people' as any)} palette={palette} />
+          <AssistShortcutRows
+            showPhoneCalls={callsEnabled && recordingAllowed}
+            showOfficeAssistant={officeEnabled && !ownerId}
+            palette={palette}
+            onPhoneCalls={() => router.push(
+              (ownerId
+                ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
+                : '/assist/calls') as any,
+            )}
+            onOfficeAssistant={() => router.push('/assist/office' as any)}
+            onPeople={() => router.push('/assist/people' as any)}
+          />
         </Card>
       </View>
 
@@ -842,14 +885,33 @@ export default function AssistTodayScreen() {
     }
     if (!setupCompleted) {
       return (
-        <EmptyState
-          icon="sparkles-outline"
-          title="Finish setting up Assist"
-          body="Connect your mailbox, choose how far back to look, and turn on the daily brief."
-          actionLabel="Continue setup"
-          onAction={() => router.push('/assist/setup' as any)}
-          palette={palette}
-        />
+        <>
+          <EmptyState
+            icon="sparkles-outline"
+            title="Finish setting up Assist"
+            body="Connect your mailbox, choose how far back to look, and turn on the daily brief."
+            actionLabel="Continue setup"
+            onAction={() => router.push('/assist/setup' as any)}
+            palette={palette}
+          />
+          <View style={kitStyles.section}>
+            <Card palette={palette}>
+              <AssistShortcutRows
+                first
+                showPhoneCalls={callsEnabled && recordingAllowed}
+                showOfficeAssistant={officeEnabled && !ownerId}
+                palette={palette}
+                onPhoneCalls={() => router.push(
+                  (ownerId
+                    ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
+                    : '/assist/calls') as any,
+                )}
+                onOfficeAssistant={() => router.push('/assist/office' as any)}
+                onPeople={() => router.push('/assist/people' as any)}
+              />
+            </Card>
+          </View>
+        </>
       );
     }
     return renderToday();

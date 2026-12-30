@@ -9,6 +9,8 @@ export type ChatGDSheetHandoff = {
 
 type ChatGDSheetContextValue = {
   visible: boolean;
+  minimized: boolean;
+  setMinimized: (minimized: boolean) => void;
   expandNonce: number;
   handoffNonce: number;
   params: ChatGDSheetParams;
@@ -29,6 +31,7 @@ export const ChatGDSheetHostParamsContext = createContext<ChatGDSheetParams | nu
 
 export function ChatGDSheetProvider({ children }: { children: React.ReactNode }) {
   const [visible, setVisible] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const [expandNonce, setExpandNonce] = useState(0);
   const [params, setParams] = useState<ChatGDSheetParams>({});
   const [nestedHostCount, setNestedHostCount] = useState(0);
@@ -56,11 +59,13 @@ export function ChatGDSheetProvider({ children }: { children: React.ReactNode })
     pendingOpenFullRef.current = null;
     setParams({ isSheet: '1', openStartNew: '1', ...nextParams });
     setExpandNonce((n) => n + 1);
+    setMinimized(false);
     setVisible(true);
   }, []);
 
   const closeChatGD = useCallback(() => {
     setVisible(false);
+    setMinimized(false);
     setParams({});
   }, []);
 
@@ -72,6 +77,8 @@ export function ChatGDSheetProvider({ children }: { children: React.ReactNode })
   const value = useMemo(
     () => ({
       visible,
+      minimized,
+      setMinimized,
       expandNonce,
       handoffNonce,
       params,
@@ -86,6 +93,7 @@ export function ChatGDSheetProvider({ children }: { children: React.ReactNode })
     }),
     [
       visible,
+      minimized,
       expandNonce,
       handoffNonce,
       params,

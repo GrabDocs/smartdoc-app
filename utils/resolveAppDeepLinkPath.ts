@@ -25,8 +25,8 @@ function billingPathFromDeepLink(raw: string): string | null {
   }
   if (!pathname.startsWith('/')) pathname = `/${pathname}`;
   if (pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
-  if (pathname === '/settings' && tab === 'billing') return '/billing';
-  if (pathname === '/pricing' || pathname === '/payment') return '/billing';
+  if (pathname === '/settings' && tab === 'billing') return '/billing?tab=billing';
+  if (pathname === '/pricing' || pathname === '/payment') return '/billing?tab=billing';
   return null;
 }
 

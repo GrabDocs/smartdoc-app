@@ -13,11 +13,58 @@ export async function getAuthToken(): Promise<string | null> {
   }
 }
 
-export function getAudioCachePath(assetId?: string, url?: string): string {
+export function getAudioCachePath(assetId?: string, url?: string, ext = 'm4a'): string {
   const dir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
   const key = assetId || (url ? 'url_' + String(url.split('').reduce((a: number, b: string) => ((a << 5) - a) + b.charCodeAt(0), 0) % 1e9) : 'audio');
   const safe = key.replace(/[^a-zA-Z0-9-_]/g, '_').slice(0, 80);
-  return `${dir}meeting_audio_${safe}.m4a`;
+  const suffix = (ext || 'm4a').replace(/[^a-z0-9]/g, '') || 'm4a';
+  return `${dir}meeting_audio_${safe}.${suffix}`;
+}
+
+const AUDIO_CACHE_EXTS = ['m4a', 'wav', 'mp3', 'mp4', 'aac'] as const;
+
+export function isAssistAudioUrl(url?: string | null): boolean {
+  const value = String(url || '');
+  return value.includes('/api/v1/assist/') && value.includes('/audio');
+}
+
+export function audioExtensionFromMagic(bytes: Uint8Array | number[]): string | null {
+  if (!bytes || bytes.length < 12) return null;
+  const b = Array.from(bytes);
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45) {
+    return 'wav';
+  }
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return 'mp3';
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'mp3';
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'm4a';
+  return null;
+}
+
+async function readMagic(path: string): Promise<string | null> {
+  try {
+    const b64 = await FileSystem.readAsStringAsync(fileUri(path), {
+      encoding: FileSystem.EncodingType.Base64,
+      length: 16,
+      position: 0,
+    });
+    const bin = atob(b64);
+    const bytes = Array.from(bin, (ch) => ch.charCodeAt(0));
+    return audioExtensionFromMagic(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export async function cachedAssistAudioUri(assetId?: string, url?: string): Promise<string | null> {
+  for (const ext of AUDIO_CACHE_EXTS) {
+    const path = getAudioCachePath(assetId, url, ext);
+    const uri = await cachedFileUri(path, 200);
+    if (!uri) continue;
+    const magic = await readMagic(path);
+    if (magic) return uri;
+    await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
+  }
+  return null;
 }
 
 export function getVideoCachePath(assetId?: string, url?: string): string {
@@ -64,6 +111,17 @@ export async function isProbablyPlayableMp4(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Replace or add a playback token. Assist recordings need a fresh JWT after the short-lived URL token expires. */
+export function withAssistPlaybackToken(url: string, token: string | null): string {
+  if (!token) return url;
+  const stripped = url
+    .replace(/([?&])token=[^&]*/gi, '$1')
+    .replace(/[?&]$/, '')
+    .replace(/\?&/, '?')
+    .replace(/&&+/g, '&');
+  return `${stripped}${stripped.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
 }
 
 /** Same URL rules as meeting-details playVideoWithCache / playAudioWithCache. */
@@ -140,10 +198,57 @@ export async function prepareVideoPlayback(videoUrl: string, assetId?: string) {
 
 export async function prepareAudioPlayback(audioUrl: string, assetId?: string) {
   const token = await getAuthToken();
-  const finalUrl = withPlaybackAuthUrl(audioUrl, token, false);
+  const finalUrl = isAssistAudioUrl(audioUrl)
+    ? withAssistPlaybackToken(audioUrl, token)
+    : withPlaybackAuthUrl(audioUrl, token, false);
+  if (isAssistAudioUrl(audioUrl)) {
+    const cachedUri = await cachedAssistAudioUri(assetId, audioUrl);
+    return { token, finalUrl, cachePath: getAudioCachePath(assetId, audioUrl, 'wav'), cachedUri };
+  }
   const cachePath = getAudioCachePath(assetId, audioUrl);
   const cachedUri = await cachedFileUri(cachePath);
   return { token, finalUrl, cachePath, cachedUri };
+}
+
+/** Download an Assist recording to a correctly typed cache file before iOS playback. */
+export function startAssistAudioCacheDownload(args: {
+  downloadUrl: string;
+  assetId?: string;
+  sourceUrl: string;
+}): Promise<string | null> {
+  const key = downloadKey('assist-audio', args.sourceUrl);
+  const existing = inflightDownloads.get(key);
+  if (existing) return existing;
+  const tempPath = getAudioCachePath(args.assetId, args.sourceUrl, 'bin');
+  const pending = (async () => {
+    try {
+      const cached = await cachedAssistAudioUri(args.assetId, args.sourceUrl);
+      if (cached) return cached;
+      const result = await FileSystem.downloadAsync(args.downloadUrl, tempPath);
+      if (!result || result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
+        return null;
+      }
+      const ext = await readMagic(tempPath);
+      if (!ext) {
+        await FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
+        return null;
+      }
+      const dest = getAudioCachePath(args.assetId, args.sourceUrl, ext);
+      if (dest !== tempPath) {
+        await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+        await FileSystem.moveAsync({ from: tempPath, to: dest });
+      }
+      return cachedFileUri(dest, 200);
+    } catch {
+      await FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
+      return null;
+    }
+  })().finally(() => {
+    if (inflightDownloads.get(key) === pending) inflightDownloads.delete(key);
+  });
+  inflightDownloads.set(key, pending);
+  return pending;
 }
 
 function downloadKey(kind: string, url: string): string {

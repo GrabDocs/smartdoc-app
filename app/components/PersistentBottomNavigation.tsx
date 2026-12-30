@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { DeviceEventEmitter, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { getSecureChatUnreadBadge } from '../../utils/appIconBadge';
+import { SECURE_CHAT_UNREAD_EVENT } from '../../utils/secureChatUnread';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -55,6 +57,15 @@ export default function PersistentBottomNavigation() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const { isTablet } = useTabletLayout();
+  const [secureChatUnread, setSecureChatUnread] = useState(getSecureChatUnreadBadge);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener(SECURE_CHAT_UNREAD_EVENT, (count: number) => {
+      setSecureChatUnread(Math.max(0, Number(count) || 0));
+    });
+    setSecureChatUnread(getSecureChatUnreadBadge());
+    return () => sub.remove();
+  }, []);
 
   if (!shouldShowPersistentBottomNav(pathname)) {
     return null;
@@ -97,7 +108,14 @@ export default function PersistentBottomNavigation() {
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
-              <Ionicons name={tab.icon as any} size={24} color={color} />
+              <View>
+                <Ionicons name={tab.icon as any} size={24} color={color} />
+                {tab.name === 'chats' && secureChatUnread > 0 ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{secureChatUnread > 99 ? '99+' : String(secureChatUnread)}</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text
                 style={[styles.railLabel, { color }]}
                 numberOfLines={1}
@@ -138,7 +156,14 @@ export default function PersistentBottomNavigation() {
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
           >
-            <Ionicons name={tab.icon as any} size={22} color={color} />
+            <View>
+              <Ionicons name={tab.icon as any} size={22} color={color} />
+              {tab.name === 'chats' && secureChatUnread > 0 ? (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>{secureChatUnread > 99 ? '99+' : String(secureChatUnread)}</Text>
+                </View>
+              ) : null}
+            </View>
             <Text
               style={[styles.label, { color }]}
               numberOfLines={1}
@@ -198,5 +223,22 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '600',
     marginTop: 4,
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    backgroundColor: '#E53935',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: '#fff',
+    fontSize: 9,
+    fontWeight: '700',
   },
 });

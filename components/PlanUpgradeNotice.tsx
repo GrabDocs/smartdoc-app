@@ -9,7 +9,6 @@ import { kitStyles, PrimaryButton, useScreenPalette } from './ui/screenKit';
 import { useVisibleApps } from '../contexts/VisibleAppsContext';
 import { usePlanFeature } from '../hooks/usePlanFeature';
 import {
-  BILLING_SETTINGS_PATH,
   planFeatureLabel,
   planFeaturePurpose,
   planUpgradeMessage,
@@ -29,7 +28,7 @@ export default function PlanUpgradeNotice({ feature, label, compact = false }: P
   const title = label || planFeatureLabel(feature);
   const purpose = planFeaturePurpose(feature, label);
   const message = planUpgradeMessage(feature, label);
-  const openBilling = () => router.push(BILLING_SETTINGS_PATH as any);
+  const openBilling = () => router.push({ pathname: '/billing', params: { tab: 'billing' } } as any);
 
   if (compact) {
     return (

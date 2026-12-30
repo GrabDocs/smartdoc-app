@@ -315,14 +315,14 @@ export default function EmailThreadScreen() {
     client_id: clientIdParam,
     to: toParam,
   } = useLocalSearchParams<{
-    id: string;
+    id: string | string[];
     workspaceId?: string;
     filter?: string;
     compose?: string;
     client_id?: string;
     to?: string;
   }>();
-  const threadId = Number(id);
+  const threadId = Number(Array.isArray(id) ? id[0] : id);
   const wantCompose = compose === '1' || compose === 'true';
   const attention = (filter === 'dismissed' || filter === 'candidates' || filter === 'pending' || filter === 'awaiting' || filter === 'drafts' || filter === 'sent' || filter === 'closed'
     ? filter

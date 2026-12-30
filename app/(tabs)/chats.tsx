@@ -4,6 +4,14 @@ import 'react-native-url-polyfill/auto';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  CHATGD_SHEET_OPEN_OWNER,
+  CHATS_TAB_OPEN_OWNER,
+  clearOpenSecureChatOwner,
+  isViewingOpenSecureChat,
+  setOpenSecureChatId,
+} from '../../utils/openSecureChat';
+import { ackOpenSecureChat, ackSecureChatThrough, nextSecureChatUnreadCount } from '../../utils/secureChatReceipts';
 import { useChatGDSheetHostParams, useChatGDSheetOptional } from '../../contexts/ChatGDSheetContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -11,6 +19,7 @@ import {
     ActivityIndicator,
     Alert,
     Animated,
+    AppState,
     BackHandler,
     Dimensions,
     FlatList,
@@ -598,7 +607,49 @@ export default function ChatsScreen() {
 
   const [chats, setChats] = useState<Chat[]>([DEFAULT_CHAT_ASSISTANT]); // Initialize with ChatGD Assistant
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (isSheet) return;
+      const openId =
+        selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace')
+          ? selectedChat.id
+          : null;
+      setOpenSecureChatId(openId, CHATS_TAB_OPEN_OWNER);
+      if (openId) {
+        void ackOpenSecureChat(openId, secureMessagesRef.current);
+      }
+      return () => clearOpenSecureChatOwner(CHATS_TAB_OPEN_OWNER);
+    }, [isSheet, selectedChat])
+  );
+  useEffect(() => {
+    if (!isSheet) return;
+    if (!chatGDSheet?.visible || chatGDSheet.minimized) {
+      clearOpenSecureChatOwner(CHATGD_SHEET_OPEN_OWNER);
+      return;
+    }
+    const openId =
+      selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace')
+        ? selectedChat.id
+        : null;
+    setOpenSecureChatId(openId, CHATGD_SHEET_OPEN_OWNER);
+    if (openId) {
+      void ackOpenSecureChat(openId, secureMessagesRef.current);
+    }
+    return () => clearOpenSecureChatOwner(CHATGD_SHEET_OPEN_OWNER);
+  }, [chatGDSheet?.minimized, chatGDSheet?.visible, isSheet, selectedChat]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      const chat = selectedChatRef.current;
+      if (!chat || (chat.type !== 'user_direct' && chat.type !== 'workspace')) return;
+      if (!isViewingOpenSecureChat(chat.id)) return;
+      void ackOpenSecureChat(chat.id, secureMessagesRef.current);
+    });
+    return () => sub.remove();
+  }, []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const secureMessagesRef = useRef<ChatMessage[]>([]);
+  secureMessagesRef.current = messages;
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -1683,10 +1734,53 @@ export default function ChatsScreen() {
 
       // Listen for new messages (only for user chats)
       socket.on('new_chat_message', (data: any) => {
+        const incomingChatId = data?.chat_id;
+        const incomingSenderId = data?.message?.sender_id ?? data?.message?.sender?.id;
+        const isOwnIncoming =
+          currentUserIdRef.current != null &&
+          incomingSenderId != null &&
+          Number(incomingSenderId) === Number(currentUserIdRef.current);
+        const viewingIncoming = isViewingOpenSecureChat(incomingChatId);
+        if (incomingChatId != null) {
+          setChats(prevChats => {
+            const next = prevChats.map(chat =>
+              Number(chat.id) === Number(incomingChatId) && (chat.type === 'user_direct' || chat.type === 'workspace')
+                ? {
+                    ...chat,
+                    last_message: String(data?.message?.content || '').substring(0, 50),
+                    updated_at: data?.message?.created_at || new Date().toISOString(),
+                    last_message_sender_id: incomingSenderId ?? chat.last_message_sender_id,
+                    unread_count: nextSecureChatUnreadCount(chat.unread_count, {
+                      isOwnMessage: isOwnIncoming,
+                      isViewingChat: viewingIncoming,
+                    }),
+                  }
+                : chat,
+            );
+            return [...next].sort((a, b) => {
+              if (a.id === -1) return -1;
+              if (b.id === -1) return 1;
+              const ta = Math.max(
+                parseChatActivityTimestamp((a as any).last_message_at),
+                parseChatActivityTimestamp(a.updated_at),
+                parseChatActivityTimestamp(a.created_at),
+              );
+              const tb = Math.max(
+                parseChatActivityTimestamp((b as any).last_message_at),
+                parseChatActivityTimestamp(b.updated_at),
+                parseChatActivityTimestamp(b.created_at),
+              );
+              return tb - ta;
+            });
+          });
+        }
+        if (viewingIncoming && !isOwnIncoming && data?.message?.id) {
+          void ackSecureChatThrough(Number(incomingChatId), data.message.id);
+        }
         // Use state setter with function form to access latest selectedChat and messages
         setSelectedChat(currentChat => {
           if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
-            if (data.chat_id === currentChat.id) {
+            if (Number(data.chat_id) === Number(currentChat.id)) {
               // Get current userProfile from ref to ensure we have the latest value (not closure-stale)
               // Handle both formats: { id: ... } or { data: { id: ... } }
               const currentUserProfile = userProfileRef.current;
@@ -3425,6 +3519,12 @@ export default function ChatsScreen() {
           if (chatInNewList) {
             setSelectedChat(chatInNewList);
             selectedChatRef.current = chatInNewList;
+            if (chatInNewList.type === 'user_direct' || chatInNewList.type === 'workspace') {
+              const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
+              if (sheetOpen) {
+                setOpenSecureChatId(chatInNewList.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
+              }
+            }
             if (chatInNewList.id > 0) {
               loadMessages(chatInNewList.id, true);
             }
@@ -4090,6 +4190,14 @@ export default function ChatsScreen() {
               
               if ((isCurrentlyStreaming || recentlyCompleted) && !messagesAreEmpty && !shouldReplace) {
                 loadedChatIdRef.current = chatIdForApi;
+                if (isViewingOpenSecureChat(chatIdForApi)) {
+                  void ackOpenSecureChat(chatIdForApi, deduplicatedMessages);
+                  setChats(prev => prev.map(chat =>
+                    chat.id === chatIdForApi && (chat.type === 'user_direct' || chat.type === 'workspace')
+                      ? { ...chat, unread_count: 0 }
+                      : chat
+                  ));
+                }
                 return;
               }
               
@@ -4151,6 +4259,14 @@ export default function ChatsScreen() {
                 });
               }
               loadedChatIdRef.current = chatIdForApi; // Track that we've loaded this chat
+              if (isViewingOpenSecureChat(chatIdForApi)) {
+                void ackOpenSecureChat(chatIdForApi, deduplicatedMessages);
+                setChats(prev => prev.map(chat =>
+                  chat.id === chatIdForApi && (chat.type === 'user_direct' || chat.type === 'workspace')
+                    ? { ...chat, unread_count: 0 }
+                    : chat
+                ));
+              }
             } else {
               setMessages([]);
               loadedChatIdRef.current = chatIdForApi; // Track even empty chats to prevent reloads
@@ -6707,6 +6823,16 @@ export default function ChatsScreen() {
     setSelectedChat(chatToSelect);
     // Set ref immediately so loadMessages can use it (state update is async; ref is sync)
     selectedChatRef.current = chatToSelect;
+    if (chatToSelect.type === 'user_direct' || chatToSelect.type === 'workspace') {
+      const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
+      if (sheetOpen) {
+        setOpenSecureChatId(chatToSelect.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
+      }
+    } else if (!isSheet) {
+      setOpenSecureChatId(null, CHATS_TAB_OPEN_OWNER);
+    } else if (chatGDSheet?.visible && !chatGDSheet.minimized) {
+      setOpenSecureChatId(null, CHATGD_SHEET_OPEN_OWNER);
+    }
     
     // CRITICAL: Restore context IMMEDIATELY before loading messages
     // This ensures context is set even if loadMessages fails or takes time
@@ -7021,19 +7147,17 @@ export default function ChatsScreen() {
     }
   };
 
-  const stripActiveMentionToken = () => {
+  const dismissMentionPicker = useCallback(() => {
     const text = newMessageRef.current || newMessage;
     const atIndex = mentionStartIndex >= 0 ? mentionStartIndex : text.lastIndexOf('@');
-    if (atIndex === -1) return text;
-    let end = atIndex + 1;
-    while (end < text.length && text[end] !== ' ' && text[end] !== '\n') {
-      end += 1;
+    let next = text;
+    if (atIndex !== -1) {
+      let end = atIndex + 1;
+      while (end < text.length && text[end] !== ' ' && text[end] !== '\n') {
+        end += 1;
+      }
+      next = `${text.slice(0, atIndex)}${text.slice(end)}`;
     }
-    return `${text.slice(0, atIndex)}${text.slice(end)}`;
-  };
-
-  const dismissMentionPicker = () => {
-    const next = stripActiveMentionToken();
     newMessageRef.current = next;
     mentionCursorRef.current = Math.min(mentionCursorRef.current, next.length);
     setNewMessage(next);
@@ -7043,7 +7167,7 @@ export default function ChatsScreen() {
     requestAnimationFrame(() => {
       composerInputRef.current?.focus();
     });
-  };
+  }, [mentionStartIndex, newMessage]);
 
   useEffect(() => {
     if (!showMentionModal) return;
@@ -7052,7 +7176,7 @@ export default function ChatsScreen() {
       return true;
     });
     return () => sub.remove();
-  }, [showMentionModal, mentionStartIndex, newMessage]);
+  }, [showMentionModal, dismissMentionPicker]);
 
   const startMentionFromButton = () => {
     if (showMentionModal) {
@@ -7506,6 +7630,13 @@ export default function ChatsScreen() {
       }
       setShowNewChatModal(false);
       setSelectedChat(newChat);
+      selectedChatRef.current = newChat;
+      if (newChat.type === 'user_direct' || newChat.type === 'workspace') {
+        const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
+        if (sheetOpen) {
+          setOpenSecureChatId(newChat.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
+        }
+      }
       
       // Clear messages and reset loading so the new chat opens with a blank centered input
       setMessages([]);
@@ -8406,7 +8537,7 @@ export default function ChatsScreen() {
     isStreamingRef.current = false;
     isStreamCompleteRef.current = false;
     router.back();
-  }, [router, showMentionModal, mentionStartIndex, newMessage]);
+  }, [router, showMentionModal, dismissMentionPicker]);
 
   const handleOpenChatHistory = useCallback(() => {
     // Always allow history while a response is in flight — do not gate on sendingMessage.

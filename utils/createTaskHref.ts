@@ -6,15 +6,14 @@ export function createTaskHref(opts: {
   client_id?: number | null;
   source_type?: string;
   source_id?: number;
-}): string {
-  const params = new URLSearchParams();
-  if (opts.title) params.set('title', opts.title);
-  if (opts.description) params.set('description', opts.description);
-  if (opts.due_at) params.set('due_at', opts.due_at);
-  if (opts.board) params.set('board', String(opts.board));
-  if (opts.client_id) params.set('client_id', String(opts.client_id));
-  if (opts.source_type) params.set('source_type', opts.source_type);
-  if (opts.source_id != null) params.set('source_id', String(opts.source_id));
-  const qs = params.toString();
-  return qs ? `/tasks/create?${qs}` : '/tasks/create';
+}): { pathname: '/tasks/create'; params: Record<string, string> } {
+  const params: Record<string, string> = {};
+  if (opts.title) params.title = opts.title;
+  if (opts.description) params.description = opts.description;
+  if (opts.due_at) params.due_at = opts.due_at;
+  if (opts.board) params.board = String(opts.board);
+  if (opts.client_id) params.client_id = String(opts.client_id);
+  if (opts.source_type) params.source_type = opts.source_type;
+  if (opts.source_id != null) params.source_id = String(opts.source_id);
+  return { pathname: '/tasks/create', params };
 }

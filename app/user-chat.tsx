@@ -4,8 +4,10 @@ import 'react-native-url-polyfill/auto';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { USER_CHAT_OPEN_OWNER, clearOpenSecureChatOwner, isViewingOpenSecureChat, setOpenSecureChatId } from '../utils/openSecureChat';
+import { ackOpenSecureChat, ackSecureChatThrough, nextSecureChatUnreadCount } from '../utils/secureChatReceipts';
 import {
     AccessibilityInfo,
     ActivityIndicator,
@@ -176,6 +178,29 @@ function UserChatScreen() {
   const [listMode, setListMode] = useState<'active' | 'archived'>('active');
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const selectedChatRef = useRef<Chat | null>(null);
+  selectedChatRef.current = selectedChat;
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
+  useFocusEffect(
+    useCallback(() => {
+      setOpenSecureChatId(selectedChat?.id ?? null, USER_CHAT_OPEN_OWNER);
+      if (selectedChat?.id) {
+        void ackOpenSecureChat(selectedChat.id, messagesRef.current);
+      }
+      return () => clearOpenSecureChatOwner(USER_CHAT_OPEN_OWNER);
+    }, [selectedChat?.id])
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      const chatId = selectedChatRef.current?.id;
+      if (chatId && isViewingOpenSecureChat(chatId)) {
+        void ackOpenSecureChat(chatId, messagesRef.current);
+      }
+    });
+    return () => sub.remove();
+  }, []);
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -375,7 +400,7 @@ function UserChatScreen() {
       socket.on('new_chat_message', (data: any) => {
         // Always update chat list first
         setChats(prev => prev.map(chat => 
-          chat.id === data.chat_id 
+          Number(chat.id) === Number(data.chat_id) 
             ? {
                 ...chat,
                 last_message: data.message.content.substring(0, 50),
@@ -386,6 +411,12 @@ function UserChatScreen() {
                   Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current)
                     ? (data.message.receipt_status || 'sent')
                     : null,
+                unread_count: nextSecureChatUnreadCount(chat.unread_count, {
+                  isOwnMessage:
+                    currentUserIdRef.current != null &&
+                    Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current),
+                  isViewingChat: isViewingOpenSecureChat(data.chat_id),
+                }),
               }
             : chat
         ));
@@ -394,7 +425,7 @@ function UserChatScreen() {
         setSelectedChat(currentChat => {
           setUserProfile(currentProfile => {
             // Only add to messages if this is the currently selected chat
-            if (data.chat_id === currentChat?.id) {
+            if (Number(data.chat_id) === Number(currentChat?.id)) {
               const senderId = data.message.sender_id != null ? data.message.sender_id : null;
               const userId = currentUserIdRef.current ?? currentProfile?.id;
               const isOwnMessage = !!(userId != null && senderId != null && (String(senderId) === String(userId) || Number(senderId) === Number(userId)));
@@ -428,6 +459,9 @@ function UserChatScreen() {
               if (!isOwnMessage) {
                 const senderName = newMsg.sender?.username || data.message.sender?.username || 'Someone';
                 AccessibilityInfo.announceForAccessibilityWithOptions(`New message from ${senderName}`, { queue: true });
+                if (newMsg.id && isViewingOpenSecureChat(data.chat_id)) {
+                  void ackSecureChatThrough(data.chat_id, newMsg.id);
+                }
               }
               scrollToBottom();
               
@@ -706,6 +740,8 @@ function UserChatScreen() {
         
         if (chat) {
           setSelectedChat(chat);
+          selectedChatRef.current = chat;
+          setOpenSecureChatId(chatId, USER_CHAT_OPEN_OWNER);
           loadMessages(chatId);
           router.setParams({});
           return;
@@ -727,6 +763,8 @@ function UserChatScreen() {
             : undefined,
         };
         setSelectedChat(minimalChat);
+        selectedChatRef.current = minimalChat;
+        setOpenSecureChatId(chatId, USER_CHAT_OPEN_OWNER);
         setIsNewChat(false);
         loadMessages(chatId);
         router.setParams({});
@@ -778,6 +816,8 @@ function UserChatScreen() {
             });
             
             setSelectedChat(newChat);
+            selectedChatRef.current = newChat;
+            setOpenSecureChatId(newChat.id, USER_CHAT_OPEN_OWNER);
             loadMessages(chatData.id);
           }
         } catch (error: any) {
@@ -1167,7 +1207,10 @@ function UserChatScreen() {
           };
         });
         setMessages(convertedMessages);
-        void ackReceiptsForOpenChat(chatId, convertedMessages);
+        if (isViewingOpenSecureChat(chatId)) {
+          void ackOpenSecureChat(chatId, convertedMessages);
+          setChats(prev => prev.map(chat => chat.id === chatId ? { ...chat, unread_count: 0 } : chat));
+        }
       } else {
         console.warn(`⚠️ No messages found for chat ${chatId}`);
         setMessages([]);
@@ -1196,40 +1239,11 @@ function UserChatScreen() {
     }
   };
 
-  const ackThroughLatestMessageId = (msgs: ChatMessage[]): number | null => {
-    let best: ChatMessage | null = null;
-    for (const m of msgs) {
-      if (!m?.id) continue;
-      if (!best) {
-        best = m;
-        continue;
-      }
-      const t = new Date(m.created_at).getTime();
-      const bt = new Date(best.created_at).getTime();
-      if (t > bt || (t === bt && m.id > best.id)) best = m;
-    }
-    return best?.id ?? null;
-  };
-
-  const ackReceiptsForOpenChat = async (chatId: number, msgs: ChatMessage[]) => {
-    const throughId = ackThroughLatestMessageId(msgs);
-    if (!throughId) return;
-    try {
-      await api.ackChatDelivered(chatId, throughId);
-    } catch {
-      /* non-fatal */
-    }
-    if (AppState.currentState === 'active') {
-      try {
-        await api.ackChatRead(chatId, throughId);
-      } catch {
-        /* non-fatal */
-      }
-    }
-  };
-
   const handleChatPress = (chat: Chat) => {
-    setSelectedChat(listMode === 'archived' ? { ...chat, is_archived: true } : chat);
+    const nextChat = listMode === 'archived' ? { ...chat, is_archived: true } : chat;
+    setSelectedChat(nextChat);
+    selectedChatRef.current = nextChat;
+    setOpenSecureChatId(nextChat.id, USER_CHAT_OPEN_OWNER);
     setIsNewChat(false);
     setSelectedRecipient(null);
     setAttachedFiles([]);
@@ -1282,7 +1296,10 @@ function UserChatScreen() {
         setInvitePhone('');
         setInviteSmsConsent(false);
         if ((res as any).chat) {
-          setSelectedChat(rawChatToChat((res as any).chat));
+          const invitedChat = rawChatToChat((res as any).chat);
+          setSelectedChat(invitedChat);
+          selectedChatRef.current = invitedChat;
+          setOpenSecureChatId(invitedChat.id, USER_CHAT_OPEN_OWNER);
           setIsNewChat(false);
         }
         loadChats();
@@ -1314,8 +1331,12 @@ function UserChatScreen() {
                     const acc = await api.acceptSecureMessageInvite({ invitation_id: list[0].id });
                     if (acc.success && (acc as any).chat?.id) {
                       Toast.show({ type: 'success', text1: 'Invitation accepted' });
-                      setSelectedChat((acc as any).chat);
+                      const acceptedChat = (acc as any).chat;
+                      setSelectedChat(acceptedChat);
+                      selectedChatRef.current = acceptedChat;
+                      setOpenSecureChatId(acceptedChat.id, USER_CHAT_OPEN_OWNER);
                       loadChats();
+                      loadMessages(acceptedChat.id);
                     }
                   } catch (err: any) {
                     Alert.alert('Error', err?.message || 'Could not accept');
@@ -1383,6 +1404,8 @@ function UserChatScreen() {
         setChats(prev => [newChat, ...prev]);
         setIsNewChat(false);
         setSelectedChat(newChat);
+        selectedChatRef.current = newChat;
+        setOpenSecureChatId(newChat.id, USER_CHAT_OPEN_OWNER);
         setSelectedRecipient(null);
         setNewMessage('');
         loadMessages(newChat.id);
@@ -2128,6 +2151,20 @@ function UserChatScreen() {
       fontSize: 14,
       color: colors.textSecondary,
       flex: 1,
+    },
+    unreadBadge: {
+      backgroundColor: '#007AFF',
+      borderRadius: 8,
+      minWidth: 18,
+      height: 18,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginLeft: 6,
+    },
+    unreadText: {
+      color: '#fff',
+      fontSize: 11,
+      fontWeight: 'bold',
     },
     emptyContainer: {
       flex: 1,
@@ -3334,6 +3371,10 @@ function UserChatScreen() {
                             ? '✓✓'
                             : '✓'}
                         </Text>
+                      ) : Number(item.unread_count || 0) > 0 ? (
+                        <View style={dynamicStyles.unreadBadge}>
+                          <Text style={dynamicStyles.unreadText}>{String(item.unread_count)}</Text>
+                        </View>
                       ) : null}
                     </View>
                   </View>

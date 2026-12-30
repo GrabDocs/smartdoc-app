@@ -120,7 +120,7 @@ export const FALLBACK_REGISTRY: AppFeatureFromApi[] = [
   { key: 'notes', name: 'Notes', description: 'Write and manage notes', system: false, sortOrder: 40 },
   { key: 'calendar', name: 'Calendar', description: 'Schedule and manage events', system: true, sortOrder: 50 },
   { key: 'email_replies', name: 'Email Replies', description: 'Draft replies to emails', system: false, sortOrder: 55 },
-  { key: 'grabdocs_assist', name: 'Assist', description: 'Daily brief, archive, calls, and follow-ups', system: false, sortOrder: 57 },
+  { key: 'grabdocs_assist', name: 'Assist', description: 'Daily brief, phone calls, Office Assistant, and follow-ups', system: false, sortOrder: 57 },
   { key: 'clients', name: 'My Clients', description: 'Track client work', system: false, sortOrder: 58 },
   { key: 'tasks', name: 'Tasks', description: 'Boards, due dates, and work GrabDocs can recognize', system: false, sortOrder: 56 },
   { key: 'agentic', name: 'Agents', description: 'Run custom document agents', system: false, sortOrder: 59 },

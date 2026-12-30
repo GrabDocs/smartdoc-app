@@ -27,6 +27,7 @@ import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 import { apiClient } from '../../services/api';
+import { setBellUnreadBadge } from '../../utils/appIconBadge';
 import {
   getAttentionQueue,
   getClientsCount,
@@ -58,7 +59,6 @@ import {
   withoutDismissedAttention,
 } from '../../utils/attentionDismiss';
 import { useAuth } from '../context/auth';
-import { pushNotificationService } from '../services/pushNotifications';
 
 // Debug functions removed for production build
 
@@ -249,6 +249,7 @@ function DashboardScreen() {
   });
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const homeBellCountReadyRef = useRef(false);
   const [connectionStatus, setConnectionStatus] = useState<{ success: boolean; message: string } | null>(null);
   const uploadSheet = useMinimizableSheet();
   const notificationsSheet = useMinimizableSheet();
@@ -373,6 +374,7 @@ function DashboardScreen() {
         ? screenCache.get<{ stats: typeof stats }>(cacheKey, DASHBOARD_CACHE_MS)
         : null;
       if (cached) {
+        homeBellCountReadyRef.current = true;
         setStats(cached.stats);
         setLoading(false);
         void loadHomeExtras();
@@ -490,7 +492,9 @@ function DashboardScreen() {
         if (notifRes?.success && notifRes?.data?.notifications) {
           const list = notifRes.data.notifications as { read?: boolean; type?: string }[];
           const nonChatUnread = list.filter((n) => !n.read && n.type !== 'chat_message').length;
+          homeBellCountReadyRef.current = true;
           setStats((prev) => ({ ...prev, unreadNotifications: nonChatUnread }));
+          setBellUnreadBadge(nonChatUnread);
         }
       } catch {
         // keep existing badge count
@@ -549,8 +553,8 @@ function DashboardScreen() {
 
   // Keep app icon badge in sync with unread notification count
   useEffect(() => {
-    if (user && typeof stats.unreadNotifications === 'number') {
-      pushNotificationService.setBadgeCount(stats.unreadNotifications);
+    if (user && homeBellCountReadyRef.current && typeof stats.unreadNotifications === 'number') {
+      setBellUnreadBadge(stats.unreadNotifications);
     }
   }, [user, stats.unreadNotifications]);
 

@@ -229,7 +229,7 @@ function invoiceMonthOptions(): { value: string; label: string }[] {
 
 export default function BillingScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ topup_success?: string; tab?: string }>();
+  const params = useLocalSearchParams<{ topup_success?: string; tab?: string | string[] }>();
   const { user } = useAuth();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -237,15 +237,16 @@ export default function BillingScreen() {
   const addCreditsTwoCol = windowWidth >= 560;
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
 
+  const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const [segment, setSegment] = useState<Segment>(
-    params.tab === 'billing' ? 'billing' : 'usage',
+    requestedTab === 'billing' ? 'billing' : 'usage',
   );
 
   React.useEffect(() => {
-    if (params.tab === 'billing' || params.tab === 'usage') {
-      setSegment(params.tab);
+    if (requestedTab === 'billing' || requestedTab === 'usage') {
+      setSegment(requestedTab);
     }
-  }, [params.tab]);
+  }, [requestedTab]);
   const [usage, setUsage] = useState<TransformedUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

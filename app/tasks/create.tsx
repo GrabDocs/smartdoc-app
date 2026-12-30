@@ -69,6 +69,18 @@ type Placement = {
 
 const TITLE_LIMIT = 80;
 
+function paramString(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] || '';
+  return value || '';
+}
+
+function paramNumber(value: string | string[] | undefined): number | null {
+  const raw = paramString(value);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 const MOVES: { key: string; icon: IconName; label: string; to: (index: number, last: number) => number }[] = [
   { key: 'top', icon: 'play-skip-back-outline', label: 'Move to top', to: () => 0 },
   { key: 'up', icon: 'arrow-up', label: 'Move up', to: (index) => index - 1 },
@@ -85,29 +97,30 @@ export default function CreateTaskScreen() {
   const insets = useSafeAreaInsets();
   const palette = useTaskPalette();
   const params = useLocalSearchParams<{
-    board?: string;
-    title?: string;
-    description?: string;
-    due_at?: string;
-    client_id?: string;
-    source_type?: string;
-    source_id?: string;
+    board?: string | string[];
+    title?: string | string[];
+    description?: string | string[];
+    due_at?: string | string[];
+    client_id?: string | string[];
+    source_type?: string | string[];
+    source_id?: string | string[];
   }>();
-  const sourceType = params.source_type;
-  const sourceId = params.source_id ? Number(params.source_id) : null;
+  const sourceType = paramString(params.source_type) || undefined;
+  const sourceId = paramNumber(params.source_id);
   const hasSource = Boolean(sourceType && sourceId);
+  const initialTitle = paramString(params.title);
 
   const [step, setStep] = useState<Step>('create');
   const [sourceLabel, setSourceLabel] = useState<string | null>(null);
-  const [title, setTitle] = useState((params.title || '').slice(0, TITLE_LIMIT));
-  const [description, setDescription] = useState(params.description || '');
-  const [dueAt, setDueAt] = useState<string | null>(params.due_at || null);
+  const [title, setTitle] = useState(initialTitle.slice(0, TITLE_LIMIT));
+  const [description, setDescription] = useState(paramString(params.description));
+  const [dueAt, setDueAt] = useState<string | null>(paramString(params.due_at) || null);
   const [timeZone, setTimeZone] = useState(() => preferredTaskTimezone());
   const [boards, setBoards] = useState<TaskBoardSummary[]>([]);
-  const [boardId, setBoardId] = useState<number | null>(params.board ? Number(params.board) : null);
+  const [boardId, setBoardId] = useState<number | null>(paramNumber(params.board));
   const [board, setBoard] = useState<TaskBoard | null>(null);
   const [groupId, setGroupId] = useState<number | null>(null);
-  const [clientId, setClientId] = useState<number | null>(params.client_id ? Number(params.client_id) : null);
+  const [clientId, setClientId] = useState<number | null>(paramNumber(params.client_id));
   const [clientName, setClientName] = useState<string | null>(null);
   const [people, setPeople] = useState<TaskPerson[]>([]);
   const [assigneeIds, setAssigneeIds] = useState<number[]>([]);
@@ -400,9 +413,15 @@ export default function CreateTaskScreen() {
     return (
     <>
       {hasSource ? (
-        <Text style={[styles.source, { color: palette.muted }]}>
-          From {originChipLabel(sourceType) || 'this item'}{sourceLabel ? `: ${sourceLabel}` : ''}
-        </Text>
+        <>
+          <Text style={[styles.source, { color: palette.muted }]}>
+            From {originChipLabel(sourceType) || 'this item'}{sourceLabel ? `: ${sourceLabel}` : ''}
+          </Text>
+          <View style={styles.attachLinks}>
+            <TextAction label="Add as a subtask of an existing task" onPress={() => startAttach('subtask')} palette={palette} />
+            <TextAction label="Link to an existing task" onPress={() => startAttach('link')} palette={palette} />
+          </View>
+        </>
       ) : null}
       <View style={styles.section}>
         <Card palette={palette}>
@@ -412,7 +431,7 @@ export default function CreateTaskScreen() {
             placeholder="Task title"
             placeholderTextColor={palette.muted}
             accessibilityLabel="Task title"
-            autoFocus={!hasSource && !params.title}
+            autoFocus={!hasSource && !initialTitle}
             maxLength={TITLE_LIMIT}
             multiline
             submitBehavior="blurAndSubmit"
@@ -478,12 +497,6 @@ export default function CreateTaskScreen() {
           />
         ) : null}
       </Card>
-      {hasSource ? (
-        <View style={styles.attachLinks}>
-          <TextAction label="Add as a subtask of an existing task" onPress={() => startAttach('subtask')} palette={palette} />
-          <TextAction label="Link to an existing task" onPress={() => startAttach('link')} palette={palette} />
-        </View>
-      ) : null}
     </>
     );
   };
@@ -676,8 +689,8 @@ const styles = StyleSheet.create({
   footer: { gap: 12, alignItems: 'stretch', paddingHorizontal: 16, paddingTop: 12 },
   footerNote: { fontSize: 14, textAlign: 'center' },
 
-  source: { fontSize: 14, lineHeight: 20, marginBottom: 12, paddingHorizontal: 4 },
-  attachLinks: { gap: 12, marginTop: 16, paddingHorizontal: 4 },
+  source: { fontSize: 14, lineHeight: 20, marginBottom: 8, paddingHorizontal: 4 },
+  attachLinks: { gap: 12, marginBottom: 16, paddingHorizontal: 4 },
 
   search: { minHeight: 46, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, marginBottom: 12 },
   pickRow: { paddingHorizontal: 14 },

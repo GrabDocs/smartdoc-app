@@ -38,7 +38,7 @@ export default function ChatGDBottomSheetHost({
 }) {
   const colors = useThemeColors();
   const router = useRouter();
-  const { visible, expandNonce, params, closeChatGD, nestedHostCount, registerNestedHost, beginOpenFull } =
+  const { visible, expandNonce, params, closeChatGD, nestedHostCount, registerNestedHost, beginOpenFull, setMinimized } =
     useChatGDSheet();
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
 
@@ -103,6 +103,7 @@ export default function ChatGDBottomSheetHost({
       onClose={closeChatGD}
       heightRatio={0.8}
       expandNonce={expandNonce}
+      onMinimizedChange={setMinimized}
       paddingBottom={keyboardInset}
       renderHeader={({ minimized, onExpand, onClose }) => (
         <View style={styles.header}>
