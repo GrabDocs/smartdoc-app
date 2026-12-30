@@ -9,8 +9,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Calendar } from 'react-native-calendars';
 import type { CalendarSubView } from '../../../utils/calendarRange';
+import { MonthSwipeCalendar } from './MonthSwipeCalendar';
 import { calendarFetchRange, toYMDLocal, weekRangeMonday } from '../../../utils/calendarRange';
 import {
   calendarDisplayLocation,
@@ -138,7 +138,11 @@ export function CalendarVisualPane({
       const cur = new Date(s.getFullYear(), s.getMonth(), s.getDate());
       const last = new Date(e!.getFullYear(), e!.getMonth(), e!.getDate());
       while (cur.getTime() <= last.getTime()) {
-        if (cur.getTime() >= range.start.getTime() && cur.getTime() <= range.end.getTime()) {
+        const monthIndex = cur.getFullYear() * 12 + cur.getMonth();
+        const cursorMonthIndex = cursor.getFullYear() * 12 + cursor.getMonth();
+        const inMonthPager = subView === 'month' && monthIndex >= cursorMonthIndex - 2 && monthIndex <= cursorMonthIndex + 2;
+        const inRange = cur.getTime() >= range.start.getTime() && cur.getTime() <= range.end.getTime();
+        if (inMonthPager || inRange) {
           const ymd = toYMDLocal(cur);
           const prev = map[ymd];
           const dots = [...(prev?.dots ?? [])];
@@ -158,7 +162,7 @@ export function CalendarVisualPane({
     };
 
     return map;
-  }, [visibleEvents, range.start, range.end, monthSelectedDay]);
+  }, [visibleEvents, range.start, range.end, monthSelectedDay, subView, cursor]);
 
   const calendarTheme = useMemo(
     () => ({
@@ -368,8 +372,6 @@ export function CalendarVisualPane({
   };
 
   if (subView === 'month') {
-    const curYmd = toYMDLocal(cursor);
-
     const scrollParentToDayEvents = () => {
       const scroll = monthScrollRef?.current;
       if (!scroll) return;
@@ -392,22 +394,28 @@ export function CalendarVisualPane({
             monthCalCardHeightRef.current = e.nativeEvent.layout.height;
           }}
         >
-          <Calendar
-            current={curYmd}
+          <MonthSwipeCalendar
+            cursor={cursor}
             markedDates={markedDates}
-            markingType="multi-dot"
             theme={calendarTheme}
-            enableSwipeMonths
-            onDayPress={(day) => {
+            colors={colors}
+            onDismissOverlays={onDismissOverlays}
+            onDayPress={(pressed) => {
               onDismissOverlays?.();
-              onMonthSelectedDay(new Date(day.year, day.month - 1, day.day));
+              onMonthSelectedDay(pressed);
+              if (
+                pressed.getFullYear() !== cursor.getFullYear() ||
+                pressed.getMonth() !== cursor.getMonth()
+              ) {
+                onCursorDateChange(pressed);
+              }
               scrollParentToDayEvents();
             }}
-            onMonthChange={(m) => {
+            onMonthSettled={(monthStart) => {
               onDismissOverlays?.();
-              const lastDay = new Date(m.year, m.month, 0).getDate();
+              const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
               const day = Math.min(monthSelectedDay.getDate(), lastDay);
-              const next = new Date(m.year, m.month - 1, day);
+              const next = new Date(monthStart.getFullYear(), monthStart.getMonth(), day);
               onCursorDateChange(next);
               onMonthSelectedDay(next);
             }}
