@@ -805,6 +805,10 @@ class ApiService {
       companyPolicy?: { disabledApps?: Record<string, boolean> };
       appFeatures?: any[];
       apps?: any[];
+      grabdocsAssistEnabled?: boolean;
+      tasksEnabled?: boolean;
+      trendAnalysisEnabled?: boolean;
+      planFeatures?: Record<string, boolean | number>;
     }
   > {
     try {

@@ -16,6 +16,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import PlanUpgradeNotice from '../../components/PlanUpgradeNotice';
+import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { completeAssistSetup, getAssistStatus } from '../../services/assistApi';
 
 function deviceTimezone(): string {
@@ -76,6 +78,11 @@ function platformLabel(platform: string): string {
 export default function AssistSetupScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const briefAllowed = usePlanFeature('feature_daily_brief');
+  const recordingAllowed = usePlanFeature('feature_call_recording');
+  const smsScheduleAllowed = usePlanFeature('feature_schedule_by_text');
+  const emailScheduleAllowed = usePlanFeature('feature_schedule_by_email');
+  const scheduleAllowed = smsScheduleAllowed || emailScheduleAllowed;
   const [connections, setConnections] = useState<InboxConnection[]>([]);
   const [loadingConns, setLoadingConns] = useState(true);
   const [connectionId, setConnectionId] = useState<number | null>(null);
@@ -384,13 +391,15 @@ export default function AssistSetupScreen() {
           </View>
         ) : null}
 
-        {callsEnabled ? (
+        {callsEnabled && recordingAllowed ? (
           <Text style={{ color: colors.textSecondary, marginTop: 10, fontSize: 13 }}>
             Calls setup can wait. Finish here to start the archive and Daily Brief, then add your ring
             number in Settings and place a test call.
           </Text>
         ) : null}
 
+        {briefAllowed ? (
+          <>
         <Text style={[styles.label, { color: colors.text }]}>Daily Brief time</Text>
         <TouchableOpacity
           style={[
@@ -421,6 +430,22 @@ export default function AssistSetupScreen() {
             <TouchableOpacity onPress={() => setShowIosBrief(false)}>
               <Text style={{ color: '#0284C7', fontWeight: '700', marginTop: 6 }}>Done</Text>
             </TouchableOpacity>
+          </View>
+        ) : null}
+          </>
+        ) : (
+          <View style={{ marginTop: 16 }}>
+            <PlanUpgradeNotice feature="feature_daily_brief" compact />
+          </View>
+        )}
+        {!recordingAllowed ? (
+          <View style={{ marginTop: 12 }}>
+            <PlanUpgradeNotice feature="feature_call_recording" compact />
+          </View>
+        ) : null}
+        {!scheduleAllowed ? (
+          <View style={{ marginTop: 12 }}>
+            <PlanUpgradeNotice feature="feature_schedule_by_text" label="Schedule by text or email" compact />
           </View>
         ) : null}
 

@@ -62,6 +62,8 @@ import {
   listInboxAliases,
   type EmailInboxAlias,
 } from '../../services/emailSyncApi';
+import PlanUpgradeNotice from '../../components/PlanUpgradeNotice';
+import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { isNetworkError } from '../../utils/networkErrors';
 
 const RESUMABLE_ARCHIVE = new Set(['paused_credits', 'paused_quota', 'cancelled', 'paused_disconnected']);
@@ -91,6 +93,9 @@ export default function AssistSettingsScreen() {
   const progressGen = useRef(0);
   const [offline, setOffline] = useState(false);
   const [metaReady, setMetaReady] = useState(false);
+  const smsScheduleAllowed = usePlanFeature('feature_schedule_by_text');
+  const emailScheduleAllowed = usePlanFeature('feature_schedule_by_email');
+  const recordingAllowed = usePlanFeature('feature_call_recording');
 
   const [schedulePolicy, setSchedulePolicy] = useState<'auto_when_complete' | 'confirm_always'>(
     'auto_when_complete',
@@ -390,8 +395,8 @@ export default function AssistSettingsScreen() {
     try {
       const res = await saveAssistScheduleSettings({
         schedule_write_policy: schedulePolicy,
-        schedule_sms_enabled: smsSchedulingReady && scheduleSms,
-        schedule_email_enabled: scheduleEmail,
+        schedule_sms_enabled: smsScheduleAllowed && smsSchedulingReady && scheduleSms,
+        schedule_email_enabled: emailScheduleAllowed && scheduleEmail,
       });
       applyScheduleFromServer(res, status);
     } catch (e: any) {
@@ -539,6 +544,9 @@ export default function AssistSettingsScreen() {
     <>
       <View style={kitStyles.section}>
         <SectionHeader label="Schedule by text" palette={palette} />
+        {!smsScheduleAllowed ? (
+          <PlanUpgradeNotice feature="feature_schedule_by_text" compact />
+        ) : (
         <Card palette={palette}>
           <SwitchRow
             first
@@ -578,10 +586,14 @@ export default function AssistSettingsScreen() {
             />
           </View>
         </Card>
+        )}
       </View>
 
       <View style={kitStyles.section}>
         <SectionHeader label="Schedule by email" palette={palette} />
+        {!emailScheduleAllowed ? (
+          <PlanUpgradeNotice feature="feature_schedule_by_email" compact />
+        ) : (
         <Card palette={palette}>
           <SwitchRow
             first
@@ -621,6 +633,7 @@ export default function AssistSettingsScreen() {
             />
           )}
         </Card>
+        )}
       </View>
 
       <View style={kitStyles.section}>
@@ -771,7 +784,11 @@ export default function AssistSettingsScreen() {
 
             {renderSchedule()}
 
-            {status?.calls_enabled ? (
+            {!recordingAllowed ? (
+              <View style={kitStyles.section}>
+                <PlanUpgradeNotice feature="feature_call_recording" compact />
+              </View>
+            ) : status?.calls_enabled ? (
               <View style={kitStyles.section}>
                 <SectionHeader label="Calls" palette={palette}>
                   <TextAction label="Instructions" onPress={() => setSetupOpen(true)} palette={palette} />

@@ -13,8 +13,10 @@ import {
 } from 'react-native';
 import { AI_FM_ICON_COLOR } from '../../constants/aiFileManagerHelp';
 import { useAiFileManager } from '../../hooks/useAiFileManager';
+import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import AppHeaderTitle from '../AppHeaderTitle';
+import PlanUpgradeNotice from '../PlanUpgradeNotice';
 import { FolderCogIcon } from '../FolderCogIcon';
 import MinimizableBottomSheet from '../MinimizableBottomSheet';
 import AiFileManagerHelpModal from './AiFileManagerHelpModal';
@@ -47,6 +49,7 @@ export default function AiFileManagerBottomSheet({
   expandNonce = 0,
 }: AiFileManagerBottomSheetProps) {
   const colors = useThemeColors();
+  const canUseAiFileManager = usePlanFeature('feature_ai_file_manager');
   const { height } = useWindowDimensions();
   const router = useRouter();
   const [tab, setTab] = useState<TabId>('command');
@@ -138,7 +141,7 @@ export default function AiFileManagerBottomSheet({
                   >
                     <Ionicons name="help-circle-outline" size={24} color={colors.textSecondary} />
                   </TouchableOpacity>
-                  {tab === 'command' ? (
+                  {canUseAiFileManager && tab === 'command' ? (
                     <TouchableOpacity
                       onPress={() => fm.startNewCommand()}
                       hitSlop={10}
@@ -161,7 +164,11 @@ export default function AiFileManagerBottomSheet({
           </View>
         )}
       >
-        {workspaceId == null ? (
+        {!canUseAiFileManager ? (
+          <View style={styles.noWs}>
+            <PlanUpgradeNotice feature="feature_ai_file_manager" />
+          </View>
+        ) : workspaceId == null ? (
           <View style={styles.noWs}>
             <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>
               Open files in a workspace to use AI file operations.

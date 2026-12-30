@@ -18,6 +18,7 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MinimizableBottomSheet from '../../../components/MinimizableBottomSheet';
+import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { meetingPollCreate, meetingPollPublishedForms } from '../../../services/meetingPollApi';
 import { combineLocalDateAndTimeStrings, getDeviceIanaTimezone } from '../../../utils/calendarTime';
@@ -84,7 +85,7 @@ function formatSlotLabel(slot: SlotDraft, omitYear = false) {
   }
 }
 
-export default function MeetingPollCreateScreen() {
+function MeetingPollCreateScreen() {
   const colors = useThemeColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -652,3 +653,11 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
 });
+
+export default function MeetingPollCreateRoute() {
+  return (
+    <PlanFeatureGate feature="feature_meeting_polls" title="New poll">
+      <MeetingPollCreateScreen />
+    </PlanFeatureGate>
+  );
+}

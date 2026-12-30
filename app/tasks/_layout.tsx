@@ -1,5 +1,6 @@
 import { Redirect, Stack } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
+import { PlanAppGate } from '../../components/PlanUpgradeNotice';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 
 export default function TasksLayout() {
@@ -18,11 +19,13 @@ export default function TasksLayout() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="create" />
-      <Stack.Screen name="board/[id]" />
-      <Stack.Screen name="[id]" />
-    </Stack>
+    <PlanAppGate webKey="tasks" title="Tasks">
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="create" />
+        <Stack.Screen name="board/[id]" />
+        <Stack.Screen name="[id]" />
+      </Stack>
+    </PlanAppGate>
   );
 }

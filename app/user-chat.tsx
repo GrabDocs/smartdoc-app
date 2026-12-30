@@ -60,6 +60,8 @@ import {
 import { GrabDocsAttachPicker } from './email-sync/_components/GrabDocsAttachPicker';
 import { useAuth } from './context/auth';
 import { useVisibleApps } from '../contexts/VisibleAppsContext';
+import PlanUpgradeNotice, { PlanAppGate } from '../components/PlanUpgradeNotice';
+import { usePlanFeature } from '../hooks/usePlanFeature';
 
 import AppBackButton, { APP_BACK_BUTTON_SLOT } from '../components/AppBackButton';
 import AppHeaderIcon from '../components/AppHeaderIcon';
@@ -143,9 +145,10 @@ interface StagedAttachment {
   error?: string;
 }
 
-export default function UserChatScreen() {
+function UserChatScreen() {
   const router = useRouter();
   const { isHomeAppVisible } = useVisibleApps();
+  const canStartChat = usePlanFeature('feature_secure_messaging');
   const params = useLocalSearchParams();
   const colors = useThemeColors();
   const { isDark, setTheme } = useTheme();
@@ -2757,6 +2760,25 @@ export default function UserChatScreen() {
     );
   };
 
+  if (isNewChat && !canStartChat) {
+    return (
+      <SafeAreaView style={dynamicStyles.container} edges={['top', 'bottom']}>
+        <View style={dynamicStyles.header}>
+          <AppBackButton onPress={() => {
+            setIsNewChat(false);
+            setSelectedRecipient(null);
+            setNewMessage('');
+            setAttachedFiles([]);
+          }} />
+          <AppHeaderTitle>New chat</AppHeaderTitle>
+        </View>
+        <View style={{ padding: 16 }}>
+          <PlanUpgradeNotice feature="feature_secure_messaging" label="Starting new chats" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (isNewChat || selectedChat) {
     return (
       <SafeAreaView style={dynamicStyles.container} edges={['top', 'bottom']}>
@@ -3440,6 +3462,14 @@ export default function UserChatScreen() {
       </Modal>
 
     </SafeAreaView>
+  );
+}
+
+export default function UserChatRoute() {
+  return (
+    <PlanAppGate webKey="chat" title="Secure Messaging">
+      <UserChatScreen />
+    </PlanAppGate>
   );
 }
 

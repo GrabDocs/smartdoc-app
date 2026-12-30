@@ -17,6 +17,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
+import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import MeetingPollResultsViews from '../../../components/meeting/MeetingPollResultsViews';
 import {
   Badge,
@@ -101,7 +102,7 @@ function errorText(e: any): string {
   return e?.response?.data?.error || 'Check your connection and try again.';
 }
 
-export default function MeetingPollDetailScreen() {
+function MeetingPollDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const pollId = Number(id);
   const palette = useScreenPalette();
@@ -647,3 +648,11 @@ const styles = StyleSheet.create({
   inviteField: { marginTop: 8 },
   sheetText: { fontSize: 14, lineHeight: 20, marginBottom: 8 },
 });
+
+export default function MeetingPollDetailRoute() {
+  return (
+    <PlanFeatureGate feature="feature_meeting_polls" title="Meeting poll">
+      <MeetingPollDetailScreen />
+    </PlanFeatureGate>
+  );
+}

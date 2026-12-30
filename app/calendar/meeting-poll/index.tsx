@@ -15,6 +15,7 @@ import {
   Segmented,
   useScreenPalette,
 } from '../../../components/ui/screenKit';
+import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import { meetingPollList } from '../../../services/meetingPollApi';
 import { persistentBottomNavContentPad } from '../../../utils/persistentBottomNavInset';
 
@@ -41,7 +42,7 @@ function plural(count: number, one: string): string {
   return `${count} ${one}${count === 1 ? '' : 's'}`;
 }
 
-export default function MeetingPollListScreen() {
+function MeetingPollListScreen() {
   const palette = useScreenPalette();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -164,6 +165,14 @@ export default function MeetingPollListScreen() {
         {renderList()}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+export default function MeetingPollListRoute() {
+  return (
+    <PlanFeatureGate feature="feature_meeting_polls" title="Meeting polls">
+      <MeetingPollListScreen />
+    </PlanFeatureGate>
   );
 }
 

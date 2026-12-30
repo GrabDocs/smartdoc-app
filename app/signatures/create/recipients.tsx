@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackTouchable } from '../../../components/FeedbackTouchable';
 import RecipientEditor from '../../../components/signatures/RecipientEditor';
+import { usePlanFeature } from '../../../hooks/usePlanFeature';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { useAuth } from '../../context/auth';
 import { getEnvelope, putRecipients, updateEnvelopeDraft } from '../../../services/envelopeApi';
@@ -26,6 +27,7 @@ export default function RecipientsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const { user } = useAuth();
+  const canVerifySigners = usePlanFeature('feature_signer_verification');
   const [recipients, setRecipients] = useState<RecipientInput[]>([
     { email: '', name: '', role: 'signer', order_index: 1 },
   ]);
@@ -67,9 +69,11 @@ export default function RecipientsScreen() {
       Alert.alert('Add signers', 'At least one signer email is required.');
       return;
     }
-    const missingPhone = signers.find(
-      (r) => r.phone_verification_required && !(r.phone_number ?? '').trim(),
-    );
+    const missingPhone = canVerifySigners
+      ? signers.find(
+        (r) => r.phone_verification_required && !(r.phone_number ?? '').trim(),
+      )
+      : undefined;
     if (missingPhone) {
       Alert.alert(
         'Phone required',
@@ -84,7 +88,8 @@ export default function RecipientsScreen() {
         envelopeId!,
         reindexSigners(recipients.filter((r) => isValidEmail(r.email))).map((r) => ({
           ...r,
-          phone_number: r.phone_verification_required ? r.phone_number?.trim() : undefined })),
+          phone_verification_required: canVerifySigners ? r.phone_verification_required : false,
+          phone_number: canVerifySigners && r.phone_verification_required ? r.phone_number?.trim() : undefined })),
       );
       await saveDraftStep(user?.id, envelopeId!, 'assign_fields');
       router.push(`/signatures/create/assign-fields?envelopeId=${envelopeId}` as any);

@@ -20,6 +20,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import CallsSetupGuide from '../../../components/assist/CallsSetupGuide';
+import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import { persistentBottomNavContentPad } from '../../../utils/persistentBottomNavInset';
 import { useThemeColors } from '../../../hooks/useThemeColors';
 import { listAssistCalls, startAssistOutboundCall, startAssistTestCall } from '../../../services/assistApi';
@@ -60,7 +61,7 @@ function callMediaLabel(recording?: string, transcript?: string): string {
   return 'Not recorded';
 }
 
-export default function AssistCallsScreen() {
+function AssistCallsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ owner_user_id?: string }>();
   const ownerId = params.owner_user_id ? Number(params.owner_user_id) : undefined;
@@ -440,3 +441,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
 });
+
+export default function AssistCallsRoute() {
+  const params = useLocalSearchParams<{ owner_user_id?: string }>();
+  if (params.owner_user_id) return <AssistCallsScreen />;
+  return (
+    <PlanFeatureGate feature="feature_call_recording" title="Calls">
+      <AssistCallsScreen />
+    </PlanFeatureGate>
+  );
+}

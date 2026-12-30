@@ -376,6 +376,8 @@ export type AppPreferencesPayload = {
   grabdocsAssistEnabled?: boolean;
   /** Feature-flag gate for Tasks (same as web `tasksEnabled`). */
   tasksEnabled?: boolean;
+  trendAnalysisEnabled?: boolean;
+  planFeatures?: Record<string, boolean | number> | null;
 };
 
 /** Accept top-level or nested `{ data: ... }` mobile API envelopes. */
@@ -391,7 +393,9 @@ export function extractAppPreferencesPayload(raw: unknown): AppPreferencesPayloa
     'appFeatures' in candidate ||
     'apps' in candidate ||
     'grabdocsAssistEnabled' in candidate ||
-    'tasksEnabled' in candidate
+    'tasksEnabled' in candidate ||
+    'trendAnalysisEnabled' in candidate ||
+    'planFeatures' in candidate
   ) {
     return candidate;
   }

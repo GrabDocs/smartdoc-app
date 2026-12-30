@@ -43,6 +43,8 @@ import {
 } from '../../components/ui/screenKit';
 import { API_BASE_URL } from '../../constants/Config';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
+import PlanUpgradeNotice from '../../components/PlanUpgradeNotice';
+import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { createTaskHref } from '../../utils/createTaskHref';
 import { persistentBottomNavContentPad } from '../../utils/persistentBottomNavInset';
 import {
@@ -174,6 +176,10 @@ export default function AssistTodayScreen() {
   const ownerId = params.owner_user_id ? Number(params.owner_user_id) : undefined;
   const palette = useScreenPalette();
   const { isHomeAppVisible } = useVisibleApps();
+  const briefFeature = usePlanFeature('feature_daily_brief');
+  const recordingFeature = usePlanFeature('feature_call_recording');
+  const briefAllowed = Boolean(ownerId) || briefFeature;
+  const recordingAllowed = Boolean(ownerId) || recordingFeature;
   const insets = useSafeAreaInsets();
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [askOpen, setAskOpen] = useState(false);
@@ -709,6 +715,38 @@ export default function AssistTodayScreen() {
         />
       ) : null}
 
+      {!briefAllowed ? (
+        <>
+          <View style={kitStyles.section}>
+            <PlanUpgradeNotice feature="feature_daily_brief" />
+          </View>
+          <View style={kitStyles.section}>
+            <Card palette={palette}>
+              {callsEnabled && recordingAllowed ? (
+                <ListRow
+                  first
+                  icon="call-outline"
+                  title="Calls"
+                  onPress={() => router.push(
+                    (ownerId
+                      ? { pathname: '/assist/calls', params: { owner_user_id: String(ownerId) } }
+                      : '/assist/calls') as any,
+                  )}
+                  palette={palette}
+                />
+              ) : null}
+              <ListRow
+                first={!(callsEnabled && recordingAllowed)}
+                icon="people-outline"
+                title="People"
+                onPress={() => router.push('/assist/people' as any)}
+                palette={palette}
+              />
+            </Card>
+          </View>
+        </>
+      ) : (
+        <>
       <View style={kitStyles.section}>
         <Card palette={palette}>
           <View style={styles.stats}>
@@ -723,7 +761,7 @@ export default function AssistTodayScreen() {
               </View>
             ))}
           </View>
-          {callsEnabled ? (
+          {callsEnabled && recordingAllowed ? (
             <ListRow
               icon="call-outline"
               title="Calls"
@@ -784,6 +822,8 @@ export default function AssistTodayScreen() {
       {renderSection('still_open', 'Still open', filteredOpen, "You're all caught up.")}
       {renderSection('done', 'Done', filteredDone, 'Nothing marked done yet.', true)}
       {renderSection('dismissed', 'Dismissed', filteredDismissed, 'Nothing dismissed.', true)}
+        </>
+      )}
     </>
   );
 

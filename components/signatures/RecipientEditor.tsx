@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import PhoneNumberInput from '../PhoneNumberInput';
+import PlanUpgradeNotice from '../PlanUpgradeNotice';
+import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import type { RecipientInput } from '../../types/signature';
 import {
@@ -24,6 +26,7 @@ interface Props {
 
 export default function RecipientEditor({ recipients, onChange }: Props) {
   const colors = useThemeColors();
+  const canVerifySigners = usePlanFeature('feature_signer_verification');
   const steps = signerSteps(recipients);
   const ccs = recipients
     .map((r, index) => ({ r, index }))
@@ -93,6 +96,8 @@ export default function RecipientEditor({ recipients, onChange }: Props) {
           importantForAutofill="yes"
           accessibilityLabel={`Name for ${who}`}
         />
+        {canVerifySigners ? (
+          <>
         <View style={styles.switchRow}>
           <Text style={{ color: colors.text, flex: 1 }}>Require phone verification</Text>
           <Switch
@@ -114,6 +119,8 @@ export default function RecipientEditor({ recipients, onChange }: Props) {
               placeholder="Phone number"
             />
           </View>
+        ) : null}
+          </>
         ) : null}
         <View style={styles.actions}>
           {steps.length > 1 || stepSize > 1 ? (
@@ -166,6 +173,10 @@ export default function RecipientEditor({ recipients, onChange }: Props) {
           </View>
         );
       })}
+
+      {!canVerifySigners && steps.length > 0 ? (
+        <PlanUpgradeNotice feature="feature_signer_verification" compact />
+      ) : null}
 
       {ccs.length ? (
         <View style={[styles.step, { borderColor: colors.border, borderStyle: 'dashed', backgroundColor: colors.card }]}>

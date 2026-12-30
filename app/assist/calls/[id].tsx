@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
+import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import CreateTaskLink from '../../../components/tasks/CreateTaskLink';
 import MeetingAssetTabs from '../../../components/meeting/MeetingAssetTabs';
 import MeetingCachedRecordingPlayer from '../../../components/meeting/MeetingCachedRecordingPlayer';
@@ -38,7 +39,7 @@ function formatCallDate(iso?: string | null): string | undefined {
   });
 }
 
-export default function AssistCallDetailScreen() {
+function AssistCallDetailScreen() {
   const { id, owner_user_id } = useLocalSearchParams<{ id: string; owner_user_id?: string }>();
   const ownerId = owner_user_id ? Number(owner_user_id) : undefined;
   const colors = useThemeColors();
@@ -182,3 +183,13 @@ const styles = StyleSheet.create({
   },
   h1: { fontSize: 20, fontWeight: '700', marginBottom: 4 },
 });
+
+export default function AssistCallDetailRoute() {
+  const { owner_user_id } = useLocalSearchParams<{ owner_user_id?: string }>();
+  if (owner_user_id) return <AssistCallDetailScreen />;
+  return (
+    <PlanFeatureGate feature="feature_call_recording" title="Call detail">
+      <AssistCallDetailScreen />
+    </PlanFeatureGate>
+  );
+}
