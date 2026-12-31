@@ -28,6 +28,8 @@ export function taskLinkHref(
       return `/calendar/${itemId}`;
     case 'assist_call':
       return `/assist/calls/${itemId}`;
+    case 'office_call':
+      return `/assist/office/calls/${itemId}`;
     case 'assist_brief_item':
       return '/assist';
     case 'file':

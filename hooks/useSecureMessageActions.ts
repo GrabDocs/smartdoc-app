@@ -19,6 +19,7 @@ import {
   ACTION_LABELS,
   MAX_FORWARD_MESSAGES,
   MESSAGE_PAGE_SIZE,
+  DEFAULT_SECURE_CAPABILITIES,
   NO_CAPABILITIES,
   REPLY_UNAVAILABLE_SEND_TEXT,
   UNAVAILABLE_QUOTE_TEXT,
@@ -28,6 +29,7 @@ import {
   buildCopyText,
   buildReplyTo,
   canDeleteMessage,
+  capabilitiesFromHistory,
   compareMessages,
   createForwardSession,
   deleteCandidate,
@@ -43,7 +45,6 @@ import {
   latestMessage,
   messageText,
   oldestMessage,
-  parseCapabilities,
   parseDeletedEvent,
   parseHasMore,
   prependOlderMessages,
@@ -161,7 +162,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
   const selectionMode = selectedIds.length > 0;
 
   const meta = chatId ? metaRef.current.get(chatId) : undefined;
-  const capabilities = meta?.capabilities ?? NO_CAPABILITIES;
+  const capabilities = meta?.capabilities ?? (chatId ? DEFAULT_SECURE_CAPABILITIES : NO_CAPABILITIES);
   const hasMore = !!meta?.hasMore && capabilities.supported;
 
   const bump = useCallback(() => setMetaVersion((v) => v + 1), []);
@@ -243,7 +244,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
     (id: number, response: any, parsed: T[], mode: 'replace' | 'retain' | 'merged' = 'replace'): T[] => {
       const key = Number(id);
       const prev = metaRef.current.get(key);
-      const caps = parseCapabilities(response?.capabilities);
+      const caps = capabilitiesFromHistory(response);
       let rows = sanitize(key, parsed);
       let next: ChatMeta = { capabilities: caps, hasMore: parseHasMore(response), paged: false };
       if (mode !== 'replace' && prev?.paged && next.hasMore) {
@@ -321,7 +322,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
       .then((res: any) => {
         if (!res?.success || metaRef.current.has(chatId)) return;
         metaRef.current.set(chatId, {
-          capabilities: parseCapabilities(res.capabilities),
+          capabilities: capabilitiesFromHistory(res),
           hasMore: parseHasMore(res),
           paged: false,
         });

@@ -297,10 +297,14 @@ export default function AssistTodayScreen() {
 
   useEffect(() => {
     if (params.ask === '1' || params.ask === 'true') {
+      if (!assistAllowed) {
+        router.replace('/assist/office' as any);
+        return;
+      }
       setAskOpen(true);
       router.setParams({ ask: undefined } as any);
     }
-  }, [params.ask]);
+  }, [params.ask, assistAllowed, router]);
 
   const applyBriefShell = useCallback((brief: any) => {
     const cursors = brief?.cursors || [];
@@ -319,7 +323,7 @@ export default function AssistTodayScreen() {
     setSyncStalled((cursors || []).some((c: any) => archiveCursorStalled(c)));
     setSetupCompleted(Boolean(brief?.setup_completed));
     setCallsEnabled(Boolean(brief?.calls_enabled));
-    setOfficeEnabled(Boolean(brief?.office_enabled) && brief?.office_can_admin !== false && !ownerId);
+    setOfficeEnabled(Boolean(brief?.office_enabled) && !ownerId);
     setCanGenerateBrief(Boolean(brief?.can_generate) && !brief?.brief);
     setCanRegenerateBrief(Boolean(brief?.can_regenerate) && Boolean(brief?.brief));
     setNeedsBriefRefresh(Boolean(brief?.needs_refresh));

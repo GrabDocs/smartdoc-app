@@ -20,6 +20,7 @@ import {
   isNearBottom,
   newDestinationsFromSearch,
   parseBlockedFiles,
+  capabilitiesFromHistory,
   parseCapabilities,
   parseDeletedEvent,
   parseForwardTargets,
@@ -130,6 +131,27 @@ describe('secure chat actions', () => {
     });
     expect(parseHasMore({ pagination: { has_more: true } })).toBe(true);
     expect(parseHasMore({})).toBe(false);
+  });
+
+  it('keeps reply available when a history payload omitted capabilities', () => {
+    expect(capabilitiesFromHistory({ success: true, messages: [] })).toEqual({
+      reply: true,
+      forward: true,
+      delete: true,
+      supported: true,
+    });
+    expect(capabilitiesFromHistory({ success: true, messages: [], capabilities: { reply: false, forward: true, delete: true } })).toEqual({
+      reply: false,
+      forward: true,
+      delete: true,
+      supported: true,
+    });
+    expect(capabilitiesFromHistory({ success: false })).toEqual({
+      reply: false,
+      forward: false,
+      delete: false,
+      supported: false,
+    });
   });
 
   it('resolves unresolved websocket quotes from loaded messages', () => {

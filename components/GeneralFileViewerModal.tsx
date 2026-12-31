@@ -43,6 +43,7 @@ import MinimizableBottomSheet from './MinimizableBottomSheet';
 import ZoomableImage from './ZoomableImage';
 import ExplainDocumentButton from './assist/ExplainDocumentButton';
 import { useVisibleApps } from '../contexts/VisibleAppsContext';
+import { hasPlanFeature } from '../utils/planFeatures';
 
 // Android's WebView cannot show PDFs, so files are downloaded and rendered here.
 const LOAD_LOCALLY = Platform.OS === 'android';
@@ -142,8 +143,8 @@ export default function GeneralFileViewerModal({
   const { height: windowHeight } = useWindowDimensions();
   const sheetHeight = Math.round(windowHeight * 0.88);
   const webMinHeight = Math.max(320, Math.round(windowHeight * 0.55));
-  const { isHomeAppVisible } = useVisibleApps();
-  const assistExplainEnabled = isHomeAppVisible('assist');
+  const { isHomeAppVisible, planLockCtx } = useVisibleApps();
+  const assistExplainEnabled = isHomeAppVisible('assist') && hasPlanFeature(planLockCtx, 'feature_assist');
 
   const [displayTitle, setDisplayTitle] = useState(title || 'Document');
   const [viewError, setViewError] = useState<MobileFileViewError | null>(null);

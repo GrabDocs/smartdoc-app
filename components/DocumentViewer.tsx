@@ -33,6 +33,7 @@ import { sanitizeDisplayFilename } from '../utils/displayFilename';
 import { secureStorage } from '../utils/storage';
 
 import { useVisibleApps } from '../contexts/VisibleAppsContext';
+import { hasPlanFeature } from '../utils/planFeatures';
 import AppBackButton from './AppBackButton';
 import AppHeaderTitle from './AppHeaderTitle';
 import ExplainDocumentButton from './assist/ExplainDocumentButton';
@@ -1108,8 +1109,8 @@ export default function DocumentViewer({
   onClose
 }: DocumentViewerProps) {
   const colors = useThemeColors();
-  const { isHomeAppVisible } = useVisibleApps();
-  const assistExplainEnabled = isHomeAppVisible('assist');
+  const { isHomeAppVisible, planLockCtx } = useVisibleApps();
+  const assistExplainEnabled = isHomeAppVisible('assist') && hasPlanFeature(planLockCtx, 'feature_assist');
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [pdfLocalUri, setPdfLocalUri] = useState<string | null>(null);
   /** Local file URI for WebView (Office docs only when native PDF not used). PDF uses only native viewer. */

@@ -23,6 +23,7 @@ import ScanCropOverlay, { CROP_PAD } from '../../components/scanner/ScanCropOver
 import ScanProcessor, { normalizeScan, writeScanFile, type ScanProcessorHandle } from '../../components/scanner/ScanProcessor';
 import { useLimitError } from '../../contexts/LimitErrorContext';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
+import { hasPlanFeature } from '../../utils/planFeatures';
 import { extractLimitErrorData, getErrorResponseData } from '../../utils/limitErrorUtils';
 import { base64ToBytes, buildScanPdf, bytesToBase64 } from '../../utils/scanPdf';
 import {
@@ -84,8 +85,8 @@ export default function ProcessScanScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { showLimitError } = useLimitError();
-  const { isHomeAppVisible } = useVisibleApps();
-  const assistExplainEnabled = isHomeAppVisible('assist');
+  const { isHomeAppVisible, planLockCtx } = useVisibleApps();
+  const assistExplainEnabled = isHomeAppVisible('assist') && hasPlanFeature(planLockCtx, 'feature_assist');
   const { imageUri, returnTo } = useLocalSearchParams<{ imageUri?: string; returnTo?: string | string[] }>();
   const guestReturn = returnTo === 'scheduling-guest'
     || (Array.isArray(returnTo) && returnTo[0] === 'scheduling-guest');

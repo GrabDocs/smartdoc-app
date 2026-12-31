@@ -22,11 +22,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useThemeColors } from '../../hooks/useThemeColors';
 
-const TRIGGER_PX = 64;
+const TRIGGER_PX = 56;
 const MAX_PULL_PX = 96;
-const ACTIVATE_PX = 18;
-const FAIL_Y_PX = 12;
-const EDGE_PX = 28;
+const ACTIVATE_PX = 12;
+const FAIL_Y_PX = 28;
+const EDGE_PX = 20;
 const NEVER_PX = 100000;
 const SPRING = { damping: 18, stiffness: 260, mass: 0.8 };
 
@@ -91,6 +91,7 @@ export default function SwipeableMessageRow(props: SwipeableMessageRowProps) {
       .hitSlop({ left: -EDGE_PX, right: -EDGE_PX })
       .activeOffsetX([canForward ? -ACTIVATE_PX : -NEVER_PX, canReply ? ACTIVATE_PX : NEVER_PX])
       .failOffsetY([-FAIL_Y_PX, FAIL_Y_PX])
+      .cancelsTouchesInView(true)
       .onStart(() => {
         armed.value = false;
       })
@@ -106,8 +107,12 @@ export default function SwipeableMessageRow(props: SwipeableMessageRowProps) {
           if (past) runOnJS(onArm)();
         }
       })
-      .onEnd((_e, success) => {
-        if (success && armed.value) runOnJS(onSwipe)(translateX.value > 0 ? 1 : -1);
+      .onEnd((e) => {
+        const dx = e.translationX;
+        const triggered = armed.value || Math.abs(dx) >= TRIGGER_PX;
+        if (!triggered) return;
+        if (dx > 0 && canReply) runOnJS(onSwipe)(1);
+        else if (dx < 0 && canForward) runOnJS(onSwipe)(-1);
       })
       .onFinalize(() => {
         armed.value = false;

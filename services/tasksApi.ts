@@ -6,6 +6,7 @@ const client = () => apiClient.client;
 export type TaskItemType =
   | 'assist_brief_item'
   | 'assist_call'
+  | 'office_call'
   | 'meeting'
   | 'email_thread'
   | 'chat'

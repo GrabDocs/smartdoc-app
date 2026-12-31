@@ -106,6 +106,14 @@ export const NO_CAPABILITIES: SecureChatCapabilities = {
   supported: false,
 };
 
+/** Used when a secure-chat history payload omitted the capabilities object. */
+export const DEFAULT_SECURE_CAPABILITIES: SecureChatCapabilities = {
+  reply: true,
+  forward: true,
+  delete: true,
+  supported: true,
+};
+
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
@@ -231,6 +239,20 @@ export function parseCapabilities(raw: any): SecureChatCapabilities {
     delete: raw.delete === true,
     supported: true,
   };
+}
+
+/**
+ * History responses from older or mobile endpoints may omit `capabilities`.
+ * A successful secure-chat message list still supports reply, forward, and delete.
+ */
+export function capabilitiesFromHistory(response: any): SecureChatCapabilities {
+  if (response?.capabilities && typeof response.capabilities === 'object') {
+    return parseCapabilities(response.capabilities);
+  }
+  if (response?.success && Array.isArray(response?.messages)) {
+    return DEFAULT_SECURE_CAPABILITIES;
+  }
+  return NO_CAPABILITIES;
 }
 
 export function parseHasMore(response: any): boolean {

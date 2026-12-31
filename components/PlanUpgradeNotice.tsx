@@ -129,7 +129,7 @@ export function PlanAppGate({
   const { loaded, planLockCtx, registry } = useVisibleApps();
   if (!loaded) return <PlanGateSpinner />;
   if (skip || !isAppPlanLocked(webKey, planLockCtx)) return <>{children}</>;
-  const feature = APP_PLAN_FEATURES[webKey];
+  const feature = webKey === 'grabdocs_assist' ? 'feature_office_assistant' : APP_PLAN_FEATURES[webKey];
   if (!feature) return <>{children}</>;
   const appTitle = title || registry.find((app) => app.key === webKey)?.name;
   return <PlanUpgradeScreen feature={feature} title={appTitle} label={appTitle} />;
