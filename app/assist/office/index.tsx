@@ -1,8 +1,9 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppBackButton from '../../../components/AppBackButton';
+import AppHeaderIcon, { appHeaderActionsStyle, appHeaderButtonStyle } from '../../../components/AppHeaderIcon';
 import AppHeaderTitle from '../../../components/AppHeaderTitle';
 import { PlanFeatureGate } from '../../../components/PlanUpgradeNotice';
 import {
@@ -85,6 +86,16 @@ function OfficeAssistantScreen() {
       <View style={kitStyles.header}>
         <AppBackButton />
         <AppHeaderTitle>Office Assistant</AppHeaderTitle>
+        <View style={appHeaderActionsStyle}>
+          <TouchableOpacity
+            style={appHeaderButtonStyle}
+            onPress={() => router.push('/assist/settings' as any)}
+            accessibilityLabel="Settings"
+            accessibilityRole="button"
+          >
+            <AppHeaderIcon name="settings-outline" color={palette.accent} />
+          </TouchableOpacity>
+        </View>
       </View>
       <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
         <Segmented options={TABS} value={tab} onChange={setTab} palette={palette} />
