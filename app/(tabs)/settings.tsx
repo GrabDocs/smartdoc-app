@@ -2916,13 +2916,12 @@ export default function SettingsScreen() {
         }}
         onSuccess={(phoneNumber) => {
           const digits = String(phoneNumber || '').replace(/\D/g, '');
-          const masked = digits.length >= 4 ? `***-***-${digits.slice(-4)}` : phoneNumber;
           setProfile((prev) =>
             prev
               ? {
                   ...prev,
-                  phone_number: masked,
-                  masked_phone_number: masked,
+                  phone_number: phoneNumber,
+                  masked_phone_number: phoneNumber,
                   has_phone: !!digits,
                   phone_verified_at: new Date().toISOString(),
                   is_verified: true,

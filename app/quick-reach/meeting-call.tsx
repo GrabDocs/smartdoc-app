@@ -522,6 +522,7 @@ export default function MeetingCallScreen() {
   console.log('🔄 MeetingCallScreen rendered, isAuthenticated:', isAuthenticated);
   
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [archivedMeetings, setArchivedMeetings] = useState<Meeting[]>([]);
   const [upcomingMeetings, setUpcomingMeetings] = useState<Meeting[]>([]);
   const [ongoingMeetings, setOngoingMeetings] = useState<Meeting[]>(() =>
     comingFromLiveMeeting && seededLiveId
@@ -624,7 +625,7 @@ export default function MeetingCallScreen() {
       }
 
       const startTime = Date.now();
-      const [ownRes, invitedAxiosRes] = await Promise.all([
+      const [ownRes, invitedAxiosRes, archivedRes] = await Promise.all([
         // Match web Reach volume (mobile API caps at 50). Limit 10 was dropping
         // calendar/booking meetings that web /video/rooms still shows.
         apiClient.getMeetings(50, 0).catch((e) => {
@@ -633,6 +634,10 @@ export default function MeetingCallScreen() {
         }),
         apiClient.client.get('/api/v1/video/invited-meetings').catch((e) => {
           console.warn('📱 invited-meetings failed:', e);
+          return null;
+        }),
+        apiClient.getArchivedMeetings().catch((e) => {
+          console.warn('📱 archived meetings failed:', e);
           return null;
         }),
       ]);
@@ -704,6 +709,17 @@ export default function MeetingCallScreen() {
       });
 
       setMeetings(sortMeetingsNewestFirst(uniqueMeetings));
+
+      const archivedRaw = Array.isArray(archivedRes?.meetings)
+        ? archivedRes.meetings
+        : Array.isArray(archivedRes?.rooms)
+          ? archivedRes.rooms
+          : [];
+      const archivedRows = archivedRaw
+        .map((m: any) => mapRawToMeetingListRow(m, 'own'))
+        .filter((r: MeetingListRow | null): r is MeetingListRow => r != null)
+        .map(stripMeetingListInternals);
+      setArchivedMeetings(sortMeetingsNewestFirst(archivedRows));
 
       const now = new Date();
       const upcoming = uniqueMeetings.filter((m: Meeting) => isUpcomingMeeting(m, now));
@@ -818,6 +834,7 @@ export default function MeetingCallScreen() {
       setAssetPresenceMap({});
       setMeetings([]);
       setUpcomingMeetings([]);
+      setArchivedMeetings([]);
       setOngoingMeetings([]);
     } finally {
       setLoading(false);
@@ -1358,6 +1375,7 @@ export default function MeetingCallScreen() {
     setMeetings((prev) => prev.filter(keep));
     setUpcomingMeetings((prev) => prev.filter(keep));
     setOngoingMeetings((prev) => prev.filter(keep));
+    setArchivedMeetings((prev) => prev.filter(keep));
     setAssetPresenceMap((prev) => {
       const next = { ...prev };
       for (const key of targetKeys) {
@@ -1413,7 +1431,22 @@ export default function MeetingCallScreen() {
                             Alert.alert('Error', confirmResponse.message || 'Failed to delete meeting');
                           }
                         } catch (error: any) {
-                          Alert.alert('Error', error.message || 'Failed to delete meeting');
+                          const blocked =
+                            error?.error_code === 'BOOKING_BLOCKS_DELETE' ||
+                            error?.error_code === 'CALENDAR_BLOCKS_DELETE' ||
+                            /booking first|calendar event first/i.test(String(error?.message || ''));
+                          if (blocked) {
+                            Alert.alert(
+                              'Cannot delete yet',
+                              `${error.message || 'This meeting is still linked to scheduling.'}\n\nArchive it to hide it from your lists. The meeting stays joinable.`,
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                { text: 'Archive', onPress: () => { void archiveMeeting(meeting, { skipConfirm: true }); } },
+                              ]
+                            );
+                          } else {
+                            Alert.alert('Error', error.message || 'Failed to delete meeting');
+                          }
                         } finally {
                           setActionBusyKey(null);
                         }
@@ -1426,7 +1459,22 @@ export default function MeetingCallScreen() {
               }
             } catch (error: any) {
               console.error('Failed to delete meeting:', error);
-              Alert.alert('Error', error.message || 'Failed to delete meeting');
+              const blocked =
+                error?.error_code === 'BOOKING_BLOCKS_DELETE' ||
+                error?.error_code === 'CALENDAR_BLOCKS_DELETE' ||
+                /booking first|calendar event first/i.test(String(error?.message || ''));
+              if (blocked) {
+                Alert.alert(
+                  'Cannot delete yet',
+                  `${error.message || 'This meeting is still linked to scheduling.'}\n\nArchive it to hide it from your lists. The meeting stays joinable.`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Archive', onPress: () => { void archiveMeeting(meeting, { skipConfirm: true }); } },
+                  ]
+                );
+              } else {
+                Alert.alert('Error', error.message || 'Failed to delete meeting');
+              }
             } finally {
               setActionBusyKey(null);
             }
@@ -1465,6 +1513,60 @@ export default function MeetingCallScreen() {
         },
       ]
     );
+  };
+
+  const archiveMeeting = async (meeting: Meeting, options?: { skipConfirm?: boolean }) => {
+    const runArchive = async () => {
+      const busyKey = `archive:${meeting.id}`;
+      setActionBusyKey(busyKey);
+      try {
+        const res = await apiClient.archiveMeeting(meeting.id);
+        if (res.success) {
+          removeMeetingFromLocalList(meeting);
+          Toast.show({ type: 'success', text1: 'Meeting archived' });
+          void loadMeetings({ silent: true });
+        } else {
+          Alert.alert('Error', res.message || res.error || 'Could not archive meeting');
+        }
+      } catch (error: any) {
+        Alert.alert('Error', error?.message || 'Could not archive meeting');
+      } finally {
+        setActionBusyKey(null);
+      }
+    };
+
+    if (options?.skipConfirm) {
+      await runArchive();
+      return;
+    }
+
+    Alert.alert(
+      'Archive meeting',
+      'This hides the meeting from Live, Upcoming, and Recent. You can still join it from the link, meeting ID, or Archived.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Archive', onPress: () => { void runArchive(); } },
+      ]
+    );
+  };
+
+  const unarchiveMeeting = async (meeting: Meeting) => {
+    const busyKey = `unarchive:${meeting.id}`;
+    setActionBusyKey(busyKey);
+    try {
+      const res = await apiClient.unarchiveMeeting(meeting.id);
+      if (res.success) {
+        setArchivedMeetings((prev) => prev.filter((m) => m.id !== meeting.id && m.meetingId !== meeting.meetingId));
+        Toast.show({ type: 'success', text1: 'Meeting restored to your lists' });
+        void loadMeetings({ silent: true });
+      } else {
+        Alert.alert('Error', res.message || res.error || 'Could not unarchive meeting');
+      }
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'Could not unarchive meeting');
+    } finally {
+      setActionBusyKey(null);
+    }
   };
 
   const addInviteEmail = () => {
@@ -2164,6 +2266,11 @@ export default function MeetingCallScreen() {
         const host = isReachMeetingHost(item, user?.id);
         const canEnd = canEndReachMeetingFromList(item, user?.id);
         const canDelete = canDeleteReachMeetingFromList(item, user?.id);
+        const isArchived = archivedMeetings.some(
+          (m) =>
+            normalizeMeetingIdForMerge(m.meetingId || m.id) ===
+            normalizeMeetingIdForMerge(item.meetingId || item.id)
+        );
         const buttons = [
           { text: 'Cancel', style: 'cancel' as const },
           {
@@ -2175,9 +2282,12 @@ export default function MeetingCallScreen() {
             : []),
           { text: 'View Assets', onPress: () => viewMeetingAssets(item) },
           ...(canEnd ? [{ text: 'End Meeting', style: 'destructive' as const, onPress: () => endMeeting(item) }] : []),
+          ...(isArchived
+            ? [{ text: 'Unarchive', onPress: () => { void unarchiveMeeting(item); } }]
+            : [{ text: 'Archive', onPress: () => { void archiveMeeting(item); } }]),
           ...(canDelete
             ? [{ text: 'Delete', style: 'destructive' as const, onPress: () => deleteMeeting(item) }]
-            : !owner && !host && !isLive
+            : !owner && !host && !isLive && !isArchived
               ? [{ text: 'Remove from my list', onPress: () => removeMeetingFromList(item) }]
               : []),
           ...(canControlReachMeeting(item, user?.id)
@@ -2301,6 +2411,40 @@ export default function MeetingCallScreen() {
           </TouchableOpacity>
         ) : null}
         
+        {archivedMeetings.some(
+          (m) =>
+            normalizeMeetingIdForMerge(m.meetingId || m.id) ===
+            normalizeMeetingIdForMerge(item.meetingId || item.id)
+        ) ? (
+          <FeedbackTouchable
+            style={dynamicStyles.actionIcon}
+            accessibilityLabel="Unarchive meeting"
+            disabled={actionBusyKey != null}
+            loading={actionBusyKey === `unarchive:${item.id}`}
+            spinnerColor={colors.textSecondary || '#8E8E93'}
+            onPress={(e) => {
+              e.stopPropagation();
+              void unarchiveMeeting(item);
+            }}
+          >
+            <Ionicons name="archive-outline" size={20} color="#007AFF" />
+          </FeedbackTouchable>
+        ) : (
+          <FeedbackTouchable
+            style={dynamicStyles.actionIcon}
+            accessibilityLabel="Archive meeting"
+            disabled={actionBusyKey != null}
+            loading={actionBusyKey === `archive:${item.id}`}
+            spinnerColor={colors.textSecondary || '#8E8E93'}
+            onPress={(e) => {
+              e.stopPropagation();
+              void archiveMeeting(item);
+            }}
+          >
+            <Ionicons name="archive-outline" size={20} color={colors.textSecondary || '#8E8E93'} />
+          </FeedbackTouchable>
+        )}
+
         {canDeleteReachMeetingFromList(item, user?.id) ? (
           <FeedbackTouchable
             style={dynamicStyles.actionIcon}
@@ -2316,7 +2460,12 @@ export default function MeetingCallScreen() {
             <Ionicons name="trash-outline" size={20} color="#FF3B30" />
           </FeedbackTouchable>
         ) : !canControlReachMeeting(item, user?.id) &&
-          item.status !== 'active' ? (
+          item.status !== 'active' &&
+          !archivedMeetings.some(
+            (m) =>
+              normalizeMeetingIdForMerge(m.meetingId || m.id) ===
+              normalizeMeetingIdForMerge(item.meetingId || item.id)
+          ) ? (
           <FeedbackTouchable
             style={dynamicStyles.actionIcon}
             accessibilityLabel="Remove from my list"
@@ -2352,11 +2501,17 @@ export default function MeetingCallScreen() {
     return recent.filter((m) => meetingMatchesSearch(m, searchQuery));
   }, [meetings, searchQuery]);
 
+  const filteredArchivedMeetings = useMemo(
+    () => archivedMeetings.filter((m) => meetingMatchesSearch(m, searchQuery)),
+    [archivedMeetings, searchQuery]
+  );
+
   const hasSearchQuery = searchQuery.trim().length > 0;
   const hasAnyFilteredMeetings =
     filteredOngoingMeetings.length > 0 ||
     filteredUpcomingMeetings.length > 0 ||
-    filteredRecentMeetings.length > 0;
+    filteredRecentMeetings.length > 0 ||
+    filteredArchivedMeetings.length > 0;
 
   const renderEmptyState = (title: string, subtitle: string) => (
     <View style={dynamicStyles.emptyState}>
@@ -2513,6 +2668,21 @@ export default function MeetingCallScreen() {
                   data={filteredRecentMeetings}
                   renderItem={renderMeetingCard}
                   keyExtractor={(item) => item.id}
+                  scrollEnabled={false}
+                />
+              </View>
+            ) : null}
+
+            {/* Archived Meetings */}
+            {filteredArchivedMeetings.length > 0 ? (
+              <View style={dynamicStyles.section}>
+                <Text style={dynamicStyles.sectionTitle}>
+                  Archived Meetings ({filteredArchivedMeetings.length})
+                </Text>
+                <FlatList
+                  data={filteredArchivedMeetings}
+                  renderItem={renderMeetingCard}
+                  keyExtractor={(item) => `archived-${item.id}`}
                   scrollEnabled={false}
                 />
               </View>

@@ -93,22 +93,14 @@ export function formatNationalDisplay(countryCode: string, nationalDigits: strin
   return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 10)} ${digits.slice(10)}`;
 }
 
-/** Mask a phone number for display, keeping the last 4 digits (same format as Settings). */
+/** Return a phone number for display without hiding digits. */
 export function maskPhoneNumber(value?: string | null): string {
-  const raw = String(value ?? '').trim();
-  if (!raw || raw.includes('*')) return raw;
-  const digits = raw.replace(/\D/g, '');
-  if (!digits) return raw;
-  if (digits.length < 4) return '***';
-  return `***-***-${digits.slice(-4)}`;
+  return String(value ?? '').trim();
 }
 
-/** Mask E.164-style phone numbers embedded in a sentence. */
+/** Return text unchanged so embedded phone numbers stay visible. */
 export function maskPhonesInText(text?: string | null): string {
-  return String(text ?? '').replace(
-    /\+(?:1[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\d{8,15})(?!\d)/g,
-    (match) => maskPhoneNumber(match),
-  );
+  return String(text ?? '');
 }
 
 const DIGIT_WORDS: Record<string, string> = {
@@ -159,7 +151,7 @@ export function mapTranscriptPhones<T>(
 }
 
 export function maskTranscriptPhones(text?: string | null): string {
-  return mapTranscriptPhones(text, (phone) => maskPhoneNumber(phone)).join('');
+  return String(text ?? '');
 }
 
 export function isValidPhoneNumber(value: string, minNationalDigits = 7): boolean {

@@ -30,6 +30,9 @@ interface ApiResponse<T = any> {
   response?: string;
   chat_id?: string;
   status?: string;  // Status field for polling responses (e.g., 'not_found', 'cancelled', 'processing')
+  meetings?: any[];
+  rooms?: any[];
+  error_code?: string;
   content?: string;  // Content from chat polling responses
   cursor?: number;  // Cursor position for chat polling
   done?: boolean;  // Whether chat polling is complete
@@ -6827,7 +6830,53 @@ class ApiService {
         throw new Error('You are not authorized to delete this meeting. Only the meeting creator can delete it.');
       }
       
-      throw new Error(error.response?.data?.message || 'Failed to delete meeting');
+      const data = error.response?.data || {};
+      const err = new Error(data.message || data.error || 'Failed to delete meeting') as Error & {
+        error_code?: string;
+        status?: number;
+      };
+      err.error_code = data.error_code;
+      err.status = error.response?.status;
+      throw err;
+    }
+  }
+
+  async archiveMeeting(roomId: string): Promise<ApiResponse> {
+    try {
+      const response = await this.client.post(`/api/v1/video/room/${roomId}/archive`, {});
+      return response.data;
+    } catch (error: any) {
+      throw new Error(
+        error.response?.data?.error ||
+          error.response?.data?.message ||
+          'Failed to archive meeting'
+      );
+    }
+  }
+
+  async unarchiveMeeting(roomId: string): Promise<ApiResponse> {
+    try {
+      const response = await this.client.post(`/api/v1/video/room/${roomId}/unarchive`, {});
+      return response.data;
+    } catch (error: any) {
+      throw new Error(
+        error.response?.data?.error ||
+          error.response?.data?.message ||
+          'Failed to unarchive meeting'
+      );
+    }
+  }
+
+  async getArchivedMeetings(): Promise<ApiResponse> {
+    try {
+      const response = await this.client.get('/api/v1/video/rooms/archived');
+      return response.data;
+    } catch (error: any) {
+      throw new Error(
+        error.response?.data?.error ||
+          error.response?.data?.message ||
+          'Failed to load archived meetings'
+      );
     }
   }
 
