@@ -7,6 +7,7 @@ import {
 
 export interface AppPlanLockContext {
   grabdocsAssistEnabled?: boolean;
+  grabdocsOfficeAssistantEnabled?: boolean;
   tasksEnabled?: boolean;
   trendAnalysisEnabled?: boolean;
   planFeatures?: PlanFeatures | null;
@@ -25,9 +26,9 @@ export const APP_PLAN_FEATURES: Record<string, PlanFeatureKey> = {
 
 export function isAppPlanLocked(appKey: string, ctx: AppPlanLockContext): boolean {
   if (appKey === 'grabdocs_assist') {
-    if (ctx.grabdocsAssistEnabled) return false;
-    if (ctx.grabdocsAssistEnabled === undefined) return false;
-    return !hasPlanFeature(ctx, 'feature_assist');
+    if (ctx.grabdocsAssistEnabled || ctx.grabdocsOfficeAssistantEnabled) return false;
+    if (ctx.grabdocsAssistEnabled === undefined && ctx.grabdocsOfficeAssistantEnabled === undefined) return false;
+    return !hasPlanFeature(ctx, 'feature_assist') && !hasPlanFeature(ctx, 'feature_office_assistant');
   }
   if (appKey === 'trends' && ctx.trendAnalysisEnabled) return false;
   if (appKey === 'tasks' && ctx.tasksEnabled) return false;

@@ -164,7 +164,7 @@ const styles = StyleSheet.create({
 
 export default function OfficeCallDetailRoute() {
   return (
-    <PlanFeatureGate feature="feature_assist" title="Office call">
+    <PlanFeatureGate feature="feature_office_assistant" title="Office call">
       <OfficeCallDetailScreen />
     </PlanFeatureGate>
   );

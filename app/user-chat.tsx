@@ -39,6 +39,10 @@ import { validateFileAgainstUploadSettings } from '../utils/userPreferences';
 import ChatConnectivityBanner from '../components/ChatConnectivityBanner';
 import ClientsButton from '../components/clients/ClientsButton';
 import GeneralFileViewerModal from '../components/GeneralFileViewerModal';
+import ChatLinkedText from '../components/ChatLinkedText';
+import ChatReceiptTicks from '../components/ChatReceiptTicks';
+import { secureChatPreview } from '../utils/secureChatSend';
+import { chatLinkColor } from '../utils/chatMessageLinks';
 import { API_BASE_URL, STORAGE_KEYS } from '../constants/Config';
 import { useLimitError } from '../contexts/LimitErrorContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -49,6 +53,23 @@ import { apiService as api } from '../services/api';
 import { secureStorage } from '../utils/storage';
 import { extractLimitErrorData, getErrorResponseData } from '../utils/limitErrorUtils';
 import ChatComposerInput from '../components/ChatComposerInput';
+import ForwardPickerSheet from '../components/chat/ForwardPickerSheet';
+import MessageQuote, { ForwardedLabel } from '../components/chat/MessageQuote';
+import MessageSelectionBar from '../components/chat/MessageSelectionBar';
+import ReplyComposerBar from '../components/chat/ReplyComposerBar';
+import SwipeableMessageRow, { MessageListGestureRoot, OlderMessagesHeader } from '../components/chat/SwipeableMessageRow';
+import { useSecureMessageActions, type SecureMessageActions } from '../hooks/useSecureMessageActions';
+import {
+  chatSupportsMessageActions,
+  findSectionLocation,
+  mergeSecureMessage,
+  parseSecureMessage,
+  previewPatch,
+  sourceChatExclusions,
+  taskTitleFromMessage,
+  type ForwardedChat,
+  type SecureMessageActionFields,
+} from '../utils/secureChatActions';
 import MessageReceiptsSheet from '../components/chat/MessageReceiptsSheet';
 import PhoneNumberInput from '../components/PhoneNumberInput';
 import { getChatNetworkErrorMessage, isNetworkError } from '../utils/networkErrors';
@@ -110,6 +131,8 @@ interface Chat {
   invite_notify_in_app?: boolean;
   display_name?: string;
   is_archived?: boolean;
+  /** Server chat type; `type` folds meeting chats into 'workspace'. */
+  raw_type?: string;
 }
 
 // Storage key helpers scoped per authenticated user
@@ -122,7 +145,7 @@ interface ChatAttachment {
   mimeType?: string;
 }
 
-interface ChatMessage {
+interface ChatMessage extends SecureMessageActionFields {
   id: number;
   content: string;
   sender: ChatParticipant | null;
@@ -145,6 +168,15 @@ interface StagedAttachment {
   uri?: string;
   status: 'uploading' | 'ready' | 'failed';
   error?: string;
+}
+
+function mapSecureMessage(
+  raw: any,
+  chatId: number,
+  currentUserId: string | number | null | undefined,
+  extra: Partial<Parameters<typeof parseSecureMessage>[1]> = {},
+): ChatMessage {
+  return parseSecureMessage(raw, { chatId, currentUserId, ...extra });
 }
 
 function UserChatScreen() {
@@ -182,6 +214,14 @@ function UserChatScreen() {
   selectedChatRef.current = selectedChat;
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+  const secureActionsRef = useRef<SecureMessageActions<ChatMessage> | null>(null);
+  const [screenFocused, setScreenFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      return () => setScreenFocused(false);
+    }, [])
+  );
   useFocusEffect(
     useCallback(() => {
       setOpenSecureChatId(selectedChat?.id ?? null, USER_CHAT_OPEN_OWNER);
@@ -403,7 +443,7 @@ function UserChatScreen() {
           Number(chat.id) === Number(data.chat_id) 
             ? {
                 ...chat,
-                last_message: data.message.content.substring(0, 50),
+                last_message: secureChatPreview(data.message).substring(0, 50),
                 updated_at: data.message.created_at,
                 last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? null,
                 last_message_receipt_status:
@@ -426,20 +466,11 @@ function UserChatScreen() {
           setUserProfile(currentProfile => {
             // Only add to messages if this is the currently selected chat
             if (Number(data.chat_id) === Number(currentChat?.id)) {
-              const senderId = data.message.sender_id != null ? data.message.sender_id : null;
               const userId = currentUserIdRef.current ?? currentProfile?.id;
-              const isOwnMessage = !!(userId != null && senderId != null && (String(senderId) === String(userId) || Number(senderId) === Number(userId)));
-              const newMsg: ChatMessage = {
-                id: data.message.id,
-                content: data.message.content,
-                sender: data.message.sender,
-                is_own_message: isOwnMessage,
-                sender_id: senderId,
-                created_at: data.message.created_at,
-                receipt_status: data.message.receipt_status ?? (isOwnMessage ? 'sent' : null),
-                receipt_counts: isOwnMessage ? data.message.receipt_counts || null : null,
-                attachments: parseMessageAttachments(data.message),
-              };
+              const chatId = Number(data.chat_id);
+              if (secureActionsRef.current?.isDeleted(chatId, Number(data.message.id))) return currentProfile;
+              const newMsg = mapSecureMessage(data.message, chatId, userId, { fromSocket: true });
+              const isOwnMessage = newMsg.is_own_message;
               
               // Prevent duplicates and update existing messages with correct ownership
               setMessages(prev => {
@@ -449,13 +480,14 @@ function UserChatScreen() {
                   const existing = prev[existingIndex];
                   if (existing.is_own_message !== newMsg.is_own_message) {
                     const updated = [...prev];
-                    updated[existingIndex] = newMsg;
+                    updated[existingIndex] = mergeSecureMessage(existing, newMsg);
                     return updated;
                   }
                   return prev;
                 }
                 return [...prev, newMsg];
               });
+              secureActionsRef.current?.handleLiveMessage(chatId, newMsg);
               if (!isOwnMessage) {
                 const senderName = newMsg.sender?.username || data.message.sender?.username || 'Someone';
                 AccessibilityInfo.announceForAccessibilityWithOptions(`New message from ${senderName}`, { queue: true });
@@ -463,7 +495,7 @@ function UserChatScreen() {
                   void ackSecureChatThrough(data.chat_id, newMsg.id);
                 }
               }
-              scrollToBottom();
+              if (secureActionsRef.current?.shouldAutoScroll() ?? true) scrollToBottom();
               
               // If message is from another user, they're definitely online
               if (!isOwnMessage) {
@@ -474,6 +506,10 @@ function UserChatScreen() {
           });
           return currentChat;
         });
+      });
+
+      socket.on('chat_message_deleted', (data: any) => {
+        secureActionsRef.current?.handleDeletedEvent(data);
       });
 
       socket.on('chat_receipts_updated', (data: any) => {
@@ -519,6 +555,7 @@ function UserChatScreen() {
           if (currentChat?.id == null || Number(chatId) !== Number(currentChat.id)) {
             return currentChat;
           }
+          secureActionsRef.current?.refreshCanDelete(currentChat.id, 'receipts');
           void (async () => {
             try {
               const response = await api.getChatMessages(currentChat.id);
@@ -795,7 +832,7 @@ function UserChatScreen() {
               title: title,
               type: 'workspace' as const,
               participants: chatData.participants || [],
-              last_message: chatData.latest_message?.content || 'No messages yet',
+              last_message: secureChatPreview(chatData.latest_message) || 'No messages yet',
               updated_at: chatData.last_message_at || new Date().toISOString(),
               created_at: chatData.created_at || new Date().toISOString(),
               unread_count: chatData.unread_count || 0,
@@ -859,8 +896,9 @@ function UserChatScreen() {
       id: chat.id,
       title,
       type: chat.type === 'direct' ? 'user_direct' as const : 'workspace' as const,
+      raw_type: chat.type || undefined,
       participants: chat.participants || [],
-      last_message: chat.latest_message?.content || 'No messages yet',
+      last_message: secureChatPreview(chat.latest_message) || 'No messages yet',
       updated_at: chat.last_message_at || new Date().toISOString(),
       created_at: chat.created_at || new Date().toISOString(),
       unread_count: chat.unread_count || 0,
@@ -997,18 +1035,6 @@ function UserChatScreen() {
       Alert.alert('Error', error?.message || 'Failed to update chat');
     }
   }, [selectedChat, listMode, loadChats]);
-
-  const parseMessageAttachments = (msg: any): ChatAttachment[] => {
-    const raw = msg?.metadata?.attachments;
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .map((att: any) => ({
-        file_id: Number(att?.file_id),
-        name: String(att?.name || att?.filename || 'Attachment'),
-        mimeType: att?.mimeType || att?.mime_type || undefined,
-      }))
-      .filter((att: ChatAttachment) => Number.isFinite(att.file_id) && att.file_id > 0);
-  };
 
   const uploadPickedFile = useCallback(async (asset: {
     uri: string;
@@ -1191,21 +1217,13 @@ function UserChatScreen() {
       if (response.success && (response as any).messages) {
         // Use auth user id first (available immediately) so sent messages are always on the right on first open
         const userId = currentUserIdRef.current ?? userProfile?.id;
-        const convertedMessages: ChatMessage[] = (response as any).messages.map((msg: any) => {
-          const senderId = msg.sender_id != null ? msg.sender_id : null;
-          const isOwn = !!(userId != null && senderId != null && (Number(senderId) === Number(userId) || String(senderId) === String(userId)));
-          return {
-            id: msg.id,
-            content: msg.content || '',
-            sender: msg.sender || null,
-            is_own_message: isOwn,
-            sender_id: senderId,
-            created_at: msg.created_at || new Date().toISOString(),
-            receipt_status: isOwn ? (msg.receipt_status || 'sent') : null,
-            receipt_counts: isOwn ? msg.receipt_counts || null : null,
-            attachments: parseMessageAttachments(msg),
-          };
-        });
+        const parsedMessages: ChatMessage[] = (response as any).messages.map((msg: any) =>
+          mapSecureMessage(msg, chatId, userId)
+        );
+        const convertedMessages = secureActionsRef.current
+          ? secureActionsRef.current.ingestHistory(chatId, response, parsedMessages, 'retain')
+          : parsedMessages;
+        secureActionsRef.current?.pinToBottom();
         setMessages(convertedMessages);
         if (isViewingOpenSecureChat(chatId)) {
           void ackOpenSecureChat(chatId, convertedMessages);
@@ -1517,9 +1535,11 @@ function UserChatScreen() {
           }
         : undefined;
 
+    const replyTo = secureActionsRef.current?.takeReply(chatId) ?? null;
+
     try {
       console.log('📤 [USER-CHAT] Calling API to send message...');
-      const response = await api.sendChatMessageToChat(messageText, chatId, attachmentMetadata);
+      const response = await api.sendChatMessageToChat(messageText, chatId, attachmentMetadata, replyTo?.id);
       console.log('📤 [USER-CHAT] API response received:', {
         success: response.success,
         hasMessage: !!(response as any).message,
@@ -1531,32 +1551,22 @@ function UserChatScreen() {
       if (response.success && (response as any).message) {
         const newMsg = (response as any).message;
         const userId = currentUserIdRef.current ?? userProfile?.id;
-        const isOwnMessage = !!(userId != null && newMsg.sender_id != null && (Number(newMsg.sender_id) === Number(userId) || String(newMsg.sender_id) === String(userId)));
-        const parsedAttachments = parseMessageAttachments(newMsg);
-        const messageObj: ChatMessage = {
-          id: newMsg.id,
-          content: newMsg.content,
-          sender: newMsg.sender,
-          is_own_message: isOwnMessage,
-          sender_id: newMsg.sender_id ?? (userId != null ? Number(userId) : undefined),
-          created_at: newMsg.created_at || new Date().toISOString(),
-          receipt_status: isOwnMessage ? (newMsg.receipt_status || 'sent') : null,
-          receipt_counts: isOwnMessage ? newMsg.receipt_counts || null : null,
-          attachments:
-            parsedAttachments.length > 0
-              ? parsedAttachments
-              : (attachmentMetadata?.attachments as ChatAttachment[] | undefined),
-        };
+        const messageObj = mapSecureMessage(newMsg, chatId, userId, {
+          fallbackAttachments: attachmentMetadata?.attachments as ChatAttachment[] | undefined,
+          fallbackReplyTo: replyTo,
+        });
         
-        // Add message locally (socket will also broadcast it, but we prevent duplicates)
+        // Add message locally. The socket copy may arrive first without the delete hint.
         setMessages(prev => {
-          const messageExists = prev.some(msg => msg.id === messageObj.id);
-          if (messageExists) {
-            console.log('⚠️ Message already exists, skipping duplicate:', messageObj.id);
-            return prev;
+          const existingIndex = prev.findIndex(msg => msg.id === messageObj.id);
+          if (existingIndex !== -1) {
+            const updated = [...prev];
+            updated[existingIndex] = mergeSecureMessage(prev[existingIndex], messageObj);
+            return updated;
           }
           return [...prev, messageObj];
         });
+        secureActionsRef.current?.pinToBottom();
         AccessibilityInfo.announceForAccessibility('Message sent');
         scrollToBottom();
         
@@ -1564,7 +1574,7 @@ function UserChatScreen() {
           chat.id === chatId 
             ? {
                 ...chat,
-                last_message: (newMsg.content || (stagedSnapshot[0]?.name ? `📎 ${stagedSnapshot[0].name}` : 'Attachment')).substring(0, 50),
+                last_message: (secureChatPreview({ content: newMsg.content, attachments: stagedSnapshot }) || '📎 Attachment').substring(0, 50),
                 updated_at: newMsg.created_at || new Date().toISOString(),
                 last_message_sender_id: userProfile?.id ?? null,
                 last_message_receipt_status: newMsg.receipt_status || 'sent',
@@ -1572,11 +1582,19 @@ function UserChatScreen() {
             : chat
         ));
         clearNetworkFailures();
+      } else {
+        secureActionsRef.current?.restoreReply(chatId, replyTo, response);
       }
       setNewMessage('');
       setAttachedFiles([]);
       console.log('📤 [USER-CHAT] Message sent successfully, cleared input');
     } catch (error: any) {
+      // The draft stays in the composer on failure; bring the reply back with it.
+      const replyError = secureActionsRef.current?.restoreReply(chatId, replyTo, error);
+      if (replyError) {
+        Toast.show({ type: 'error', text1: "Couldn't send message", text2: replyError, visibilityTime: 4000 });
+        return;
+      }
       const limitData = extractLimitErrorData(getErrorResponseData(error));
       if (limitData) {
         showLimitError(limitData);
@@ -1774,17 +1792,142 @@ function UserChatScreen() {
     return sections;
   }, [messages]);
 
+  const messageSectionsRef = useRef(messageSections);
+  messageSectionsRef.current = messageSections;
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+
+  const forwardedChatRow = (target: ForwardedChat): Chat => {
+    const latest = target.messages[target.messages.length - 1];
+    const existing = chatsRef.current.find((c) => Number(c.id) === target.chatId);
+    const patch = latest ? previewPatch(latest, currentUserIdRef.current) : {};
+    if (existing) return { ...existing, ...patch };
+    const now = new Date().toISOString();
+    const isWorkspace = target.chatType === 'workspace';
+    return {
+      id: target.chatId,
+      title: isWorkspace && !target.name.startsWith('#') ? `#${target.name}` : target.name,
+      display_name: target.name,
+      type: isWorkspace ? 'workspace' : 'user_direct',
+      raw_type: target.chatType,
+      participants: [],
+      last_message: '',
+      updated_at: now,
+      created_at: now,
+      unread_count: 0,
+      workspace: isWorkspace && target.workspaceId
+        ? { id: target.workspaceId, name: target.name.replace(/^#/, ''), slug: '' }
+        : undefined,
+      ...patch,
+    };
+  };
+
+  const secureChatId = !isNewChat && selectedChat && chatSupportsMessageActions(selectedChat) ? Number(selectedChat.id) : null;
+  const secureActions = useSecureMessageActions<ChatMessage>({
+    chatId: secureChatId,
+    messages,
+    setMessages,
+    currentUserId: currentUserIdRef.current,
+    mapMessage: (raw, chatId) => mapSecureMessage(raw, chatId, currentUserIdRef.current),
+    scrollToMessage: (messageId, animated) => {
+      const location = findSectionLocation(messageSectionsRef.current, messageId);
+      if (!location || !messagesListRef.current) return false;
+      // SectionList counts the section header as item 0.
+      messagesListRef.current.scrollToLocation({
+        sectionIndex: location.sectionIndex,
+        itemIndex: location.itemIndex + 1,
+        viewPosition: 0.5,
+        animated,
+      });
+      return true;
+    },
+    scrollToOffset: (offset) => {
+      (messagesListRef.current as any)?.getScrollResponder?.()?.scrollTo?.({ y: offset, animated: false });
+    },
+    cancelAutoScroll: () => {
+      scrollToBottomTimersRef.current.forEach(t => clearTimeout(t));
+      scrollToBottomTimersRef.current = [];
+    },
+    onMessageDeleted: (_chatId, messageId) => {
+      setReceiptSheetMessageId((openId) => (openId === messageId ? null : openId));
+    },
+    onPreviewRefresh: (chatId, latest) => {
+      const patch = previewPatch(latest, currentUserIdRef.current);
+      setChats(prev => prev.map(chat => (Number(chat.id) === chatId ? { ...chat, ...patch } : chat)));
+    },
+    onForwarded: (targets) => {
+      const rows = targets.map(forwardedChatRow);
+      setChats(prev => {
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        const updated = prev.map((c) => byId.get(Number(c.id)) ?? c);
+        const added = listModeRef.current === 'active'
+          ? rows.filter((r) => !prev.some((c) => Number(c.id) === r.id))
+          : [];
+        return [...added, ...updated];
+      });
+      if (targets.some((t) => !chatsRef.current.some((c) => Number(c.id) === t.chatId))) {
+        // Fill in participants for chats that were not in the list.
+        api.getChats(USER_CHAT_PAGE_SIZE, 0, false).then((res: any) => {
+          const wanted = new Set(targets.map((t) => t.chatId));
+          const fresh = new Map<number, Chat>(
+            (Array.isArray(res?.chats) ? res.chats : [])
+              .filter((c: any) => wanted.has(Number(c.id)))
+              .map((c: any) => [Number(c.id), rawChatToChat(c)]),
+          );
+          if (!fresh.size) return;
+          setChats(prev => prev.map((c) => {
+            const f = fresh.get(Number(c.id));
+            return f ? { ...c, participants: f.participants, workspace: f.workspace ?? c.workspace } : c;
+          }));
+          setSelectedChat(cur => {
+            const f = cur ? fresh.get(Number(cur.id)) : undefined;
+            return cur && f ? { ...cur, participants: f.participants, workspace: f.workspace ?? cur.workspace } : cur;
+          });
+        }).catch(() => {});
+      }
+    },
+    onOpenChat: (target) => {
+      setNewMessage('');
+      setTypingUsers({});
+      setReceiptSheetMessageId(null);
+      setMessages([]);
+      handleChatPress(forwardedChatRow(target));
+    },
+    onCreateTask: isHomeAppVisible('tasks')
+      ? (msg) => {
+          router.push(
+            `/tasks/create?title=${encodeURIComponent(taskTitleFromMessage(msg))}&source_type=chat_message&source_id=${msg.id}` as any,
+          );
+        }
+      : undefined,
+    onShowInfo: (msg) => setReceiptSheetMessageId(msg.id),
+    onOpenAttachment: (fileId, name) => {
+      setViewerFileId(fileId);
+      setViewerFileName(name);
+    },
+    focusComposer: () => messageInputRef.current?.focus(),
+    canReply: !selectedChat?.invite_pending,
+    hasPendingSend: sendingMessage,
+    active: screenFocused,
+    ...sourceChatExclusions(selectedChat, currentUserIdRef.current),
+  });
+  secureActionsRef.current = secureActions;
+
+  const autoScrollToBottom = (animated = true) => {
+    if (secureActionsRef.current?.shouldAutoScroll() ?? true) scrollToBottom(animated);
+  };
+
   useEffect(() => {
     if (messageSections.length === 0) return;
     const last = messageSections[messageSections.length - 1];
     if (!last?.data.length) return;
-    scrollToBottom(false);
+    autoScrollToBottom(false);
   }, [messageSections]);
 
   // When keyboard opens, scroll so last message stays visible above the keyboard
   useEffect(() => {
     if (keyboardTop == null) return;
-    const t = setTimeout(() => scrollToBottom(false), 150);
+    const t = setTimeout(() => autoScrollToBottom(false), 150);
     return () => clearTimeout(t);
   }, [keyboardTop]);
 
@@ -2251,10 +2394,6 @@ function UserChatScreen() {
       opacity: 0.85,
       letterSpacing: -1,
     },
-    receiptTickRead: {
-      color: '#7DD3FC',
-      opacity: 1,
-    },
     receiptSummary: {
       fontSize: 10,
       opacity: 0.85,
@@ -2537,10 +2676,12 @@ function UserChatScreen() {
       ? `Your message${preview ? `: ${preview}${preview.length >= 80 ? '…' : ''}` : ''}`
       : `Message from ${item.sender?.username || 'unknown'}${preview ? `: ${preview}${preview.length >= 80 ? '…' : ''}` : ''}`;
     const atts = item.attachments || [];
-    return (
+    const onLongPress = secureActions.childLongPress(item);
+    const selecting = secureActions.selectionMode;
+    const row = (
       <View
         style={[dynamicStyles.messageItem, isOwnMessage ? dynamicStyles.myMessage : dynamicStyles.otherMessage]}
-        accessibilityRole="listitem"
+        role="listitem"
         accessibilityLabel={msgLabel}
       >
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', maxWidth: '82%', gap: 8 }}>
@@ -2559,10 +2700,17 @@ function UserChatScreen() {
               isOwnMessage ? dynamicStyles.myMessageBubble : dynamicStyles.otherMessageBubble,
             ]}
           >
+            {item.is_forwarded ? <ForwardedLabel own={isOwnMessage} /> : null}
+            {item.reply_to ? (
+              <MessageQuote reply={item.reply_to} own={isOwnMessage} {...secureActions.quoteProps(item)} />
+            ) : null}
             {atts.map((att) => (
               <TouchableOpacity
                 key={`${item.id}-${att.file_id}`}
                 style={dynamicStyles.messageAttachment}
+                disabled={selecting}
+                onLongPress={onLongPress}
+                delayLongPress={400}
                 onPress={() => {
                   setViewerFileId(att.file_id);
                   setViewerFileName(att.name);
@@ -2571,12 +2719,12 @@ function UserChatScreen() {
                 <Ionicons
                   name="document-attach-outline"
                   size={16}
-                  color={isOwnMessage ? '#fff' : colors.primary}
+                  color={chatLinkColor(isOwnMessage, !!colors.isDark)}
                 />
                 <Text
                   style={[
                     dynamicStyles.messageAttachmentText,
-                    { color: isOwnMessage ? '#fff' : colors.primary },
+                    { color: chatLinkColor(isOwnMessage, !!colors.isDark) },
                   ]}
                   numberOfLines={2}
                 >
@@ -2585,26 +2733,30 @@ function UserChatScreen() {
               </TouchableOpacity>
             ))}
             {!!item.content && (
-              <Text
+              <ChatLinkedText
+                text={item.content}
+                own={isOwnMessage}
                 style={[
                   dynamicStyles.messageText,
                   isOwnMessage ? dynamicStyles.myMessageText : dynamicStyles.otherMessageText,
                 ]}
-                onLongPress={() => {
+                linksDisabled={selecting}
+                onLongPress={secureActions.enabled ? onLongPress : () => {
                   if (!item.id || item.id < 1) return;
                   if (!isHomeAppVisible('tasks')) return;
                   router.push(
                     `/tasks/create?title=${encodeURIComponent(item.content.replace(/\s+/g, ' ').trim().slice(0, 80))}&source_type=chat_message&source_id=${item.id}` as any,
                   );
                 }}
-              >
-                {item.content}
-              </Text>
+              />
             )}
             {isOwnMessage ? (
               <TouchableOpacity
                 style={dynamicStyles.receiptMetaRow}
                 onPress={() => setReceiptSheetMessageId(item.id)}
+                onLongPress={onLongPress}
+                delayLongPress={400}
+                disabled={selecting}
                 accessibilityRole="button"
                 accessibilityLabel={
                   item.receipt_status === 'read'
@@ -2624,15 +2776,7 @@ function UserChatScreen() {
                 >
                   {formatMessageTime(item.created_at)}
                 </Text>
-                <Text
-                  style={[
-                    dynamicStyles.receiptTick,
-                    dynamicStyles.myMessageTime,
-                    item.receipt_status === 'read' && dynamicStyles.receiptTickRead,
-                  ]}
-                >
-                  {item.receipt_status === 'sent' || !item.receipt_status ? '✓' : '✓✓'}
-                </Text>
+                <ChatReceiptTicks status={item.receipt_status} />
                 {item.receipt_counts &&
                 item.receipt_counts.total > 1 &&
                 item.receipt_counts.read > 0 &&
@@ -2657,6 +2801,8 @@ function UserChatScreen() {
         </View>
       </View>
     );
+    if (!secureActions.enabled) return row;
+    return <SwipeableMessageRow {...secureActions.rowProps(item, msgLabel)}>{row}</SwipeableMessageRow>;
   };
 
   const renderStagedAttachments = () =>
@@ -2673,10 +2819,27 @@ function UserChatScreen() {
                 color={att.status === 'failed' ? '#FF3B30' : colors.text}
               />
             )}
-            <Text style={dynamicStyles.attachChipText} numberOfLines={1}>
+            <Text style={dynamicStyles.attachChipText} numberOfLines={2}>
               {att.name}
-              {att.status === 'failed' ? ' · failed' : att.status === 'uploading' ? ' · uploading' : ''}
+              {att.status === 'failed'
+                ? ` · ${att.error || 'failed'}`
+                : att.status === 'uploading'
+                  ? ' · uploading'
+                  : ''}
             </Text>
+            {att.status === 'failed' && att.uri ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setAttachedFiles((prev) => prev.filter((a) => a.id !== att.id));
+                  void uploadPickedFile({ uri: att.uri!, name: att.name, mimeType: att.mimeType });
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Retry ${att.name}`}
+              >
+                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '700' }}>Retry</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               onPress={() => setAttachedFiles((prev) => prev.filter((a) => a.id !== att.id))}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -2688,8 +2851,11 @@ function UserChatScreen() {
       </View>
     );
 
-  const renderComposer = () => (
+  const renderComposer = () => secureActions.selectionMode ? (
+    <MessageSelectionBar {...secureActions.selectionBarProps} />
+  ) : (
     <>
+      <ReplyComposerBar {...secureActions.replyBarProps} />
       {renderStagedAttachments()}
       <View
         ref={inputContainerRef}
@@ -2821,6 +2987,10 @@ function UserChatScreen() {
       <SafeAreaView style={dynamicStyles.container} edges={['top', 'bottom']}>
         <View style={dynamicStyles.header}>
           <AppBackButton onPress={() => {
+            if (secureActions.selectionMode) {
+              secureActions.clearSelection();
+              return;
+            }
             if (selectedChat || isNewChat) {
               // If in a chat, go back to chat list
               setSelectedChat(null);
@@ -2918,213 +3088,132 @@ function UserChatScreen() {
         </View>
         {renderInviteSenderBanner()}
 
-        {Platform.OS === 'ios' ? (
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={undefined}
-            keyboardVerticalOffset={0}
-          >
-            <View style={{ flex: 1 }}>
-              {isNewChat ? (
-                <View style={dynamicStyles.emptyContainer}>
-                  <Ionicons name="chatbubbles-outline" size={64} color={colors.textSecondary} />
-                  <Text style={dynamicStyles.emptyText}>
-                    {selectedRecipient 
-                      ? (selectedRecipient.type === 'user'
-                          ? (selectedRecipient.data.first_name || selectedRecipient.data.username || 'User')
-                          : selectedRecipient.data.name)
-                      : 'Type @ to find teammates or workspaces to message privately'}
-                  </Text>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={undefined}
+          enabled={Platform.OS === 'ios'}
+          keyboardVerticalOffset={0}
+        >
+        <View style={{ flex: 1 }}>
+          {isNewChat ? (
+            <View style={dynamicStyles.emptyContainer}>
+              <Ionicons name="chatbubbles-outline" size={64} color={colors.textSecondary} />
+              <Text style={dynamicStyles.emptyText}>
+                {selectedRecipient 
+                  ? (selectedRecipient.type === 'user'
+                      ? (selectedRecipient.data.first_name || selectedRecipient.data.username || 'User')
+                      : selectedRecipient.data.name)
+                  : 'Type @ to find teammates or workspaces to message privately'}
+              </Text>
+            </View>
+          ) : messagesLoading ? (
+            <View style={dynamicStyles.emptyContainer}>
+              <ActivityIndicator size="large" color="#007AFF" />
+            </View>
+          ) : (
+            <MessageListGestureRoot enabled>
+            <SectionList
+              ref={messagesListRef}
+              sections={messageSections}
+              accessibilityRole="list"
+              accessibilityLabel="Chat messages"
+              renderItem={renderMessageItem}
+              extraData={secureActions.listExtraData}
+              {...secureActions.listProps}
+              ListHeaderComponent={
+                secureActions.hasMore || secureActions.loadingOlder ? (
+                  <OlderMessagesHeader visible={secureActions.hasMore} loading={secureActions.loadingOlder} onPress={secureActions.loadOlder} />
+                ) : null
+              }
+              keyExtractor={(item) => item.id.toString()}
+              renderSectionHeader={({ section: { title } }) => (
+                <View style={dynamicStyles.messageDateSectionHeader}>
+                  <Text style={dynamicStyles.messageDateSectionHeaderText}>{title}</Text>
                 </View>
-              ) : messagesLoading ? (
-                <View style={dynamicStyles.emptyContainer}>
-                  <ActivityIndicator size="large" color="#007AFF" />
-                </View>
-              ) : (
-                <SectionList
-                  ref={messagesListRef}
-                  sections={messageSections}
-                  accessibilityRole="list"
-                  accessibilityLabel="Chat messages"
-                  renderItem={renderMessageItem}
-                  keyExtractor={(item) => item.id.toString()}
-                  renderSectionHeader={({ section: { title } }) => (
-                    <View style={dynamicStyles.messageDateSectionHeader}>
-                      <Text style={dynamicStyles.messageDateSectionHeaderText}>{title}</Text>
+              )}
+              onScrollToIndexFailed={(info) => {
+                if (secureActions.onScrollToIndexFailed(info)) return;
+                setTimeout(() => autoScrollToBottom(false), 400);
+              }}
+              stickySectionHeadersEnabled={false}
+              style={dynamicStyles.messagesList}
+              contentContainerStyle={{ paddingBottom: 16 }}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => {
+                    if (secureActions.hasMore || secureActions.loadingOlder) secureActions.loadOlder();
+                    else if (selectedChat) loadMessages(selectedChat.id);
+                  }}
+                />
+              }
+              onContentSizeChange={() => autoScrollToBottom(true)}
+              onLayout={() => autoScrollToBottom(false)}
+            />
+            </MessageListGestureRoot>
+          )}
+          
+          {/* Typing Indicator */}
+          {!isNewChat && Object.keys(typingUsers).length > 0 && (
+            <View style={dynamicStyles.typingIndicator}>
+              <Text style={dynamicStyles.typingText}>
+                {Object.values(typingUsers).join(', ')} {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} typing...
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Mention Results - Show above input */}
+        {showMentionResults && mentionResults.length > 0 && (
+          <View style={dynamicStyles.mentionResultsContainer}>
+            <FlatList
+              data={mentionResults}
+              keyExtractor={(item, index) => `${item.type}-${item.data.id}-${index}`}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={dynamicStyles.mentionItem}
+                  onPress={() => handleSelectRecipient(item)}
+                >
+                  {item.type === 'user' ? (
+                    <UserAvatar person={item.data} size={40} style={{ marginRight: 12 }} />
+                  ) : (
+                    <View style={dynamicStyles.mentionAvatar}>
+                      <Ionicons name="people" size={20} color="#007AFF" />
                     </View>
                   )}
-                  onScrollToIndexFailed={() => {
-                    setTimeout(() => scrollToBottom(false), 400);
-                  }}
-                  stickySectionHeadersEnabled={false}
-                  style={dynamicStyles.messagesList}
-                  contentContainerStyle={{ paddingBottom: 16 }}
-                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => selectedChat && loadMessages(selectedChat.id)} />}
-                  onContentSizeChange={() => scrollToBottom(true)}
-                  onLayout={() => scrollToBottom(false)}
-                />
+                  <View style={{ flex: 1 }}>
+                    <Text style={dynamicStyles.mentionName}>
+                      {item.type === 'user'
+                        ? (getReachParticipantDisplayName(item.data) || item.data.username)
+                        : item.data.name}
+                    </Text>
+                    {item.type === 'user' && item.data.email && (
+                      <Text style={dynamicStyles.mentionEmail}>{item.data.email}</Text>
+                    )}
+                  </View>
+                </TouchableOpacity>
               )}
-              
-              {/* Typing Indicator */}
-              {!isNewChat && Object.keys(typingUsers).length > 0 && (
-                <View style={dynamicStyles.typingIndicator}>
-                  <Text style={dynamicStyles.typingText}>
-                    {Object.values(typingUsers).join(', ')} {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} typing...
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            {/* Mention Results - Show above input */}
-            {showMentionResults && mentionResults.length > 0 && (
-              <View style={dynamicStyles.mentionResultsContainer}>
-                <FlatList
-                  data={mentionResults}
-                  keyExtractor={(item, index) => `${item.type}-${item.data.id}-${index}`}
-                  renderItem={({ item }) => (
-                    <TouchableOpacity
-                      style={dynamicStyles.mentionItem}
-                      onPress={() => handleSelectRecipient(item)}
-                    >
-                      {item.type === 'user' ? (
-                        <UserAvatar person={item.data} size={40} style={{ marginRight: 12 }} />
-                      ) : (
-                        <View style={dynamicStyles.mentionAvatar}>
-                          <Ionicons name="people" size={20} color="#007AFF" />
-                        </View>
-                      )}
-                      <View style={{ flex: 1 }}>
-                        <Text style={dynamicStyles.mentionName}>
-                          {item.type === 'user'
-                            ? (getReachParticipantDisplayName(item.data) || item.data.username)
-                            : item.data.name}
-                        </Text>
-                        {item.type === 'user' && item.data.email && (
-                          <Text style={dynamicStyles.mentionEmail}>{item.data.email}</Text>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  )}
-                  style={{ maxHeight: 200 }}
-                />
-              </View>
-            )}
-
-            <ChatConnectivityBanner
-              visible={offlineBannerVisible}
-              text={bannerText}
-              tintColor={colors.tint ?? colors.primary ?? '#007AFF'}
-              textColor={colors.text}
-              borderColor={colors.border}
-              style={dynamicStyles.connectivityBanner}
-              textStyle={dynamicStyles.connectivityBannerText}
+              style={{ maxHeight: 200 }}
             />
-
-            {renderComposer()}
-          </KeyboardAvoidingView>
-        ) : (
-          <>
-            <View style={{ flex: 1 }}>
-              {isNewChat ? (
-                <View style={dynamicStyles.emptyContainer}>
-                  <Ionicons name="chatbubbles-outline" size={64} color={colors.textSecondary} />
-                  <Text style={dynamicStyles.emptyText}>
-                    {selectedRecipient 
-                      ? (selectedRecipient.type === 'user'
-                          ? (selectedRecipient.data.first_name || selectedRecipient.data.username || 'User')
-                          : selectedRecipient.data.name)
-                      : 'Type @ to find teammates or workspaces to message privately'}
-                  </Text>
-                </View>
-              ) : messagesLoading ? (
-                <View style={dynamicStyles.emptyContainer}>
-                  <ActivityIndicator size="large" color="#007AFF" />
-                </View>
-              ) : (
-                <SectionList
-                  ref={messagesListRef}
-                  sections={messageSections}
-                  accessibilityRole="list"
-                  accessibilityLabel="Chat messages"
-                  renderItem={renderMessageItem}
-                  keyExtractor={(item) => item.id.toString()}
-                  renderSectionHeader={({ section: { title } }) => (
-                    <View style={dynamicStyles.messageDateSectionHeader}>
-                      <Text style={dynamicStyles.messageDateSectionHeaderText}>{title}</Text>
-                    </View>
-                  )}
-                  onScrollToIndexFailed={() => {
-                    setTimeout(() => scrollToBottom(false), 400);
-                  }}
-                  stickySectionHeadersEnabled={false}
-                  style={dynamicStyles.messagesList}
-                  contentContainerStyle={{ paddingBottom: 16 }}
-                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => selectedChat && loadMessages(selectedChat.id)} />}
-                  onContentSizeChange={() => scrollToBottom(true)}
-                  onLayout={() => scrollToBottom(false)}
-                />
-              )}
-              
-              {/* Typing Indicator */}
-              {!isNewChat && Object.keys(typingUsers).length > 0 && (
-                <View style={dynamicStyles.typingIndicator}>
-                  <Text style={dynamicStyles.typingText}>
-                    {Object.values(typingUsers).join(', ')} {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} typing...
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            {/* Mention Results - Show above input */}
-            {showMentionResults && mentionResults.length > 0 && (
-              <View style={dynamicStyles.mentionResultsContainer}>
-                <FlatList
-                  data={mentionResults}
-                  keyExtractor={(item, index) => `${item.type}-${item.data.id}-${index}`}
-                  renderItem={({ item }) => (
-                    <TouchableOpacity
-                      style={dynamicStyles.mentionItem}
-                      onPress={() => handleSelectRecipient(item)}
-                    >
-                      {item.type === 'user' ? (
-                        <UserAvatar person={item.data} size={40} style={{ marginRight: 12 }} />
-                      ) : (
-                        <View style={dynamicStyles.mentionAvatar}>
-                          <Ionicons name="people" size={20} color="#007AFF" />
-                        </View>
-                      )}
-                      <View style={{ flex: 1 }}>
-                        <Text style={dynamicStyles.mentionName}>
-                          {item.type === 'user'
-                            ? (getReachParticipantDisplayName(item.data) || item.data.username)
-                            : item.data.name}
-                        </Text>
-                        {item.type === 'user' && item.data.email && (
-                          <Text style={dynamicStyles.mentionEmail}>{item.data.email}</Text>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  )}
-                  style={{ maxHeight: 200 }}
-                />
-              </View>
-            )}
-
-            <ChatConnectivityBanner
-              visible={offlineBannerVisible}
-              text={bannerText}
-              tintColor={colors.tint ?? colors.primary ?? '#007AFF'}
-              textColor={colors.text}
-              borderColor={colors.border}
-              style={dynamicStyles.connectivityBanner}
-              textStyle={dynamicStyles.connectivityBannerText}
-            />
-
-            {renderComposer()}
-          </>
+          </View>
         )}
 
+        <ChatConnectivityBanner
+          visible={offlineBannerVisible}
+          text={bannerText}
+          tintColor={colors.tint ?? colors.primary ?? '#007AFF'}
+          textColor={colors.text}
+          borderColor={colors.border}
+          style={dynamicStyles.connectivityBanner}
+          textStyle={dynamicStyles.connectivityBannerText}
+        />
 
+        {renderComposer()}
+        </KeyboardAvoidingView>
+
+
+        <ActionMenuModal {...secureActions.menuProps} />
+        <ForwardPickerSheet {...secureActions.pickerProps} />
         <ActionMenuModal
           visible={showAttachMenu}
           title="Attach"
@@ -3415,7 +3504,7 @@ function UserChatScreen() {
 
       <MessageReceiptsSheet
         visible={receiptSheetMessageId != null}
-        chatId={selectedChat?.id ?? null}
+        chatId={null}
         messageId={receiptSheetMessageId}
         refreshToken={receiptSheetRefreshToken}
         onClose={() => setReceiptSheetMessageId(null)}

@@ -174,6 +174,7 @@ function AssistShortcutRows({
   first,
   showPhoneCalls,
   showOfficeAssistant,
+  showPeople = true,
   palette,
   onPhoneCalls,
   onOfficeAssistant,
@@ -182,6 +183,7 @@ function AssistShortcutRows({
   first?: boolean;
   showPhoneCalls: boolean;
   showOfficeAssistant: boolean;
+  showPeople?: boolean;
   palette: ReturnType<typeof useScreenPalette>;
   onPhoneCalls: () => void;
   onOfficeAssistant: () => void;
@@ -208,6 +210,7 @@ function AssistShortcutRows({
           palette={palette}
         />
       ) : null}
+      {showPeople ? (
       <ListRow
         first={Boolean(first) && !showPhoneCalls && !showOfficeAssistant}
         icon="people-outline"
@@ -215,6 +218,7 @@ function AssistShortcutRows({
         onPress={onPeople}
         palette={palette}
       />
+      ) : null}
     </>
   );
 }
@@ -229,6 +233,8 @@ export default function AssistTodayScreen() {
   const recordingFeature = usePlanFeature('feature_call_recording');
   const briefAllowed = Boolean(ownerId) || briefFeature;
   const recordingAllowed = Boolean(ownerId) || recordingFeature;
+  const assistFeature = usePlanFeature('feature_assist');
+  const assistAllowed = Boolean(ownerId) || assistFeature;
   const insets = useSafeAreaInsets();
   const listBottomPad = persistentBottomNavContentPad(insets.bottom);
   const [askOpen, setAskOpen] = useState(false);
@@ -378,6 +384,11 @@ export default function AssistTodayScreen() {
       void load();
     }, [load]),
   );
+
+  React.useEffect(() => {
+    if (!loaded || ownerId || assistAllowed || !officeEnabled) return;
+    router.replace('/assist/office' as any);
+  }, [loaded, ownerId, assistAllowed, officeEnabled, router]);
 
   useEffect(() => {
     if (!setupCompleted || !syncActive || ownerId) return undefined;
@@ -777,6 +788,7 @@ export default function AssistTodayScreen() {
                 first
                 showPhoneCalls={callsEnabled && recordingAllowed}
                 showOfficeAssistant={officeEnabled && !ownerId}
+                showPeople={assistAllowed}
                 palette={palette}
                 onPhoneCalls={() => router.push(
                   (ownerId
@@ -808,6 +820,7 @@ export default function AssistTodayScreen() {
           <AssistShortcutRows
             showPhoneCalls={callsEnabled && recordingAllowed}
             showOfficeAssistant={officeEnabled && !ownerId}
+            showPeople={assistAllowed}
             palette={palette}
             onPhoneCalls={() => router.push(
               (ownerId
@@ -883,7 +896,7 @@ export default function AssistTodayScreen() {
         />
       ) : <ActivityIndicator style={kitStyles.loading} color={palette.accent} />;
     }
-    if (!setupCompleted) {
+    if (!setupCompleted && assistAllowed) {
       return (
         <>
           <EmptyState
@@ -900,6 +913,7 @@ export default function AssistTodayScreen() {
                 first
                 showPhoneCalls={callsEnabled && recordingAllowed}
                 showOfficeAssistant={officeEnabled && !ownerId}
+                showPeople={assistAllowed}
                 palette={palette}
                 onPhoneCalls={() => router.push(
                   (ownerId
@@ -923,9 +937,11 @@ export default function AssistTodayScreen() {
         <AppBackButton />
         <AppHeaderTitle>Assist</AppHeaderTitle>
         <View style={appHeaderActionsStyle}>
+          {assistAllowed ? (
           <TouchableOpacity style={appHeaderButtonStyle} onPress={() => setAskOpen(true)} accessibilityLabel="Ask" accessibilityRole="button">
             <AppHeaderIcon name="chatbubbles-outline" color={palette.accent} />
           </TouchableOpacity>
+          ) : null}
           {ownerId ? null : (
             <TouchableOpacity
               style={appHeaderButtonStyle}

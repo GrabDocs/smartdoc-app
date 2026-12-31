@@ -453,12 +453,22 @@ function DashboardScreen() {
               recentAnalytics: Number(statsData.recentAnalytics) || 0,
             };
             
-            // console.log('📊 Setting safe dashboard stats:', safeStats);
-            setStats(safeStats);
+            // Keep the filtered unread count if notifications already resolved.
+            setStats((prev) => ({
+              ...safeStats,
+              unreadNotifications: homeBellCountReadyRef.current
+                ? prev.unreadNotifications
+                : safeStats.unreadNotifications,
+            }));
             return safeStats;
           } else {
             console.warn('📊 Dashboard stats API call succeeded but no valid data returned');
-            setStats(defaultStats);
+            setStats((prev) => ({
+              ...defaultStats,
+              unreadNotifications: homeBellCountReadyRef.current
+                ? prev.unreadNotifications
+                : defaultStats.unreadNotifications,
+            }));
             return defaultStats;
           }
         } catch (error) {
@@ -473,14 +483,29 @@ function DashboardScreen() {
                 ...defaultStats,
                 totalDocuments: fileCount,
               };
-              setStats(fallbackStats);
+              setStats((prev) => ({
+                ...fallbackStats,
+                unreadNotifications: homeBellCountReadyRef.current
+                  ? prev.unreadNotifications
+                  : fallbackStats.unreadNotifications,
+              }));
               return fallbackStats;
             }
-            setStats(defaultStats);
+            setStats((prev) => ({
+              ...defaultStats,
+              unreadNotifications: homeBellCountReadyRef.current
+                ? prev.unreadNotifications
+                : defaultStats.unreadNotifications,
+            }));
             return defaultStats;
           } catch (filesError) {
             console.warn('📊 Files fallback also failed:', filesError);
-            setStats(defaultStats);
+            setStats((prev) => ({
+              ...defaultStats,
+              unreadNotifications: homeBellCountReadyRef.current
+                ? prev.unreadNotifications
+                : defaultStats.unreadNotifications,
+            }));
             return defaultStats;
           }
         }
@@ -505,7 +530,16 @@ function DashboardScreen() {
 
     if (resolvedStats) {
       const cacheKey = getDashboardCacheKey();
-      if (cacheKey) screenCache.set(cacheKey, { stats: resolvedStats });
+      setStats((prev) => {
+        const next = {
+          ...resolvedStats,
+          unreadNotifications: homeBellCountReadyRef.current
+            ? prev.unreadNotifications
+            : resolvedStats.unreadNotifications,
+        };
+        if (cacheKey) screenCache.set(cacheKey, { stats: next });
+        return next;
+      });
     }
 
     await loadHomeExtras();

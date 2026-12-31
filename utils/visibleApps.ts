@@ -374,6 +374,7 @@ export type AppPreferencesPayload = {
   apps?: AppFeatureFromApi[];
   /** Feature-flag gate for Assist (same as web `grabdocsAssistEnabled`). */
   grabdocsAssistEnabled?: boolean;
+  grabdocsOfficeAssistantEnabled?: boolean;
   /** Feature-flag gate for Tasks (same as web `tasksEnabled`). */
   tasksEnabled?: boolean;
   trendAnalysisEnabled?: boolean;
@@ -393,6 +394,7 @@ export function extractAppPreferencesPayload(raw: unknown): AppPreferencesPayloa
     'appFeatures' in candidate ||
     'apps' in candidate ||
     'grabdocsAssistEnabled' in candidate ||
+    'grabdocsOfficeAssistantEnabled' in candidate ||
     'tasksEnabled' in candidate ||
     'trendAnalysisEnabled' in candidate ||
     'planFeatures' in candidate

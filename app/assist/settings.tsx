@@ -96,6 +96,7 @@ export default function AssistSettingsScreen() {
   const smsScheduleAllowed = usePlanFeature('feature_schedule_by_text');
   const emailScheduleAllowed = usePlanFeature('feature_schedule_by_email');
   const recordingAllowed = usePlanFeature('feature_call_recording');
+  const assistAllowed = usePlanFeature('feature_assist');
 
   const [schedulePolicy, setSchedulePolicy] = useState<'auto_when_complete' | 'confirm_always'>(
     'auto_when_complete',
@@ -746,7 +747,7 @@ export default function AssistSettingsScreen() {
       <View style={kitStyles.header}>
         <AppBackButton />
         <AppHeaderTitle>Assist settings</AppHeaderTitle>
-        {setupCompleted ? (
+        {setupCompleted && assistAllowed ? (
           <TextAction label="Edit setup" onPress={() => router.push('/assist/setup' as any)} palette={palette} />
         ) : null}
       </View>
@@ -766,6 +767,8 @@ export default function AssistSettingsScreen() {
 
         {!metaReady ? <ActivityIndicator style={kitStyles.loading} color={palette.accent} /> : (
           <>
+            {assistAllowed ? (
+            <>
             {!setupCompleted ? (
               <View style={kitStyles.section}>
                 <Card palette={palette}>
@@ -802,6 +805,32 @@ export default function AssistSettingsScreen() {
               If you disconnect your mailbox, new mail stops coming in and mail already imported stays in Assist. If you delete
               your account, Assist data is deleted too. Files you saved separately are kept.
             </Text>
+            </>
+            ) : (
+            <>
+              <View style={kitStyles.section}>
+                <PlanUpgradeNotice feature="feature_assist" compact />
+              </View>
+              {status?.office_number || status?.office_phone?.twilio_number ? (
+                <View style={kitStyles.section}>
+                  <SectionHeader label="Office Assistant number" palette={palette} />
+                  <Card palette={palette}>
+                    <ListRow
+                      first
+                      icon="call-outline"
+                      title="Office number"
+                      detail={maskPhoneNumber(status.office_number || status.office_phone?.twilio_number)}
+                      palette={palette}
+                    />
+                  </Card>
+                </View>
+              ) : (
+                <Text style={[kitStyles.note, { color: palette.muted }]}>
+                  Open Office Assistant to review calls, texts, email, and spam. Office number and email setup is on the web Assist phone settings.
+                </Text>
+              )}
+            </>
+            )}
           </>
         )}
       </ScrollView>

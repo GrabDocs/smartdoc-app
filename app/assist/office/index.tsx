@@ -169,7 +169,7 @@ function OfficeAssistantScreen() {
 
 export default function OfficeAssistantRoute() {
   return (
-    <PlanFeatureGate feature="feature_assist" title="Office Assistant">
+    <PlanFeatureGate feature="feature_office_assistant" title="Office Assistant">
       <OfficeAssistantScreen />
     </PlanFeatureGate>
   );

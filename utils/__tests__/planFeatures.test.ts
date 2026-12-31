@@ -22,7 +22,10 @@ describe('plan features', () => {
       'Text or email Assist to create events, check the calendar, or reschedule.',
     );
     expect(planFeaturePurpose('feature_assist')).toBe(
-      'Have the Office Assistant answer office calls, texts, and email, then keep the daily brief, calendar updates, and follow-up with the work.',
+      'Keep the daily brief, calendar updates by text or email, Assist call recording, and follow-up with the work.',
+    );
+    expect(planFeaturePurpose('feature_office_assistant')).toBe(
+      'Have the Office Assistant answer office calls, texts, and email, then book, take a message, or hand off.',
     );
   });
 
@@ -35,8 +38,13 @@ describe('plan features', () => {
     })).toBe(false);
     expect(isAppPlanLocked('grabdocs_assist', {
       grabdocsAssistEnabled: false,
-      planFeatures: { feature_assist: false },
+      planFeatures: { feature_assist: false, feature_office_assistant: false },
     })).toBe(true);
+    expect(isAppPlanLocked('grabdocs_assist', {
+      grabdocsAssistEnabled: false,
+      grabdocsOfficeAssistantEnabled: true,
+      planFeatures: { feature_assist: false, feature_office_assistant: true },
+    })).toBe(false);
     expect(isAppPlanLocked('tasks', {
       tasksEnabled: true,
       planFeatures: { feature_tasks: false },

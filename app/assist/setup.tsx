@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AppBackButton from '../../components/AppBackButton';
 import AppHeaderTitle from '../../components/AppHeaderTitle';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import PlanUpgradeNotice from '../../components/PlanUpgradeNotice';
+import PlanUpgradeNotice, { PlanFeatureGate } from '../../components/PlanUpgradeNotice';
 import { usePlanFeature } from '../../hooks/usePlanFeature';
 import { completeAssistSetup, getAssistStatus } from '../../services/assistApi';
 
@@ -75,7 +75,7 @@ function platformLabel(platform: string): string {
   return platform === 'outlook_inbox' ? 'Outlook' : 'Gmail';
 }
 
-export default function AssistSetupScreen() {
+function AssistSetupScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const briefAllowed = usePlanFeature('feature_daily_brief');
@@ -456,6 +456,14 @@ export default function AssistSetupScreen() {
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+export default function AssistSetupGate() {
+  return (
+    <PlanFeatureGate feature="feature_assist" title="Assist setup">
+      <AssistSetupScreen />
+    </PlanFeatureGate>
   );
 }
 

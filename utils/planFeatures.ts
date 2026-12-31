@@ -14,6 +14,7 @@ export type PlanFeatureKey =
   | 'feature_tasks'
   | 'feature_trend_analysis'
   | 'feature_assist'
+  | 'feature_office_assistant'
   | 'feature_call_recording'
   | 'feature_custom_extraction'
   | 'feature_redaction'
@@ -23,7 +24,7 @@ export type PlanFeatureKey =
   | 'feature_meeting_polls'
   | 'priority_support';
 
-type PlanTier = 'Pro' | 'Premium';
+type PlanTier = 'Starter' | 'Pro' | 'Premium';
 
 const PLAN_FEATURE_INFO: Record<PlanFeatureKey, { label: string; tier: PlanTier; purpose: string }> = {
   feature_signer_verification: {
@@ -69,12 +70,17 @@ const PLAN_FEATURE_INFO: Record<PlanFeatureKey, { label: string; tier: PlanTier;
   feature_assist: {
     label: 'Assist',
     tier: 'Premium',
-    purpose: 'Have the Office Assistant answer office calls, texts, and email, then keep the daily brief, calendar updates, and follow-up with the work.',
+    purpose: 'Keep the daily brief, calendar updates by text or email, Assist call recording, and follow-up with the work.',
+  },
+  feature_office_assistant: {
+    label: 'Office Assistant',
+    tier: 'Starter',
+    purpose: 'Have the Office Assistant answer office calls, texts, and email, then book, take a message, or hand off.',
   },
   feature_call_recording: {
-    label: 'Call recording',
+    label: 'Assist call recording',
     tier: 'Premium',
-    purpose: 'Record Assist phone calls and keep the recording and transcript with the follow-up.',
+    purpose: 'Record Assist capture calls and keep the recording and transcript with the follow-up.',
   },
   feature_custom_extraction: {
     label: 'Custom extraction',

@@ -60,6 +60,7 @@ type CachedPrefs = {
   disabledApps: Record<string, boolean>;
   registry?: AppFeatureFromApi[];
   grabdocsAssistEnabled?: boolean;
+  grabdocsOfficeAssistantEnabled?: boolean;
   tasksEnabled?: boolean;
   trendAnalysisEnabled?: boolean;
   planFeatures?: PlanFeatures | null;
@@ -76,6 +77,10 @@ function parseCachedPrefs(raw: string | null): CachedPrefs | null {
       grabdocsAssistEnabled:
         typeof parsed.grabdocsAssistEnabled === 'boolean'
           ? parsed.grabdocsAssistEnabled
+          : undefined,
+      grabdocsOfficeAssistantEnabled:
+        typeof parsed.grabdocsOfficeAssistantEnabled === 'boolean'
+          ? parsed.grabdocsOfficeAssistantEnabled
           : undefined,
       tasksEnabled:
         typeof parsed.tasksEnabled === 'boolean'
@@ -104,6 +109,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   const [disabledApps, setDisabledApps] = useState<Record<string, boolean>>({});
   const [registry, setRegistry] = useState<AppFeatureFromApi[]>(FALLBACK_REGISTRY);
   const [grabdocsAssistEnabled, setGrabdocsAssistEnabled] = useState<boolean | undefined>(undefined);
+  const [grabdocsOfficeAssistantEnabled, setGrabdocsOfficeAssistantEnabled] = useState<boolean | undefined>(undefined);
   const [tasksEnabled, setTasksEnabled] = useState<boolean | undefined>(undefined);
   const [trendAnalysisEnabled, setTrendAnalysisEnabled] = useState<boolean | undefined>(undefined);
   const [planFeatures, setPlanFeatures] = useState<PlanFeatures | null>(null);
@@ -114,6 +120,8 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   registryRef.current = registry;
   const assistEnabledRef = React.useRef(grabdocsAssistEnabled);
   assistEnabledRef.current = grabdocsAssistEnabled;
+  const officeEnabledRef = React.useRef(grabdocsOfficeAssistantEnabled);
+  officeEnabledRef.current = grabdocsOfficeAssistantEnabled;
   const tasksEnabledRef = React.useRef(tasksEnabled);
   tasksEnabledRef.current = tasksEnabled;
   const trendEnabledRef = React.useRef(trendAnalysisEnabled);
@@ -126,11 +134,12 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
   const planLockCtx = useMemo<AppPlanLockContext>(
     () => ({
       grabdocsAssistEnabled,
+      grabdocsOfficeAssistantEnabled,
       tasksEnabled,
       trendAnalysisEnabled,
       planFeatures,
     }),
-    [grabdocsAssistEnabled, tasksEnabled, trendAnalysisEnabled, planFeatures],
+    [grabdocsAssistEnabled, grabdocsOfficeAssistantEnabled, tasksEnabled, trendAnalysisEnabled, planFeatures],
   );
 
   const persistCache = useCallback(
@@ -139,6 +148,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       nextDisabled: Record<string, boolean>,
       nextRegistry: AppFeatureFromApi[],
       nextAssistEnabled: boolean | undefined,
+      nextOfficeEnabled: boolean | undefined,
       nextTasksEnabled: boolean | undefined,
       nextTrendEnabled: boolean | undefined,
       nextPlanFeatures: PlanFeatures | null,
@@ -153,6 +163,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
             disabledApps: nextDisabled,
             registry: nextRegistry,
             grabdocsAssistEnabled: nextAssistEnabled,
+            grabdocsOfficeAssistantEnabled: nextOfficeEnabled,
             tasksEnabled: nextTasksEnabled,
             trendAnalysisEnabled: nextTrendEnabled,
             planFeatures: nextPlanFeatures,
@@ -180,12 +191,16 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
           ? registryRef.current
           : FALLBACK_REGISTRY;
       const hasAssistFlag = typeof payload.grabdocsAssistEnabled === 'boolean';
+      const hasOfficeFlag = typeof payload.grabdocsOfficeAssistantEnabled === 'boolean';
       const hasTasksFlag = typeof payload.tasksEnabled === 'boolean';
       const hasTrendFlag = typeof payload.trendAnalysisEnabled === 'boolean';
       const nextPlanFeatures = normalizePlanFeatures(payload.planFeatures);
       const nextAssist = hasAssistFlag
         ? Boolean(payload.grabdocsAssistEnabled)
         : prevAssistEnabled ?? assistEnabledRef.current;
+      const nextOffice = hasOfficeFlag
+        ? Boolean(payload.grabdocsOfficeAssistantEnabled)
+        : officeEnabledRef.current;
       const nextTasks = hasTasksFlag
         ? Boolean(payload.tasksEnabled)
         : prevTasksEnabled ?? tasksEnabledRef.current;
@@ -199,6 +214,10 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       if (hasAssistFlag) {
         setGrabdocsAssistEnabled(nextAssist);
         assistEnabledRef.current = nextAssist;
+      }
+      if (hasOfficeFlag) {
+        setGrabdocsOfficeAssistantEnabled(nextOffice);
+        officeEnabledRef.current = nextOffice;
       }
       if (hasTasksFlag) {
         setTasksEnabled(nextTasks);
@@ -218,6 +237,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
         nextDisabled,
         nextRegistry,
         nextAssist,
+        nextOffice,
         nextTasks,
         nextTrend,
         storedPlan,
@@ -263,6 +283,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       setDisabledApps({});
       setRegistry(FALLBACK_REGISTRY);
       setGrabdocsAssistEnabled(undefined);
+      setGrabdocsOfficeAssistantEnabled(undefined);
       setTasksEnabled(undefined);
       setTrendAnalysisEnabled(undefined);
       setPlanFeatures(null);
@@ -292,6 +313,7 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
       setDisabledApps({});
       setRegistry(FALLBACK_REGISTRY);
       setGrabdocsAssistEnabled(undefined);
+      setGrabdocsOfficeAssistantEnabled(undefined);
       setTasksEnabled(undefined);
       setTrendAnalysisEnabled(undefined);
       setPlanFeatures(null);
@@ -316,6 +338,10 @@ export function VisibleAppsProvider({ children }: { children: ReactNode }) {
             if (typeof cached.grabdocsAssistEnabled === 'boolean') {
               cachedAssist = cached.grabdocsAssistEnabled;
               setGrabdocsAssistEnabled(cachedAssist);
+            }
+            if (typeof cached.grabdocsOfficeAssistantEnabled === 'boolean') {
+              setGrabdocsOfficeAssistantEnabled(cached.grabdocsOfficeAssistantEnabled);
+              officeEnabledRef.current = cached.grabdocsOfficeAssistantEnabled;
             }
             if (typeof cached.tasksEnabled === 'boolean') {
               cachedTasks = cached.tasksEnabled;

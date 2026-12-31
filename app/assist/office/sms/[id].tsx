@@ -59,7 +59,7 @@ function OfficeSmsThreadScreen() {
 
 export default function OfficeSmsThreadRoute() {
   return (
-    <PlanFeatureGate feature="feature_assist" title="SMS">
+    <PlanFeatureGate feature="feature_office_assistant" title="SMS">
       <OfficeSmsThreadScreen />
     </PlanFeatureGate>
   );

@@ -12,6 +12,7 @@ import {
 } from '../utils/userPreferences';
 import { assertUploadAllowedForCurrentNetwork } from '../utils/wifiOnlyUpload';
 import { isLimitErrorResponse } from '../utils/limitErrorUtils';
+import { toSecureChatApiError } from '../utils/secureChatActions';
 import { createSmoothProgressEmitter } from './uploadProgressSmooth';
 import {
     isAppBackgrounded,
@@ -187,6 +188,10 @@ const MOBILE_ENDPOINTS = {
   USER_CHAT_READ: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/read`,
   USER_CHAT_MESSAGE_RECEIPTS: (chatId: number, messageId: number) =>
     `/api/v1/web/user-chat/chats/${chatId}/messages/${messageId}/receipts`,
+  USER_CHAT_MESSAGE: (chatId: number, messageId: number) =>
+    `/api/v1/web/user-chat/chats/${chatId}/messages/${messageId}`,
+  USER_CHAT_FORWARD: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/forward`,
+  USER_CHAT_FORWARD_TARGETS: (chatId: number) => `/api/v1/web/user-chat/chats/${chatId}/forward-targets`,
   USER_CHAT_START: '/api/v1/web/user-chat/start-chat',
   USER_CHAT_SEARCH_USERS: '/api/v1/web/user-chat/search-users',
   USER_CHAT_INVITE: '/api/v1/mobile/user-chat/invite',
@@ -806,6 +811,7 @@ class ApiService {
       appFeatures?: any[];
       apps?: any[];
       grabdocsAssistEnabled?: boolean;
+      grabdocsOfficeAssistantEnabled?: boolean;
       tasksEnabled?: boolean;
       trendAnalysisEnabled?: boolean;
       planFeatures?: Record<string, boolean | number>;
@@ -1811,7 +1817,7 @@ class ApiService {
                 typeof phase === 'string' ? phase : 'processing',
               );
 
-              if (statusStr === 'error') {
+              if (statusStr === 'error' || statusStr === 'failed') {
                 await finish(
                   'reject',
                   new Error(message || 'Upload processing failed'),
@@ -5252,11 +5258,27 @@ class ApiService {
   /**
    * Get messages for a specific chat - Mobile-specific endpoint
    */
-  async getChatMessages(chatId: number): Promise<ApiResponse> {
+  async getChatMessages(
+    chatId: number,
+    options?: { beforeId?: number; messageId?: number; limit?: number; quiet?: boolean },
+  ): Promise<ApiResponse> {
     try {
-      const response = await this.client.get(MOBILE_ENDPOINTS.USER_CHAT_MESSAGES(chatId));
+      const params: Record<string, number> = {};
+      if (options?.beforeId) params.before_id = options.beforeId;
+      if (options?.messageId) params.message_id = options.messageId;
+      if (options?.limit) params.limit = options.limit;
+      const response = await this.client.get(
+        MOBILE_ENDPOINTS.USER_CHAT_MESSAGES(chatId),
+        Object.keys(params).length ? { params } : undefined,
+      );
       return response.data;
     } catch (error: any) {
+      if (options?.quiet) {
+        throw toSecureChatApiError(
+          error,
+          error.response?.data?.error || error.message || 'Failed to fetch chat messages',
+        );
+      }
       console.error('Get chat messages error:', error);
       console.error('Error details:', {
         status: error.response?.status,
@@ -5280,7 +5302,50 @@ class ApiService {
         errorMessage = error.message;
       }
       
-      throw new Error(errorMessage);
+      throw toSecureChatApiError(error, errorMessage);
+    }
+  }
+
+  /** Delete one of the viewer's own messages for everyone. */
+  async deleteChatMessage(chatId: number, messageId: number): Promise<ApiResponse> {
+    try {
+      const response = await this.client.delete(MOBILE_ENDPOINTS.USER_CHAT_MESSAGE(chatId, messageId));
+      return response.data;
+    } catch (error: any) {
+      throw toSecureChatApiError(
+        error,
+        error.response?.data?.error || error.message || "Couldn't delete this message.",
+      );
+    }
+  }
+
+  /** Chats that messages from `chatId` can be forwarded to. */
+  async getChatForwardTargets(chatId: number, query: string = ''): Promise<ApiResponse> {
+    try {
+      const response = await this.client.get(MOBILE_ENDPOINTS.USER_CHAT_FORWARD_TARGETS(chatId), {
+        params: { q: query },
+      });
+      return response.data;
+    } catch (error: any) {
+      throw toSecureChatApiError(
+        error,
+        error.response?.data?.error || error.message || "Couldn't load chats.",
+      );
+    }
+  }
+
+  async forwardChatMessages(
+    chatId: number,
+    body: { message_ids: number[]; target_chat_ids: number[]; request_id: string },
+  ): Promise<ApiResponse> {
+    try {
+      const response = await this.client.post(MOBILE_ENDPOINTS.USER_CHAT_FORWARD(chatId), body);
+      return response.data;
+    } catch (error: any) {
+      throw toSecureChatApiError(
+        error,
+        error.response?.data?.error || error.message || "Couldn't forward your messages.",
+      );
     }
   }
 
@@ -5395,7 +5460,12 @@ class ApiService {
   /**
    * Send a message to a chat - Mobile-specific endpoint
    */
-  async sendChatMessageToChat(message: string, chatId: number, metadata?: any): Promise<ApiResponse> {
+  async sendChatMessageToChat(
+    message: string,
+    chatId: number,
+    metadata?: any,
+    replyToMessageId?: number | null,
+  ): Promise<ApiResponse> {
     try {
       const payload: any = {
         content: message,
@@ -5405,10 +5475,16 @@ class ApiService {
       if (metadata) {
         payload.metadata = metadata;
       }
+      if (replyToMessageId) {
+        payload.reply_to_message_id = replyToMessageId;
+      }
       
       const response = await this.client.post(MOBILE_ENDPOINTS.USER_CHAT_SEND(chatId), payload);
       return response.data;
     } catch (error: any) {
+      if (error.response?.data?.error_code === 'REPLY_TARGET_UNAVAILABLE') {
+        throw toSecureChatApiError(error, error.response.data.error || 'Reply target unavailable');
+      }
       console.error('Send chat message error:', error);
       console.error('Error details:', {
         status: error.response?.status,
@@ -5435,7 +5511,7 @@ class ApiService {
         errorMessage = error.message;
       }
       
-      throw new Error(errorMessage);
+      throw toSecureChatApiError(error, errorMessage);
     }
   }
 
@@ -5453,7 +5529,7 @@ class ApiService {
     } catch (error: any) {
       console.error('Start chat error:', error);
       const errorMessage = error.response?.data?.error || error.response?.data?.message || 'Failed to start chat';
-      throw new Error(errorMessage);
+      throw toSecureChatApiError(error, errorMessage);
     }
   }
 

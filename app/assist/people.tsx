@@ -15,6 +15,7 @@ import {
   useScreenPalette,
 } from '../../components/ui/screenKit';
 import { listAssistPeople } from '../../services/assistApi';
+import { PlanFeatureGate } from '../../components/PlanUpgradeNotice';
 
 type Person = { user_id: number; email?: string | null; username?: string | null; role?: string | null };
 type SharedAccount = { owner_user_id: number; workspace_id: number; owner_email?: string | null; role?: string | null };
@@ -25,7 +26,7 @@ function roleLabel(role?: string | null): string | null {
   return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : null;
 }
 
-export default function AssistPeopleScreen() {
+function AssistPeopleScreen() {
   const router = useRouter();
   const palette = useScreenPalette();
   const insets = useSafeAreaInsets();
@@ -142,5 +143,13 @@ export default function AssistPeopleScreen() {
         ) : <ActivityIndicator style={kitStyles.loading} color={palette.accent} />}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+export default function AssistPeopleGate() {
+  return (
+    <PlanFeatureGate feature="feature_assist" title="People">
+      <AssistPeopleScreen />
+    </PlanFeatureGate>
   );
 }

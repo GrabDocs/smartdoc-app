@@ -102,16 +102,24 @@ export default function MessageReceiptsSheet({
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getMessageReceipts(chatId, messageId);
+      const data = (await api.getMessageReceipts(chatId, messageId)) as {
+        success?: boolean;
+        error?: string;
+        message_id?: number;
+        chat_id?: number;
+        receipt_status?: MessageReceiptsPayload['receipt_status'];
+        receipt_counts?: MessageReceiptsPayload['receipt_counts'];
+        recipients?: MessageReceiptRecipient[];
+      };
       if (!data?.success) {
         setError(data?.error || 'Could not load message info');
         setPayload(null);
         return;
       }
       setPayload({
-        message_id: data.message_id,
-        chat_id: data.chat_id,
-        receipt_status: data.receipt_status,
+        message_id: data.message_id ?? messageId,
+        chat_id: data.chat_id ?? chatId,
+        receipt_status: data.receipt_status || 'sent',
         receipt_counts: data.receipt_counts || { read: 0, delivered: 0, total: 0 },
         recipients: Array.isArray(data.recipients) ? data.recipients : [],
       });

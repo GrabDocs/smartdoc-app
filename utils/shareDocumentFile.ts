@@ -31,6 +31,7 @@ function mimeTypeFromExtension(extension: string): string {
     json: 'application/json',
     md: 'text/markdown',
     csv: 'text/csv',
+    rtf: 'application/rtf',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
     png: 'image/png',
@@ -97,7 +98,9 @@ function inferMimeFromMagic(bytes: Uint8Array | null): string | null {
   return null;
 }
 
-const OFFICE_ZIP_EXT = new Set(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp']);
+const OFFICE_ZIP_EXT = new Set(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'docm', 'xlsm', 'pptm', 'zip']);
+/** Files whose real content can start with '<'. */
+const MARKUP_EXT = new Set(['html', 'htm', 'svg', 'xml']);
 
 /** Notes are stored without an extension; Fill/Share used to default them to .pdf. */
 function extensionFromMagic(extension: string, magic: Uint8Array | null): string {
@@ -138,9 +141,10 @@ export function shareOptionsForFileKind(fileKind?: string | null): { fallbackExt
 function looksLikeErrorPayload(bytes: Uint8Array | null, extension?: string): boolean {
   if (!bytes || bytes.length < 1) return true;
   const first = bytes[0];
-  if (first === 0x3c) return true; // HTML error/login page
+  if (first === 0x3c) return !MARKUP_EXT.has((extension || '').toLowerCase()); // HTML error/login page
   if (first !== 0x7b) return false;
   const head = String.fromCharCode(...Array.from(bytes));
+  if (head.startsWith('{\\rtf')) return false; // Rich Text documents start with a brace
   if (/"error"\s*:/i.test(head) || /"success"\s*:\s*false/i.test(head)) return true;
   const ext = (extension || '').toLowerCase();
   // Meeting recaps and other text assets are valid JSON — do not treat `{` as failure.

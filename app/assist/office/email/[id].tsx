@@ -58,7 +58,7 @@ function OfficeEmailThreadScreen() {
 
 export default function OfficeEmailThreadRoute() {
   return (
-    <PlanFeatureGate feature="feature_assist" title="Email">
+    <PlanFeatureGate feature="feature_office_assistant" title="Email">
       <OfficeEmailThreadScreen />
     </PlanFeatureGate>
   );

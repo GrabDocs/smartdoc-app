@@ -3,6 +3,7 @@ import 'react-native-url-polyfill/auto';
 
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   CHATGD_SHEET_OPEN_OWNER,
@@ -12,6 +13,19 @@ import {
   setOpenSecureChatId,
 } from '../../utils/openSecureChat';
 import { ackOpenSecureChat, ackSecureChatThrough, nextSecureChatUnreadCount } from '../../utils/secureChatReceipts';
+import {
+  applySecureChatReceipts,
+  isSecureChatType,
+  keepRecentlySentSecureMessages,
+  normalizeSecureChatReceipt,
+  restoreFailedSecureDraft,
+  secureChatPreview,
+  secureChatSeenByLabel,
+  secureChatStatusLabel,
+  upsertSentSecureMessage,
+  type SecureChatReceiptCounts,
+  type SecureChatReceiptStatus,
+} from '../../utils/secureChatSend';
 import { useChatGDSheetHostParams, useChatGDSheetOptional } from '../../contexts/ChatGDSheetContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -56,6 +70,33 @@ import ExtraAiCreditsBanner from '../../components/ExtraAiCreditsBanner';
 import InAppWebViewModal, { shouldUseExternalLinking } from '../../components/InAppWebViewModal';
 import MinimizableBottomSheet from '../../components/MinimizableBottomSheet';
 import GeneralFileViewerModal from '../../components/GeneralFileViewerModal';
+import ChatLinkedText from '../../components/ChatLinkedText';
+import ChatReceiptTicks from '../../components/ChatReceiptTicks';
+import ActionMenuModal, { type ActionMenuItem } from '../../components/ActionMenuModal';
+import { ACCEPTED_DOCUMENT_MIME_TYPES } from '../../components/signatures/DocumentSourcePicker';
+import { validateFileAgainstUploadSettings } from '../../utils/userPreferences';
+import { GrabDocsAttachPicker } from '../email-sync/_components/GrabDocsAttachPicker';
+import ForwardPickerSheet from '../../components/chat/ForwardPickerSheet';
+import MessageQuote, { ForwardedLabel } from '../../components/chat/MessageQuote';
+import MessageSelectionBar from '../../components/chat/MessageSelectionBar';
+import ReplyComposerBar from '../../components/chat/ReplyComposerBar';
+import SwipeableMessageRow, { MessageListGestureRoot, OlderMessagesHeader } from '../../components/chat/SwipeableMessageRow';
+import { useSecureMessageActions, type SecureMessageActions } from '../../hooks/useSecureMessageActions';
+import { useVisibleApps } from '../../contexts/VisibleAppsContext';
+import { createTaskHref } from '../../utils/createTaskHref';
+import {
+  chatSupportsMessageActions,
+  mergeSecureMessage,
+  parseSecureMessage,
+  previewPatch,
+  removeDeletedMessage,
+  sourceChatExclusions,
+  taskTitleFromMessage,
+  type ForwardedChat,
+  type SecureMessageActionFields,
+} from '../../utils/secureChatActions';
+import MessageReceiptsSheet from '../../components/chat/MessageReceiptsSheet';
+import { chatLinkColor } from '../../utils/chatMessageLinks';
 import SermonViewerModal from '../../components/SermonViewerModal';
 import { API_BASE_URL, STORAGE_KEYS } from '../../constants/Config';
 import { persistentBottomNavInset } from '../../utils/persistentBottomNavInset';
@@ -252,6 +293,8 @@ interface Chat {
   type: 'ai_assistant' | 'user_direct' | 'workspace' | 'document_focused' | 'bookmark_focused';
   /** Backend source: 'llm' = ChatHistory, 'user' = UserChat. Used for favorite API (unified ID). */
   source?: 'llm' | 'user';
+  /** Server chat type for secure chats; `type` folds meeting chats into 'workspace'. */
+  raw_type?: string;
   participants: ChatParticipant[];
   last_message: string;
   updated_at: string;
@@ -266,7 +309,7 @@ interface Chat {
   bookmark_context?: Bookmark;
 }
 
-interface ChatMessage {
+interface ChatMessage extends SecureMessageActionFields {
   id: number;
   content: string;
   sender: ChatParticipant | null;
@@ -274,6 +317,11 @@ interface ChatMessage {
   created_at: string;
   /** Sender user id (for user/workspace chats). Used at render to determine left/right so alignment is correct even before profile loads. */
   sender_id?: number | null;
+  /** Secure chats: delivery state of the current user's own message. */
+  receipt_status?: SecureChatReceiptStatus | null;
+  receipt_counts?: SecureChatReceiptCounts | null;
+  /** Secure chats: shown while the send request is in flight. Never stored in `messages`. */
+  is_sending?: boolean;
   /** When true, message is preview/streaming placeholder - show in grey to indicate not final */
   is_preview?: boolean;
   /** Sources/citations used for this response (assistant messages) */
@@ -299,9 +347,20 @@ interface ChatMessage {
     name: string;
     type: string;
   };
+  attachments?: Array<{ file_id: number; name: string; mimeType?: string }>;
   /** Document-chat preview pipeline: show status row + dots (parity with web SSE). */
   refining_answer_pending?: boolean;
   main_search_pending?: boolean;
+}
+
+interface StagedAttachment {
+  id: string;
+  name: string;
+  mimeType?: string;
+  file_id?: number;
+  uri?: string;
+  status: 'uploading' | 'ready' | 'failed';
+  error?: string;
 }
 
 /** 1→2→3 visible dots (~400ms); uses Views so Android always draws (period+fontWeight can vanish). */
@@ -427,6 +486,25 @@ function chatHasLocalActivity(chat: Chat): boolean {
 }
 
 /** Map user-chat API row → list Chat; never invent "now" — that breaks sort vs ChatGD history. */
+function mapSecureMessage(
+  raw: any,
+  chatId: number,
+  currentUserId: string | number | null | undefined,
+  extra: Partial<Parameters<typeof parseSecureMessage>[1]> = {},
+): ChatMessage {
+  const parsed = parseSecureMessage(raw, { chatId, currentUserId, ...extra });
+  const first = raw?.metadata?.attachments?.[0];
+  return {
+    ...parsed,
+    attachments: parsed.attachments.length ? parsed.attachments : undefined,
+    document_context: first ? {
+      id: first.file_id,
+      name: first.name,
+      type: first.mimeType || 'other'
+    } : undefined,
+  };
+}
+
 function mapUserChatListRow(chat: any): Chat {
   const activityAt = chat.last_message_at || chat.created_at || '';
   return {
@@ -435,7 +513,8 @@ function mapUserChatListRow(chat: any): Chat {
     type: chat.type === 'direct' ? 'user_direct' as const : 'workspace' as const,
     source: 'user' as const,
     participants: chat.participants || [],
-    last_message: chat.latest_message?.content || 'No messages yet',
+    raw_type: chat.type || undefined,
+    last_message: secureChatPreview(chat.latest_message) || 'No messages yet',
     updated_at: activityAt,
     created_at: chat.created_at || activityAt,
     unread_count: chat.unread_count || 0,
@@ -650,6 +729,15 @@ export default function ChatsScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const secureMessagesRef = useRef<ChatMessage[]>([]);
   secureMessagesRef.current = messages;
+  const secureActionsRef = useRef<SecureMessageActions<ChatMessage> | null>(null);
+  const { isHomeAppVisible } = useVisibleApps();
+  const [screenFocused, setScreenFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      return () => setScreenFocused(false);
+    }, [])
+  );
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -711,8 +799,15 @@ export default function ChatsScreen() {
   };
 
 
+  // Secure sends keep their own state: `sendingMessage` drives the AI stop button.
+  const [pendingSecureSends, setPendingSecureSends] = useState<Record<number, ChatMessage>>({});
+  const pendingSecureChatIdsRef = useRef<Set<number>>(new Set());
+  const confirmedSecureSendsRef = useRef<{ chatId: number; at: number; message: ChatMessage }[]>([]);
+  const isSecureChatOpen = isSecureChatType(selectedChat?.type);
+  const pendingSecureSend = isSecureChatOpen && selectedChat ? pendingSecureSends[Number(selectedChat.id)] : undefined;
+  const sendingSecureMessage = !!pendingSecureSend;
   // True when the chat has no messages yet — used to center the input (ChatGPT-style empty state)
-  const isEmptyChat = messages.length === 0 && !messagesLoading && !sendingMessage;
+  const isEmptyChat = messages.length === 0 && !messagesLoading && !sendingMessage && !sendingSecureMessage;
   const [userProfile, setUserProfile] = useState<any>(null); // User profile for determining is_own_message
   const userProfileRef = useRef<any>(null); // Ref to always have latest userProfile in WebSocket handlers
   // Current user id: auth is available immediately; profile may load later. Used so sent messages always show on the right.
@@ -771,6 +866,11 @@ export default function ChatsScreen() {
     pdfUri?: string | null;
     expandNonce: number;
   }>({ visible: false, fileId: 0, expandNonce: 0 });
+  const [receiptSheet, setReceiptSheet] = useState<{ chatId: number; messageId: number } | null>(null);
+  const [receiptSheetRefreshToken, setReceiptSheetRefreshToken] = useState(0);
+  const [attachedFiles, setAttachedFiles] = useState<StagedAttachment[]>([]);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showGrabDocsPicker, setShowGrabDocsPicker] = useState(false);
 
   const openDocumentViewer = useCallback(
     async (
@@ -828,6 +928,7 @@ export default function ChatsScreen() {
   const currentChatIdRef = useRef<number | null>(null); // Track current chat ID to handle chat_history_id updates
   const loadedChatIdRef = useRef<number | null>(null); // Track which chat's messages are currently loaded to prevent unnecessary reloads
   const selectedChatRef = useRef<Chat | null>(null); // Track selectedChat to preserve it across reloads
+  const forwardedOpenChatIdRef = useRef<number | null>(null);
   /** Per-chat message cache: chatId → { messages, timestamp }. Cleared when a new message is sent. */
   const messageCacheRef = useRef<Map<number, { messages: ChatMessage[]; timestamp: number }>>(new Map());
 
@@ -1747,7 +1848,7 @@ export default function ChatsScreen() {
               Number(chat.id) === Number(incomingChatId) && (chat.type === 'user_direct' || chat.type === 'workspace')
                 ? {
                     ...chat,
-                    last_message: String(data?.message?.content || '').substring(0, 50),
+                    last_message: secureChatPreview(data?.message).substring(0, 50),
                     updated_at: data?.message?.created_at || new Date().toISOString(),
                     last_message_sender_id: incomingSenderId ?? chat.last_message_sender_id,
                     unread_count: nextSecureChatUnreadCount(chat.unread_count, {
@@ -1784,7 +1885,7 @@ export default function ChatsScreen() {
               // Get current userProfile from ref to ensure we have the latest value (not closure-stale)
               // Handle both formats: { id: ... } or { data: { id: ... } }
               const currentUserProfile = userProfileRef.current;
-              const userId = currentUserProfile?.data?.id || currentUserProfile?.id;
+              const userId = currentUserIdRef.current ?? (currentUserProfile?.data?.id || currentUserProfile?.id);
               const senderId = data.message.sender_id;
               const messageId = data.message.id;
               
@@ -1793,6 +1894,27 @@ export default function ChatsScreen() {
                 (senderId === userId || 
                  String(senderId) === String(userId)));
               
+              const actions = secureActionsRef.current;
+              const liveChatId = Number(data.chat_id);
+              if (actions && messageId && chatSupportsMessageActions(currentChat) && actions.capabilities.supported) {
+                if (actions.isDeleted(liveChatId, Number(messageId))) return currentChat;
+                const liveMsg = mapSecureMessage(data.message, liveChatId, userId, { fromSocket: true });
+                actions.handleLiveMessage(liveChatId, liveMsg);
+                // Our own in-flight send is shown optimistically and confirmed by its response.
+                if (liveMsg.is_own_message && pendingSecureChatIdsRef.current.has(liveChatId)) return currentChat;
+                setMessages(prev => {
+                  if (recentlySentMessageIdsRef.current.has(messageId)) return prev;
+                  if (prev.some(msg => Number(msg.id) === Number(messageId))) return prev;
+                  return [...prev, liveMsg];
+                });
+                setChats(prevChats => prevChats.map(chat =>
+                  Number(chat.id) === liveChatId && isSecureChatType(chat.type) && chat.source !== 'llm'
+                    ? { ...chat, last_message_receipt_status: liveMsg.is_own_message ? liveMsg.receipt_status ?? 'sent' : null }
+                    : chat,
+                ));
+                return currentChat;
+              }
+
               // Check for duplicates BEFORE processing - use setMessages to access current messages
               setMessages(prev => {
                 // First check: Is this a recently sent message ID?
@@ -1810,6 +1932,8 @@ export default function ChatsScreen() {
                 // Third check: content + timestamp - catches optimistic updates
                 // Use larger time window (30 seconds) to account for timezone differences (EST vs UTC)
                 const duplicateByContent = prev.find(msg => {
+                  // A reply that repeats our text is a real message from someone else.
+                  if (userId && senderId && String(senderId) !== String(userId)) return false;
                   if (msg.content !== data.message.content) {
                     return false;
                   }
@@ -1845,11 +1969,8 @@ export default function ChatsScreen() {
                 
                 // This is a new received message - add it
                 const newMsg: ChatMessage = {
-                  id: messageId,
-                  content: data.message.content,
-                  sender: data.message.sender,
+                  ...mapSecureMessage(data.message, liveChatId, userId, { fromSocket: true }),
                   is_own_message: false, // This is a received message, not our own
-                  created_at: data.message.created_at,
                 };
                 
                 // Update chat list when adding new message
@@ -1858,7 +1979,7 @@ export default function ChatsScreen() {
                     chat.id === data.chat_id
                       ? {
                           ...chat,
-                          last_message: data.message.content.substring(0, 50),
+                          last_message: secureChatPreview(data.message).substring(0, 50),
                           updated_at: data.message.created_at || new Date().toISOString(),
                           last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? chat.last_message_sender_id,
                           last_message_receipt_status:
@@ -1898,6 +2019,10 @@ export default function ChatsScreen() {
         });
       });
 
+      socket.on('chat_message_deleted', (data: any) => {
+        secureActionsRef.current?.handleDeletedEvent(data);
+      });
+
       // Listen for typing indicators
       socket.on('chat_receipts_updated', (data: any) => {
         const chatId =
@@ -1908,6 +2033,7 @@ export default function ChatsScreen() {
             : data?.actor_user_id;
         if (chatId == null) return;
         if (currentUserIdRef.current != null && actorId === currentUserIdRef.current) return;
+        secureActionsRef.current?.refreshCanDelete(chatId, 'receipts');
         void (async () => {
           try {
             const response = await api.getChatMessages(chatId);
@@ -1917,6 +2043,11 @@ export default function ChatsScreen() {
             if (!latest) return;
             const ownId = currentUserIdRef.current;
             const latestSender = latest.sender_id ?? latest.sender?.id;
+            const openChat = selectedChatRef.current;
+            if (openChat && isSecureChatType(openChat.type) && Number(openChat.id) === Number(chatId)) {
+              setMessages((prev) => applySecureChatReceipts(prev, freshMessages));
+              setReceiptSheetRefreshToken((t) => t + 1);
+            }
             setChats((prev) =>
               prev.map((chat) =>
                 chat.id === Number(chatId)
@@ -2633,7 +2764,7 @@ export default function ChatsScreen() {
   const flatMessageData = useMemo(() => {
     type FlatItem = { type: 'header'; title: string } | { type: 'message'; message: ChatMessage; globalIndex: number };
     const flat: FlatItem[] = [];
-    const list = messages || [];
+    const list = pendingSecureSend ? [...(messages || []), pendingSecureSend] : messages || [];
     if (list.length === 0) return flat;
     const byLabel = new Map<string, ChatMessage[]>();
     for (const msg of list) {
@@ -2670,18 +2801,26 @@ export default function ChatsScreen() {
       }
     }
     return flat;
-  }, [messages]);
+  }, [messages, pendingSecureSend]);
 
   // Scroll to last message whenever flatMessageData changes (new messages loaded or added)
+  const flatMessageDataRef = useRef(flatMessageData);
+  flatMessageDataRef.current = flatMessageData;
+
   useEffect(() => {
     if (flatMessageData.length === 0) return;
+    // Secure chats stay put while the reader is scrolled up.
+    if (secureActionsRef.current && !secureActionsRef.current.shouldAutoScroll()) return;
     scrollToLastMessage(false); // non-animated on initial load so it snaps instantly
   }, [flatMessageData]);
 
   // When keyboard opens, scroll so last message stays visible above the keyboard
   useEffect(() => {
     if (keyboardTop == null) return;
-    const t = setTimeout(() => scrollToLastMessage(false), 150);
+    const t = setTimeout(() => {
+      if (secureActionsRef.current && !secureActionsRef.current.shouldAutoScroll()) return;
+      scrollToLastMessage(false);
+    }, 150);
     return () => clearTimeout(t);
   }, [keyboardTop]);
 
@@ -4062,6 +4201,9 @@ export default function ChatsScreen() {
         ? selectedChatRef.current
         : null;
       let effectiveChat = chat || selectedForId;
+      // A chat opened after forwarding wins over an AI chat that shares its id.
+      const preferSecureChat = !!selectedForId && forwardedOpenChatIdRef.current === Number(chatId) && chatSupportsMessageActions(selectedForId);
+      if (preferSecureChat) effectiveChat = selectedForId;
 
       // Plain ai_assistant placeholder (id=-2, no bookmark/document context): show empty chat immediately
       // Same treatment as id=-1; avoids a useless backend call that would briefly set messagesLoading=true
@@ -4143,7 +4285,7 @@ export default function ChatsScreen() {
       
       // Determine if this is an AI chat based on type or store presence
       // CRITICAL: Use effectiveChat (chat from list OR selectedChatRef) so user/workspace chats loaded via context still load messages
-      const isAIChat = chatExistsInStore || 
+      const isAIChat = !preferSecureChat && chatExistsInStore || 
                        (effectiveChat && (effectiveChat.type === 'ai_assistant' || effectiveChat.type === 'document_focused' || effectiveChat.type === 'bookmark_focused')) ||
                        (!effectiveChat); // If no chat found, assume AI chat (safer default)
       
@@ -4152,31 +4294,35 @@ export default function ChatsScreen() {
       if (!isAIChat && effectiveChat && (effectiveChat.type === 'user_direct' || effectiveChat.type === 'workspace')) {
           // Load user chat messages using web endpoint (same as web chat.tsx)
           try {
+            const loadStartedAt = Date.now();
             const response = await api.getChatMessages(chatIdForApi);
             if (response.success && (response as any).messages) {
               // Web chat.tsx returns: { success: true, messages: ChatMessage[] }
               // Use auth user id first (available immediately); fallback to profile so sent messages are always on the right on first open
               const userId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
-              const convertedMessages: ChatMessage[] = (response as any).messages.map((msg: any) => {
-                const senderId = msg.sender_id != null ? msg.sender_id : null;
-                const isOwn = !!(userId != null && senderId != null && (senderId === userId || String(senderId) === String(userId)));
-                return {
-                  id: msg.id,
-                  content: msg.content || '',
-                  sender: msg.sender || null,
-                  is_own_message: isOwn,
-                  sender_id: senderId,
-                  created_at: msg.created_at || new Date().toISOString(),
-                  document_context: msg.metadata?.attachments?.[0] ? {
-                    id: msg.metadata.attachments[0].file_id,
-                    name: msg.metadata.attachments[0].name,
-                    type: msg.metadata.attachments[0].mimeType || 'other'
-                  } : undefined
-                };
-              });
+              const convertedMessages: ChatMessage[] = (response as any).messages.map((msg: any) =>
+                mapSecureMessage(msg, chatIdForApi, userId)
+              );
               
               // Deduplicate messages before setting to prevent duplicate key errors
-              const deduplicatedMessages = deduplicateMessages(convertedMessages);
+              const loadedSecureMessages = keepRecentlySentSecureMessages(
+                deduplicateMessages(convertedMessages),
+                confirmedSecureSendsRef.current
+                  .filter((sent) => sent.chatId === Number(chatIdForApi) && sent.at >= loadStartedAt)
+                  .map((sent) => sent.message),
+              );
+              const keepsShownRows = messages.length > 0 && (
+                Date.now() - lastMessageSentTimeRef.current < 3000 ||
+                !(forceReload || (loadedChatIdRef.current !== null && loadedChatIdRef.current !== chatIdForApi))
+              );
+              const deduplicatedMessages = secureActionsRef.current
+                ? secureActionsRef.current.ingestHistory(
+                    Number(chatIdForApi),
+                    response,
+                    loadedSecureMessages,
+                    keepsShownRows ? 'merged' : 'retain',
+                  )
+                : loadedSecureMessages;
               
               // CRITICAL: If streaming is active or recently completed, DON'T merge - let streaming updates handle the UI
               // BUT: If messages are empty, we MUST load them (user navigated back to conversation)
@@ -5652,15 +5798,313 @@ export default function ChatsScreen() {
     };
   }, [selectedChat?.document_context?.id]);
 
+  const uploadPickedFile = useCallback(async (asset: {
+    uri: string;
+    name: string;
+    mimeType?: string | null;
+  }) => {
+    const localId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const name = asset.name || 'file';
+    const mimeType = asset.mimeType || 'application/octet-stream';
+    setAttachedFiles((prev) => [
+      ...prev,
+      { id: localId, name, mimeType, uri: asset.uri, status: 'uploading' },
+    ]);
+    try {
+      const formData = new FormData();
+      formData.append('files', {
+        uri: asset.uri,
+        name,
+        type: mimeType,
+      } as any);
+      formData.append('useAdvancedClassification', 'true');
+      const response = await api.uploadFileWithProgressPolling(formData, undefined, { filename: name });
+      const fileId =
+        (response as any)?.file?.id ??
+        (response as any)?.uploaded_files?.[0]?.id ??
+        (Array.isArray((response as any)?.files) ? (response as any).files[0]?.id : undefined);
+      if (!fileId) throw new Error('Upload finished without a file id');
+      setAttachedFiles((prev) =>
+        prev.map((att) =>
+          att.id === localId
+            ? { ...att, file_id: Number(fileId), status: 'ready', error: undefined }
+            : att
+        )
+      );
+    } catch (error: any) {
+      const limitData = extractLimitErrorData(getErrorResponseData(error));
+      if (limitData) showLimitError(limitData);
+      setAttachedFiles((prev) =>
+        prev.map((att) =>
+          att.id === localId
+            ? {
+                ...att,
+                status: 'failed',
+                error: error?.message || 'Upload failed',
+                file_id: undefined,
+              }
+            : att
+        )
+      );
+    }
+  }, [showLimitError]);
+
+  const pickDeviceFiles = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: true,
+        type: [...ACCEPTED_DOCUMENT_MIME_TYPES],
+      });
+      if (result.canceled || !result.assets?.length) return;
+      for (const asset of result.assets) {
+        const name = asset.name || 'file';
+        try {
+          validateFileAgainstUploadSettings({
+            name,
+            size: asset.size || 0,
+            type: asset.mimeType || undefined,
+          });
+        } catch (validationError: any) {
+          Alert.alert('Attach', validationError?.message || 'File type is not allowed');
+          continue;
+        }
+        await uploadPickedFile({
+          uri: asset.uri,
+          name,
+          mimeType: asset.mimeType,
+        });
+      }
+    } catch (error: any) {
+      Alert.alert('Attach', error?.message || 'Could not pick files');
+    }
+  }, [uploadPickedFile]);
+
+  const addLibraryAttachments = useCallback((picks: { id: number; name: string }[]) => {
+    setAttachedFiles((prev) => {
+      const existing = new Set(prev.map((a) => a.file_id).filter(Boolean) as number[]);
+      const next = [...prev];
+      for (const pick of picks) {
+        if (existing.has(pick.id)) continue;
+        existing.add(pick.id);
+        next.push({
+          id: `lib-${pick.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          file_id: pick.id,
+          name: pick.name,
+          mimeType: 'application/octet-stream',
+          status: 'ready',
+        });
+      }
+      return next;
+    });
+    setShowGrabDocsPicker(false);
+  }, []);
+
+  const attachMenuItems: ActionMenuItem[] = useMemo(
+    () => [
+      {
+        id: 'device',
+        label: 'From this device',
+        icon: 'phone-portrait-outline',
+        onPress: async () => {
+          setShowAttachMenu(false);
+          await pickDeviceFiles();
+        },
+      },
+      {
+        id: 'gd',
+        label: 'From GrabDocs',
+        icon: 'folder-outline',
+        onPress: () => {
+          setShowAttachMenu(false);
+          setShowGrabDocsPicker(true);
+        },
+      },
+    ],
+    [pickDeviceFiles]
+  );
+
+  const attachmentsBlockingSend = attachedFiles.some(
+    (a) => a.status === 'uploading' || a.status === 'failed' || !a.file_id
+  );
+  const canSendSecureMessage =
+    !sendingSecureMessage &&
+    !connectivitySendDisabled &&
+    (!!newMessage.trim() || attachedFiles.length > 0) &&
+    !(attachedFiles.length > 0 && attachmentsBlockingSend);
+
+  /** Send a direct or workspace message. The request settles here, so nothing waits on AI stream events. */
+  const sendSecureMessage = async (chat: Chat, messageText: string) => {
+    const chatId = Number(chat.id);
+    if (pendingSecureChatIdsRef.current.has(chatId)) return;
+
+    const stagedSnapshot = [...attachedFiles];
+    if (
+      stagedSnapshot.length > 0 &&
+      stagedSnapshot.some((a) => a.status !== 'ready' || !a.file_id)
+    ) {
+      Alert.alert('Attachments', 'Wait for uploads to finish, or remove failed ones before sending.');
+      return;
+    }
+    pendingSecureChatIdsRef.current.add(chatId);
+
+    const isStillOpen = () => {
+      const open = selectedChatRef.current;
+      return !!open && isSecureChatType(open.type) && Number(open.id) === chatId;
+    };
+    const rawUserId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
+    const userId = rawUserId != null && Number.isFinite(Number(rawUserId)) ? Number(rawUserId) : undefined;
+    const attachmentMetadata =
+      stagedSnapshot.length > 0
+        ? {
+            attachments: stagedSnapshot.map((att) => ({
+              name: att.name,
+              mimeType: att.mimeType || 'application/octet-stream',
+              file_id: Number(att.file_id),
+            })),
+          }
+        : undefined;
+
+    const replyTo = secureActionsRef.current?.takeReply(chatId) ?? null;
+    secureActionsRef.current?.pinToBottom();
+
+    try {
+      currentChatIdRef.current = chatId;
+      messageCacheRef.current.delete(chatId);
+      newMessageRef.current = '';
+      setNewMessage('');
+      setAttachedFiles([]);
+      setPendingSecureSends((prev) => ({
+        ...prev,
+        [chatId]: {
+          id: generateUniqueMessageId(),
+          content: messageText,
+          sender: null,
+          is_own_message: true,
+          sender_id: userId,
+          created_at: new Date().toISOString(),
+          is_sending: true,
+          reply_to_message_id: replyTo?.id ?? null,
+          reply_to: replyTo,
+          secure_chat_id: chatId,
+          attachments: attachmentMetadata?.attachments,
+        },
+      }));
+
+      if (socketRef.current && userId != null) {
+        socketRef.current.emit('user_typing', { chat_id: chat.id, user_id: userId, is_typing: false });
+      }
+
+      const response: any = await api.sendChatMessageToChat(messageText, chat.id, attachmentMetadata, replyTo?.id);
+      const newMsg = response?.message;
+      if (!response?.success || !newMsg?.id) {
+        throw Object.assign(new Error(response?.error || 'Failed to send message'), { error_code: response?.error_code });
+      }
+
+      const sent = mapSecureMessage(newMsg, chatId, userId, {
+        forceOwn: true,
+        fallbackContent: messageText,
+        fallbackAttachments: attachmentMetadata?.attachments,
+        fallbackReplyTo: replyTo,
+      });
+
+      recentlySentMessageIdsRef.current.add(sent.id);
+      scheduleRecentlySentClear(sent.id);
+      const now = Date.now();
+      confirmedSecureSendsRef.current = [
+        ...confirmedSecureSendsRef.current.filter((entry) => now - entry.at < 120000),
+        { chatId, at: now, message: sent },
+      ];
+      messageCacheRef.current.delete(chatId);
+
+      if (isStillOpen()) {
+        lastMessageSentTimeRef.current = now;
+        secureActionsRef.current?.pinToBottom();
+        setMessages((prev) => {
+          const echoed = prev.find((m) => Number(m.id) === Number(sent.id));
+          return upsertSentSecureMessage(prev, echoed ? mergeSecureMessage(echoed, sent) : sent);
+        });
+        AccessibilityInfo.announceForAccessibility('Message sent');
+      }
+
+      // last_message_sender_id keeps the unread badge hidden for the sender.
+      setChats((prev) => bumpChatActivity(prev, chat.id, {
+        last_message: secureChatPreview(sent).substring(0, 50),
+        updated_at: sent.created_at,
+        last_message_sender_id: sent.sender_id ?? undefined,
+        last_message_receipt_status: sent.receipt_status,
+      }));
+      clearNetworkFailures();
+    } catch (error: any) {
+      const replyError = secureActionsRef.current?.restoreReply(chatId, replyTo, error);
+      if (replyError) {
+        if (isStillOpen() || !selectedChatRef.current) {
+          const draft = restoreFailedSecureDraft(messageText, newMessageRef.current || '');
+          newMessageRef.current = draft;
+          setNewMessage(draft);
+          if (stagedSnapshot.length) setAttachedFiles(stagedSnapshot);
+        }
+        Toast.show({ type: 'error', text1: "Couldn't send message", text2: replyError, visibilityTime: 4000 });
+        return;
+      }
+      console.error('❌ [CHATS] Failed to send secure message:', error);
+      // Never drop a private draft into a different conversation.
+      if (isStillOpen() || !selectedChatRef.current) {
+        const draft = restoreFailedSecureDraft(messageText, newMessageRef.current || '');
+        newMessageRef.current = draft;
+        setNewMessage(draft);
+        if (stagedSnapshot.length) setAttachedFiles(stagedSnapshot);
+      }
+
+      const limitData = extractLimitErrorData(getErrorResponseData(error));
+      if (limitData) {
+        showLimitError(limitData);
+        return;
+      }
+
+      const status = error?.response?.status;
+      const detail = error?.response?.data;
+      const summary = [error?.message, status != null ? `status=${status}` : '', detail ? JSON.stringify(detail).slice(0, 200) : ''].filter(Boolean).join(' | ');
+      errorLogger.logError(new Error(summary), {
+        severity: 'error',
+        screenName: 'Chats',
+        userAction: 'SendMessage',
+        errorType: 'ChatSendFailed',
+        userId: userProfileRef.current?.data?.id ?? userProfileRef.current?.id,
+      });
+      if (isNetworkError(error)) {
+        recordNetworkFailure();
+      }
+      Toast.show({
+        type: 'error',
+        text1: "Couldn't send message",
+        text2: getChatNetworkErrorMessage(error),
+        visibilityTime: 4000,
+      });
+    } finally {
+      pendingSecureChatIdsRef.current.delete(chatId);
+      setPendingSecureSends((prev) => {
+        const next = { ...prev };
+        delete next[chatId];
+        return next;
+      });
+    }
+  };
+
   const sendMessage = async (overrideText?: string) => {
     
     const messageText = (overrideText ?? newMessage).trim();
-    if (!selectedChat || !messageText) {
+    const hasSecureAttachments = isSecureChatType(selectedChat?.type) && attachedFiles.length > 0;
+    if (!selectedChat || (!messageText && !hasSecureAttachments)) {
       if (__DEV__) console.log('⚠️ [CHATS-WEB] Cannot send - missing chat or empty message:', {
         hasSelectedChat: !!selectedChat,
         hasMessage: !!messageText,
         messageLength: messageText.length
       });
+      return;
+    }
+    if (hasSecureAttachments && attachmentsBlockingSend) {
+      Alert.alert('Attachments', 'Wait for uploads to finish, or remove failed ones before sending.');
       return;
     }
 
@@ -5695,6 +6139,11 @@ export default function ChatsScreen() {
 
     const canProceed = await confirmSend();
     if (!canProceed) return;
+
+    if (isSecureChatType(selectedChat.type)) {
+      await sendSecureMessage(selectedChat, messageText);
+      return;
+    }
     
     // Update ref with current chat ID at the start of sending
     currentChatIdRef.current = selectedChat.id !== -1 ? Number(selectedChat.id) : null;
@@ -6049,276 +6498,6 @@ export default function ChatsScreen() {
             }
           });
         }, 600); // Wait a bit longer than the complete handler to ensure selectedChat is updated
-      } else if (selectedChat.type === 'user_direct') {
-        console.log('📤 [CHATS-WEB] ===== SENDING USER DIRECT MESSAGE =====');
-        console.log('📤 [CHATS-WEB] Chat ID:', selectedChat.id);
-        console.log('📤 [CHATS-WEB] Message text:', messageText);
-        // Get user ID from ref to ensure we have latest value
-        const userId = userProfileRef.current?.data?.id || userProfileRef.current?.id;
-        console.log('📤 [CHATS-WEB] User ID:', userId);
-        
-        // Emit typing stopped (validate all required fields)
-        if (socketRef.current && 
-            userId && 
-            selectedChat.id != null) {
-          socketRef.current.emit('user_typing', { 
-            chat_id: selectedChat.id,
-            user_id: userId,
-            is_typing: false
-          });
-        }
-        
-        // Reserve message ID immediately to prevent WebSocket duplicates
-        // We'll use a temporary ID that will be replaced with the real ID from API response
-        const tempMessageId = Date.now(); // Temporary ID to track this send operation
-        console.log('📤 [CHATS-WEB] Calling API to send user direct message...');
-        const response = await api.sendChatMessageToChat(messageText, selectedChat.id);
-        console.log('📤 [CHATS-WEB] API response received:', {
-          success: response.success,
-          hasMessage: !!(response as any).message,
-          messageId: (response as any).message?.id,
-          messageContent: (response as any).message?.content,
-          senderId: (response as any).message?.sender_id
-        });
-        
-        if (response.success && (response as any).message) {
-          // Web chat.tsx returns: { success: true, message: ChatMessage }
-          const newMsg = (response as any).message;
-          console.log('📤 [CHATS-WEB] Message sent successfully, adding to UI');
-          
-          // CRITICAL: Add message ID to recently sent set IMMEDIATELY to prevent WebSocket duplicates
-          // This must happen before setMessages to ensure WebSocket handler sees it
-          recentlySentMessageIdsRef.current.add(newMsg.id);
-          lastMessageSentTimeRef.current = Date.now();
-          
-          // Add message only if it doesn't already exist (prevent duplicates from WebSocket)
-          setMessages(prev => {
-            // FIRST CHECK: Is this message ID in recently sent set?
-            if (recentlySentMessageIdsRef.current.has(newMsg.id)) {
-              // Double-check: verify message isn't already in the list
-              const alreadyExists = prev.find(msg => msg.id === newMsg.id);
-              if (alreadyExists) {
-                console.log('📤 [CHATS-WEB] Duplicate detected - message already in list, skipping:', newMsg.id);
-                return prev;
-              }
-              // If not in list but in ref, it means WebSocket already added it - skip
-              console.log('📤 [CHATS-WEB] Duplicate detected - message ID in recently sent set, skipping:', newMsg.id);
-              return prev;
-            }
-            
-            // SECOND CHECK: Exact ID match in current messages
-            const existingIndex = prev.findIndex(msg => msg.id === newMsg.id);
-            if (existingIndex !== -1) {
-              console.log('📤 [CHATS-WEB] Message already exists, updating if needed:', newMsg.id);
-              // Update existing message to ensure is_own_message is correct
-              const existingMsg = prev[existingIndex];
-              if (existingMsg.is_own_message !== true) {
-                console.log('🔄 [CHATS-WEB] Fixing message ownership flag:', newMsg.id);
-                const updated = [...prev];
-                updated[existingIndex] = { ...existingMsg, is_own_message: true };
-                return updated;
-              }
-              // Add to recently sent set to prevent future duplicates
-              recentlySentMessageIdsRef.current.add(newMsg.id);
-              scheduleRecentlySentClear(newMsg.id);
-              return prev;
-            }
-            
-            // THIRD CHECK: Content + timestamp match (for duplicates with different IDs)
-            // Use larger time window (30 seconds) to account for timezone differences (EST vs UTC)
-            const duplicateByContent = prev.find(msg => {
-              if (msg.content !== newMsg.content) {
-                return false;
-              }
-              // Check if it's our own message (either flag is true or in recently sent set)
-              const isOwnMessage = msg.is_own_message === true || recentlySentMessageIdsRef.current.has(msg.id);
-              if (!isOwnMessage) {
-                return false;
-              }
-              // Normalize timestamps - ensure UTC parsing by appending Z if missing
-              const msgTimeStr = msg.created_at + (msg.created_at.includes('T') && !msg.created_at.match(/[Z+-]/) ? 'Z' : '');
-              const newMsgTimeStr = (newMsg.created_at || new Date().toISOString()) + ((newMsg.created_at || '').includes('T') && !(newMsg.created_at || '').match(/[Z+-]/) ? 'Z' : '');
-              const msgTime = new Date(msgTimeStr).getTime();
-              const newMsgTime = new Date(newMsgTimeStr).getTime();
-              const timeDiff = Math.abs(msgTime - newMsgTime);
-              // Use 30 second window to account for EST/UTC differences and network delays
-              return timeDiff < 30000;
-            });
-            
-            if (duplicateByContent) {
-              const msgTimeStr = duplicateByContent.created_at + (duplicateByContent.created_at.includes('T') && !duplicateByContent.created_at.match(/[Z+-]/) ? 'Z' : '');
-              const newMsgTimeStr = (newMsg.created_at || new Date().toISOString()) + ((newMsg.created_at || '').includes('T') && !(newMsg.created_at || '').match(/[Z+-]/) ? 'Z' : '');
-              const timeDiff = Math.abs(new Date(msgTimeStr).getTime() - new Date(newMsgTimeStr).getTime());
-              console.log('📤 [CHATS-WEB] Duplicate message detected by content+time, skipping:', newMsg.id, 'existing:', duplicateByContent.id, 'timeDiff:', timeDiff, 'ms');
-              // Add to recently sent set to prevent future duplicates
-              recentlySentMessageIdsRef.current.add(newMsg.id);
-              scheduleRecentlySentClear(newMsg.id);
-              return prev;
-            }
-            
-            console.log('📤 [CHATS-WEB] Adding optimistic message:', newMsg.id, 'is_own_message: true');
-            // Message ID already added to ref above, just need to clear it after timeout
-            // Clear it after 10 seconds to prevent memory leak
-            scheduleRecentlySentClear(newMsg.id);
-            
-            return [...prev, {
-              id: newMsg.id,
-              content: newMsg.content,
-              sender: newMsg.sender,
-              is_own_message: true,
-              sender_id: (response as any).message?.sender_id ?? currentUserIdRef.current ?? undefined,
-              created_at: newMsg.created_at || new Date().toISOString()
-            }];
-          });
-          AccessibilityInfo.announceForAccessibility('Message sent');
-
-          // Update chat list (set last_message_sender_id so unread badge stays hidden for sender)
-          const userId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
-          setChats(prev => bumpChatActivity(prev, selectedChat.id, {
-            last_message: newMsg.content.substring(0, 50),
-            updated_at: newMsg.created_at || new Date().toISOString(),
-            last_message_sender_id: userId ?? undefined,
-            last_message_receipt_status: (response as any).message?.receipt_status || 'sent',
-          }));
-          console.log('📤 [CHATS-WEB] User direct message successfully added to UI and chat list updated');
-          clearNetworkFailures();
-        } else {
-          console.warn('⚠️ [CHATS-WEB] User direct message API call succeeded but no message in response');
-        }
-      } else if (selectedChat.type === 'workspace') {
-        console.log('📤 [CHATS-WEB] ===== SENDING WORKSPACE MESSAGE =====');
-        console.log('📤 [CHATS-WEB] Chat ID:', selectedChat.id);
-        console.log('📤 [CHATS-WEB] Message text:', messageText);
-        // Get user ID from ref to ensure we have latest value
-        const userId = userProfileRef.current?.data?.id || userProfileRef.current?.id;
-        console.log('📤 [CHATS-WEB] User ID:', userId);
-        
-        // Emit typing stopped (validate all required fields)
-        if (socketRef.current && 
-            userId && 
-            selectedChat.id != null) {
-          socketRef.current.emit('user_typing', { 
-            chat_id: selectedChat.id,
-            user_id: userId,
-            is_typing: false
-          });
-        }
-        
-        // Reserve message ID immediately to prevent WebSocket duplicates
-        const tempMessageId = Date.now(); // Temporary ID to track this send operation
-        console.log('📤 [CHATS-WEB] Calling API to send workspace message...');
-        const response = await api.sendChatMessageToChat(messageText, selectedChat.id);
-        console.log('📤 [CHATS-WEB] API response received:', {
-          success: response.success,
-          hasMessage: !!(response as any).message,
-          messageId: (response as any).message?.id,
-          messageContent: (response as any).message?.content,
-          senderId: (response as any).message?.sender_id
-        });
-        
-        if (response.success && (response as any).message) {
-          // Web chat.tsx returns: { success: true, message: ChatMessage }
-          const newMsg = (response as any).message;
-          console.log('📤 [CHATS-WEB] Message sent successfully, adding to UI');
-          
-          // CRITICAL: Add message ID to recently sent set IMMEDIATELY to prevent WebSocket duplicates
-          // This must happen before setMessages to ensure WebSocket handler sees it
-          recentlySentMessageIdsRef.current.add(newMsg.id);
-          lastMessageSentTimeRef.current = Date.now();
-          
-          // Add message only if it doesn't already exist (prevent duplicates from WebSocket)
-          setMessages(prev => {
-            // FIRST CHECK: Is this message ID in recently sent set?
-            if (recentlySentMessageIdsRef.current.has(newMsg.id)) {
-              // Double-check: verify message isn't already in the list
-              const alreadyExists = prev.find(msg => msg.id === newMsg.id);
-              if (alreadyExists) {
-                console.log('📤 [CHATS-WEB] Duplicate detected - message already in list, skipping:', newMsg.id);
-                return prev;
-              }
-              // If not in list but in ref, it means WebSocket already added it - skip
-              console.log('📤 [CHATS-WEB] Duplicate detected - message ID in recently sent set, skipping:', newMsg.id);
-              return prev;
-            }
-            
-            // SECOND CHECK: Exact ID match in current messages
-            const existingIndex = prev.findIndex(msg => msg.id === newMsg.id);
-            if (existingIndex !== -1) {
-              console.log('📤 [CHATS-WEB] Message already exists, updating if needed:', newMsg.id);
-              // Update existing message to ensure is_own_message is correct
-              const existingMsg = prev[existingIndex];
-              if (existingMsg.is_own_message !== true) {
-                console.log('🔄 [CHATS-WEB] Fixing message ownership flag:', newMsg.id);
-                const updated = [...prev];
-                updated[existingIndex] = { ...existingMsg, is_own_message: true };
-                return updated;
-              }
-              // Add to recently sent set to prevent future duplicates
-              recentlySentMessageIdsRef.current.add(newMsg.id);
-              scheduleRecentlySentClear(newMsg.id);
-              return prev;
-            }
-            
-            // THIRD CHECK: Content + timestamp match (for duplicates with different IDs)
-            // Use larger time window (30 seconds) to account for timezone differences (EST vs UTC)
-            const duplicateByContent = prev.find(msg => {
-              if (msg.content !== newMsg.content) {
-                return false;
-              }
-              // Check if it's our own message (either flag is true or in recently sent set)
-              const isOwnMessage = msg.is_own_message === true || recentlySentMessageIdsRef.current.has(msg.id);
-              if (!isOwnMessage) {
-                return false;
-              }
-              // Normalize timestamps - ensure UTC parsing by appending Z if missing
-              const msgTimeStr = msg.created_at + (msg.created_at.includes('T') && !msg.created_at.match(/[Z+-]/) ? 'Z' : '');
-              const newMsgTimeStr = (newMsg.created_at || new Date().toISOString()) + ((newMsg.created_at || '').includes('T') && !(newMsg.created_at || '').match(/[Z+-]/) ? 'Z' : '');
-              const msgTime = new Date(msgTimeStr).getTime();
-              const newMsgTime = new Date(newMsgTimeStr).getTime();
-              const timeDiff = Math.abs(msgTime - newMsgTime);
-              // Use 30 second window to account for EST/UTC differences and network delays
-              return timeDiff < 30000;
-            });
-            
-            if (duplicateByContent) {
-              const msgTimeStr = duplicateByContent.created_at + (duplicateByContent.created_at.includes('T') && !duplicateByContent.created_at.match(/[Z+-]/) ? 'Z' : '');
-              const newMsgTimeStr = (newMsg.created_at || new Date().toISOString()) + ((newMsg.created_at || '').includes('T') && !(newMsg.created_at || '').match(/[Z+-]/) ? 'Z' : '');
-              const timeDiff = Math.abs(new Date(msgTimeStr).getTime() - new Date(newMsgTimeStr).getTime());
-              console.log('📤 [CHATS-WEB] Duplicate message detected by content+time, skipping:', newMsg.id, 'existing:', duplicateByContent.id, 'timeDiff:', timeDiff, 'ms');
-              // Add to recently sent set to prevent future duplicates
-              recentlySentMessageIdsRef.current.add(newMsg.id);
-              scheduleRecentlySentClear(newMsg.id);
-              return prev;
-            }
-            
-            console.log('📤 [CHATS-WEB] Adding optimistic message:', newMsg.id, 'is_own_message: true');
-            // Message ID already added to ref above, just need to clear it after timeout
-            // Clear it after 10 seconds to prevent memory leak
-            scheduleRecentlySentClear(newMsg.id);
-            
-            return [...prev, {
-              id: newMsg.id,
-              content: newMsg.content,
-              sender: newMsg.sender,
-              is_own_message: true,
-              sender_id: (response as any).message?.sender_id ?? currentUserIdRef.current ?? undefined,
-              created_at: newMsg.created_at || new Date().toISOString()
-            }];
-          });
-          AccessibilityInfo.announceForAccessibility('Message sent');
-          
-          // Update chat list (set last_message_sender_id so unread badge stays hidden for sender)
-          setChats(prev => bumpChatActivity(prev, selectedChat.id, {
-            last_message: newMsg.content.substring(0, 50),
-            updated_at: newMsg.created_at || new Date().toISOString(),
-            last_message_sender_id: userId ?? undefined,
-            last_message_receipt_status: (response as any).message?.receipt_status || 'sent',
-          }));
-          console.log('📤 [CHATS-WEB] Workspace message successfully added to UI and chat list updated');
-          clearNetworkFailures();
-        } else {
-          console.warn('⚠️ [CHATS-WEB] Workspace message API call succeeded but no message in response');
-        }
       } else {
         // Fallback to general chat (non-streaming)
         const response = await (api as any).sendChatMessage(messageText, {}, abortControllerRef.current?.signal);
@@ -6388,24 +6567,10 @@ export default function ChatsScreen() {
       }
 
       const chatType = selectedChat?.type;
-      const isUserChat = chatType === 'user_direct' || chatType === 'workspace';
       const isAiChat =
         chatType === 'ai_assistant' ||
         chatType === 'document_focused' ||
         chatType === 'bookmark_focused';
-
-      if (isUserChat) {
-        setNewMessage(messageText);
-        setSendingMessage(false);
-        stopBounceAnimation();
-        Toast.show({
-          type: 'error',
-          text1: "Couldn't send message",
-          text2: getChatNetworkErrorMessage(error),
-          visibilityTime: 4000,
-        });
-        return;
-      }
 
       if (!isAiChat) {
         setSendingMessage(false);
@@ -6675,6 +6840,7 @@ export default function ChatsScreen() {
   }, [selectedMention, selectedChat?.id]); // Only depend on selectedMention and chat ID
 
   const selectChat = (chat: Chat) => {
+    forwardedOpenChatIdRef.current = null;
     // Reset going back flag when selecting a chat
     setIsGoingBack(false);
     
@@ -6717,6 +6883,9 @@ export default function ChatsScreen() {
       setMessages([]);
       loadedChatIdRef.current = null;
       setSelectedMention(null);
+      setAttachedFiles([]);
+      setShowAttachMenu(false);
+      setShowGrabDocsPicker(false);
     }
     
     // CRITICAL: Chat Assistant (ID -1) should NEVER have context
@@ -6855,6 +7024,140 @@ export default function ChatsScreen() {
       restoreChatContext(chatToSelect);
     });
   };
+
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+
+  const isSameSecureChat = (chat: Chat, chatId: number) =>
+    Number(chat.id) === chatId && isSecureChatType(chat.type) && chat.source !== 'llm';
+
+  const forwardedChatRow = (target: ForwardedChat): Chat => {
+    const latest = target.messages[target.messages.length - 1];
+    const patch = latest ? previewPatch(latest, currentUserIdRef.current) : {};
+    const existing = chatsRef.current.find((c) => isSameSecureChat(c, target.chatId));
+    if (existing) return { ...existing, ...patch };
+    const now = new Date().toISOString();
+    const isWorkspace = target.chatType === 'workspace';
+    return {
+      id: target.chatId,
+      title: target.name,
+      type: isWorkspace ? 'workspace' : 'user_direct',
+      source: 'user',
+      raw_type: target.chatType,
+      participants: [],
+      last_message: 'No messages yet',
+      updated_at: now,
+      created_at: now,
+      unread_count: 0,
+      workspace: isWorkspace && target.workspaceId
+        ? ({ id: target.workspaceId, name: target.name, slug: '' } as Workspace)
+        : undefined,
+      ...patch,
+    };
+  };
+
+  const secureChatId =
+    selectedChat && !isGoingBack && chatSupportsMessageActions(selectedChat) ? Number(selectedChat.id) : null;
+  const secureActions = useSecureMessageActions<ChatMessage>({
+    chatId: secureChatId,
+    messages,
+    setMessages,
+    currentUserId: currentUserIdRef.current,
+    mapMessage: (raw, chatId) => mapSecureMessage(raw, chatId, currentUserIdRef.current),
+    scrollToMessage: (messageId, animated) => {
+      const index = flatMessageDataRef.current.findIndex(
+        (row) => row.type === 'message' && Number(row.message.id) === messageId,
+      );
+      if (index < 0 || !messagesRef.current) return false;
+      messagesRef.current.scrollToIndex({ index, viewPosition: 0.5, animated });
+      return true;
+    },
+    scrollToOffset: (offset) => messagesRef.current?.scrollToOffset({ offset, animated: false }),
+    cancelAutoScroll: () => {
+      scrollTimersRef.current.forEach(t => clearTimeout(t));
+      scrollTimersRef.current = [];
+    },
+    onMessageDeleted: (chatId, messageId) => {
+      confirmedSecureSendsRef.current = confirmedSecureSendsRef.current
+        .filter((entry) => !(entry.chatId === chatId && Number(entry.message.id) === messageId))
+        .map((entry) =>
+          entry.chatId === chatId
+            ? { ...entry, message: removeDeletedMessage([entry.message], messageId)[0] }
+            : entry,
+        );
+      // The cache is keyed by bare id, which AI chats can share.
+      const cached = messageCacheRef.current.get(chatId);
+      if (cached) {
+        messageCacheRef.current.set(chatId, { ...cached, messages: removeDeletedMessage(cached.messages, messageId) });
+      }
+      setReceiptSheet((open) => (open && open.chatId === chatId && open.messageId === messageId ? null : open));
+    },
+    onPreviewRefresh: (chatId, latest) => {
+      const patch = previewPatch(latest, currentUserIdRef.current);
+      const k = authUserId ? chatListScreenKey(authUserId) : null;
+      if (k) screenCache.invalidate(k);
+      setChats((prev) => prev.map((chat) => (isSameSecureChat(chat, chatId) ? { ...chat, ...patch } : chat)));
+    },
+    onForwarded: (targets) => {
+      const rows = targets.map(forwardedChatRow);
+      const k = authUserId ? chatListScreenKey(authUserId) : null;
+      if (k) screenCache.invalidate(k);
+      rows.forEach((row) => messageCacheRef.current.delete(row.id));
+      setChats((prev) => {
+        const next = prev.map((chat) => {
+          const row = rows.find((r) => isSameSecureChat(chat, Number(r.id)));
+          if (!row) return chat;
+          const updated = { ...chat, ...row };
+          delete (updated as any).last_message_at;
+          return updated;
+        });
+        const added = rows.filter((r) => !prev.some((chat) => isSameSecureChat(chat, Number(r.id))));
+        return sortChatsByLastMessage([...added, ...next]);
+      });
+    },
+    onOpenChat: (target) => {
+      const chat = forwardedChatRow(target);
+      forwardedOpenChatIdRef.current = target.chatId;
+      setIsGoingBack(false);
+      setMessages([]);
+      loadedChatIdRef.current = null;
+      lastMessageSentTimeRef.current = 0;
+      setSelectedMention(null);
+      setShowMentionModal(false);
+      setTypingUsers({});
+      setReceiptSheet(null);
+      newMessageRef.current = '';
+      setNewMessage('');
+      setSelectedChat(chat);
+      selectedChatRef.current = chat;
+      currentChatIdRef.current = target.chatId;
+      const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
+      if (sheetOpen) setOpenSecureChatId(chat.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
+      restoreChatContext(chat);
+      void loadMessages(chat.id, true);
+    },
+    onCreateTask: isHomeAppVisible('tasks')
+      ? (msg) => {
+          if (isSheet) chatGDSheet?.closeChatGD();
+          router.push(createTaskHref({
+            title: taskTitleFromMessage(msg),
+            source_type: 'chat_message',
+            source_id: msg.id,
+          }) as any);
+        }
+      : undefined,
+    onShowInfo: (msg) => {
+      if (msg.secure_chat_id) setReceiptSheet({ chatId: msg.secure_chat_id, messageId: Number(msg.id) });
+    },
+    onOpenAttachment: (fileId, name) => {
+      setGeneralFileModal((prev) => ({ visible: true, fileId, title: name, expandNonce: prev.expandNonce + 1 }));
+    },
+    focusComposer: () => composerInputRef.current?.focus(),
+    hasPendingSend: sendingSecureMessage,
+    active: isSheet ? !!chatGDSheet?.visible && !chatGDSheet.minimized : screenFocused,
+    ...sourceChatExclusions(selectedChat, currentUserIdRef.current),
+  });
+  secureActionsRef.current = secureActions;
 
   const goBackToChats = () => {
     // CRITICAL: Set going back flag FIRST to immediately switch to chat list view
@@ -7490,7 +7793,7 @@ export default function ChatsScreen() {
                 title: (response as any).chat.display_name || `${selectedWorkspace.name} Team Chat`,
                 type: 'workspace',
                 participants: (response as any).chat.participants || [],
-                last_message: (response as any).chat.latest_message?.content || 'Start a team conversation',
+                last_message: secureChatPreview((response as any).chat.latest_message) || 'Start a team conversation',
                 updated_at: (response as any).chat.last_message_at || new Date().toISOString(),
                 created_at: (response as any).chat.created_at || new Date().toISOString(),
                 unread_count: 0,
@@ -7534,7 +7837,7 @@ export default function ChatsScreen() {
                 title: (response as any).chat.display_name || ((selectedUser as any).first_name || (selectedUser as any).last_name || selectedUser.username || 'User'),
                 type: 'user_direct',
                 participants: (response as any).chat.participants || [selectedUser],
-                last_message: (response as any).chat.latest_message?.content || 'Start a conversation',
+                last_message: secureChatPreview((response as any).chat.latest_message) || 'Start a conversation',
                 updated_at: (response as any).chat.last_message_at || new Date().toISOString(),
                 created_at: (response as any).chat.created_at || new Date().toISOString(),
                 unread_count: 0
@@ -8101,7 +8404,7 @@ export default function ChatsScreen() {
   };
 
   // Helper function to render message content with proper list formatting
-  const renderMessageContent = (content: string, isOwnMessage: boolean, isPreview?: boolean) => {
+  const renderMessageContent = (content: string, isOwnMessage: boolean, isPreview?: boolean, secureItem?: ChatMessage) => {
     // Simple rendering - just display text as-is without complex parsing
     if (!content || content.trim().length === 0) {
       return null;
@@ -8111,16 +8414,68 @@ export default function ChatsScreen() {
       !isOwnMessage ? localizeUtcDatesInAssistantText(content) : content;
 
     return (
-      <Text 
+      <ChatLinkedText
+        text={displayContent}
+        own={isOwnMessage}
+        onLongPress={secureItem ? secureActions.childLongPress(secureItem) : undefined}
+        linksDisabled={!!secureItem && secureActions.selectionMode}
         style={[
           dynamicStyles.messageText,
           isOwnMessage ? dynamicStyles.ownMessageText : dynamicStyles.otherMessageText,
           isPreview && dynamicStyles.previewMessageText
         ]}
-      >
-        {displayContent}
-      </Text>
+      />
     );
+  };
+
+  const renderSecureHeader = (item: ChatMessage, isOwnMessage: boolean) => (
+    <>
+      {item.is_forwarded ? <ForwardedLabel own={isOwnMessage} /> : null}
+      {item.reply_to ? (
+        <MessageQuote reply={item.reply_to} own={isOwnMessage} {...secureActions.quoteProps(item)} />
+      ) : null}
+    </>
+  );
+
+  const wrapSecureRow = (item: ChatMessage, label: string, row: React.ReactElement) =>
+    secureActions.enabled ? (
+      <SwipeableMessageRow {...secureActions.rowProps(item, label)}>{row}</SwipeableMessageRow>
+    ) : row;
+
+  const renderSecureAttachments = (item: ChatMessage, isOwnMessage: boolean) => {
+    const attachments = item.attachments || [];
+    if (!attachments.length) return null;
+    return attachments.map((att) => (
+      <TouchableOpacity
+        key={`${item.id}-${att.file_id}`}
+        onLongPress={secureActions.childLongPress(item)}
+        delayLongPress={400}
+        disabled={secureActions.selectionMode}
+        onPress={() => {
+          setGeneralFileModal((prev) => ({
+            visible: true,
+            fileId: att.file_id,
+            title: att.name,
+            expandNonce: prev.expandNonce + 1,
+          }));
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${att.name}`}
+      >
+        <Text
+          style={{
+            color: chatLinkColor(isOwnMessage, !!colors.isDark),
+            textDecorationLine: 'underline',
+            fontSize: 15,
+            fontWeight: '600',
+            marginBottom: 4,
+          }}
+          numberOfLines={2}
+        >
+          {att.name}
+        </Text>
+      </TouchableOpacity>
+    ));
   };
 
   // Delete chat handler
@@ -8268,32 +8623,62 @@ export default function ChatsScreen() {
       ? `Your message${preview ? `: ${preview}${preview.length >= 80 ? '…' : ''}` : ''}`
       : `Message from ${item.sender?.username || 'assistant'}${preview ? `: ${preview}${preview.length >= 80 ? '…' : ''}` : ''}`;
     const refiningStatusColor = colors.primary ?? '#007AFF';
+    const secureStatus = isSecureChatOpen && isOwnMessage ? secureChatStatusLabel(item) : null;
 
     // User messages always have bubbles (right); others on left
+    const secureItem = secureActions.enabled ? item : undefined;
     if (isOwnMessage) {
-      return (
+      return wrapSecureRow(item, secureStatus ? `${msgLabel}. ${secureStatus}` : msgLabel, (
         <View
           style={[
             dynamicStyles.messageContainer,
             dynamicStyles.ownMessage
           ]}
           role="listitem"
-          accessibilityLabel={msgLabel}
+          accessibilityLabel={secureStatus ? `${msgLabel}. ${secureStatus}` : msgLabel}
         >
           <View style={[
             dynamicStyles.messageBubble,
-            dynamicStyles.ownBubble
+            dynamicStyles.ownBubble,
+            item.is_sending && { opacity: 0.7 },
           ]}>
-            {renderMessageContent(item.content, true, item.is_preview)}
-            <Text style={[
-              dynamicStyles.messageTime,
-              dynamicStyles.ownMessageTime
-            ]}>
-              {formatMessageTime(item.created_at)}
-            </Text>
+            {secureItem ? renderSecureHeader(item, true) : null}
+            {isSecureChatOpen ? renderSecureAttachments(item, true) : null}
+            {renderMessageContent(item.content, true, item.is_preview, secureItem)}
+            <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4 }}>
+              <Text style={[
+                dynamicStyles.messageTime,
+                dynamicStyles.ownMessageTime
+              ]}>
+                {item.is_sending ? 'Sending…' : formatMessageTime(item.created_at)}
+              </Text>
+              {isSecureChatOpen && !item.is_sending ? (
+                <TouchableOpacity
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  onPress={() => {
+                    const chatId = Number(selectedChat?.id);
+                    const messageId = Number(item.id);
+                    if (chatId > 0 && messageId > 0) setReceiptSheet({ chatId, messageId });
+                  }}
+                  onLongPress={secureActions.childLongPress(item)}
+                  delayLongPress={400}
+                  disabled={secureActions.selectionMode}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${secureChatSeenByLabel(item) || secureStatus || 'Sent'}. Show delivery details`}
+                >
+                  <ChatReceiptTicks status={item.receipt_status} />
+                  {secureChatSeenByLabel(item) ? (
+                    <Text style={[dynamicStyles.messageTime, dynamicStyles.ownMessageTime, { marginTop: 0 }]}>
+                      {secureChatSeenByLabel(item)}
+                    </Text>
+                  ) : null}
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
         </View>
-      );
+      ));
     } else {
       // Other person's messages (left side): no bubbles for document/bookmark/ai_assistant, bubbles for user/workspace
       const hasContent = item.content && item.content.trim().length > 0;
@@ -8475,11 +8860,11 @@ export default function ChatsScreen() {
       } else {
         // User/workspace: we never add an empty assistant message, but guard anyway.
         // Footer shows only after streaming is done, below the bubble. No copy/like/dislike/citation for user/workspace.
-        if (!hasContent) return null;
+        if (!hasContent && !(item.attachments && item.attachments.length > 0)) return null;
         const messagePairIndex = Math.floor(globalIndex / 2);
         const queryText = globalIndex > 0 ? messages[globalIndex - 1]?.content : undefined;
         const showFooter = !isStreamingActive && !item.is_preview;
-        return (
+        return wrapSecureRow(item, msgLabel, (
           <View
             style={[
               dynamicStyles.messageContainer,
@@ -8495,7 +8880,9 @@ export default function ChatsScreen() {
                 dynamicStyles.messageBubble,
                 dynamicStyles.otherBubble
               ]}>
-                {renderMessageContent(item.content, false, item.is_preview)}
+                {secureItem ? renderSecureHeader(item, false) : null}
+                {isSecureChatOpen ? renderSecureAttachments(item, false) : null}
+                {renderMessageContent(item.content, false, item.is_preview, secureItem)}
               </View>
               {showFooter && (
                 <ChatMessageFooter
@@ -8511,7 +8898,7 @@ export default function ChatsScreen() {
             </View>
             </View>
           </View>
-        );
+        ));
       }
     }
   };
@@ -8522,6 +8909,10 @@ export default function ChatsScreen() {
   }, [historySheet.close]);
 
   const handleConversationHeaderBack = useCallback(() => {
+    if (secureActionsRef.current?.selectionMode) {
+      secureActionsRef.current.clearSelection();
+      return;
+    }
     if (showMentionModal) {
       dismissMentionPicker();
       return;
@@ -8931,11 +9322,26 @@ export default function ChatsScreen() {
             <Text style={dynamicStyles.loadingText}>Loading messages...</Text>
           </View>
         ) : (
+          <MessageListGestureRoot enabled={secureActions.enabled}>
           <FlatList
               ref={messagesRef}
               data={flatMessageData}
-              extraData={messages}
+              extraData={secureActions.enabled ? secureActions.listExtraData : messages}
               {...scrollRestoresHeaderProps}
+              {...(secureActions.enabled ? {
+                ...secureActions.listProps,
+                onScrollEndDrag: (e: any) => {
+                  secureActions.listProps.onScrollEndDrag(e);
+                  scrollRestoresHeaderProps.onScrollEndDrag?.(e);
+                },
+                onMomentumScrollEnd: (e: any) => {
+                  secureActions.listProps.onMomentumScrollEnd(e);
+                  scrollRestoresHeaderProps.onMomentumScrollEnd?.(e);
+                },
+                ListHeaderComponent: secureActions.hasMore || secureActions.loadingOlder ? (
+                  <OlderMessagesHeader visible={secureActions.hasMore} loading={secureActions.loadingOlder} onPress={secureActions.loadOlder} />
+                ) : null,
+              } : {})}
               accessibilityRole="list"
               accessibilityLabel="Chat messages"
               renderItem={({ item: flatItem }) =>
@@ -8966,7 +9372,8 @@ export default function ChatsScreen() {
                 <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
               }
               showsVerticalScrollIndicator={false}
-              onScrollToIndexFailed={() => {
+              onScrollToIndexFailed={(info) => {
+                if (secureActions.onScrollToIndexFailed(info)) return;
                 // Must NOT call scrollToLastMessage synchronously here – that would create an
                 // infinite loop (scrollToLocation → onScrollToIndexFailed → scrollToLocation …).
                 // Schedule a single deferred retry instead.
@@ -8982,6 +9389,7 @@ export default function ChatsScreen() {
               nestedScrollEnabled={true}
               removeClippedSubviews={false}
           />
+          </MessageListGestureRoot>
         ))}
 
         {/* Selected Mention Display */}
@@ -9276,7 +9684,53 @@ export default function ChatsScreen() {
           </View>
         ) : null}
 
-        {/* ── INPUT BAR ── always rendered; styles differ in empty vs conversation state */}
+        <ReplyComposerBar {...secureActions.replyBarProps} />
+        {isSecureChatOpen && attachedFiles.length > 0 ? (
+          <View style={dynamicStyles.attachChipRow}>
+            {attachedFiles.map((att) => (
+              <View key={att.id} style={dynamicStyles.attachChip}>
+                {att.status === 'uploading' ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Ionicons
+                    name={att.status === 'failed' ? 'alert-circle-outline' : 'document-outline'}
+                    size={16}
+                    color={att.status === 'failed' ? '#FF3B30' : colors.text}
+                  />
+                )}
+                <Text style={dynamicStyles.attachChipText} numberOfLines={2}>
+                  {att.name}
+                  {att.status === 'failed'
+                    ? ` · ${att.error || 'failed'}`
+                    : att.status === 'uploading'
+                      ? ' · uploading'
+                      : ''}
+                </Text>
+                {att.status === 'failed' && att.uri ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setAttachedFiles((prev) => prev.filter((a) => a.id !== att.id));
+                      void uploadPickedFile({ uri: att.uri!, name: att.name, mimeType: att.mimeType });
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retry ${att.name}`}
+                  >
+                    <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '700' }}>Retry</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity
+                  onPress={() => setAttachedFiles((prev) => prev.filter((a) => a.id !== att.id))}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {secureActions.selectionMode ? <MessageSelectionBar {...secureActions.selectionBarProps} /> : (
+        /* ── INPUT BAR ── always rendered; styles differ in empty vs conversation state */
         <View 
           ref={inputContainerRef}
           style={[
@@ -9309,6 +9763,18 @@ export default function ChatsScreen() {
                 color={showMentionModal ? colors.tint : colors.textSecondary}
               />
             </TouchableOpacity>
+            {isSecureChatOpen ? (
+              <TouchableOpacity
+                style={dynamicStyles.composerMentionButton}
+                onPress={() => setShowAttachMenu(true)}
+                disabled={connectivitySendDisabled || sendingSecureMessage}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel="Attach files"
+              >
+                <Ionicons name="attach" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
             <ChatComposerInput
               ref={composerInputRef}
               shellStyle={dynamicStyles.messageInputShell}
@@ -9330,6 +9796,30 @@ export default function ChatsScreen() {
               maxLength={1000}
             />
             <View style={dynamicStyles.composerSendWrap}>
+              {isSecureChatOpen ? (
+              <TouchableOpacity
+                style={[
+                  dynamicStyles.sendButton,
+                  !sendingSecureMessage && !canSendSecureMessage && dynamicStyles.sendButtonIdle,
+                ]}
+                onPress={() => void sendMessage()}
+                disabled={!canSendSecureMessage}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={sendingSecureMessage ? 'Sending message' : 'Send message'}
+                accessibilityState={{ busy: sendingSecureMessage, disabled: !canSendSecureMessage }}
+              >
+                {sendingSecureMessage ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons
+                    name="arrow-up"
+                    size={20}
+                    color={!canSendSecureMessage ? colors.textSecondary : '#fff'}
+                  />
+                )}
+              </TouchableOpacity>
+              ) : (
               <TouchableOpacity
                 style={[
                   dynamicStyles.sendButton,
@@ -9352,9 +9842,11 @@ export default function ChatsScreen() {
                   />
                 )}
               </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
+        )}
 
         {isEmptyChat ? (
           <Pressable
@@ -10059,6 +10551,32 @@ export default function ChatsScreen() {
       justifyContent: 'center',
       alignItems: 'center',
     },
+    attachChipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingTop: 8,
+      paddingBottom: 4,
+    },
+    attachChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      maxWidth: '100%',
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 6,
+    },
+    attachChipText: {
+      flexShrink: 1,
+      fontSize: 13,
+      color: colors.text,
+      maxWidth: 180,
+    },
     composerMentionButtonActive: {
       backgroundColor: colors.isDark ? 'rgba(59, 130, 246, 0.18)' : colors.primaryLight,
     },
@@ -10450,6 +10968,26 @@ export default function ChatsScreen() {
         title={generalFileModal.title}
         pdfUri={generalFileModal.pdfUri}
         onClose={() => setGeneralFileModal((s) => ({ ...s, visible: false }))}
+      />
+      <ActionMenuModal {...secureActions.menuProps} />
+      <ActionMenuModal
+        visible={showAttachMenu}
+        title="Attach"
+        items={attachMenuItems}
+        onClose={() => setShowAttachMenu(false)}
+      />
+      <GrabDocsAttachPicker
+        visible={showGrabDocsPicker}
+        onClose={() => setShowGrabDocsPicker(false)}
+        onAddFiles={addLibraryAttachments}
+      />
+      <ForwardPickerSheet {...secureActions.pickerProps} />
+      <MessageReceiptsSheet
+        visible={receiptSheet != null}
+        chatId={receiptSheet?.chatId ?? null}
+        messageId={receiptSheet?.messageId ?? null}
+        refreshToken={receiptSheetRefreshToken}
+        onClose={() => setReceiptSheet(null)}
       />
       <ChartImageModal
         visible={chartModal.visible}
