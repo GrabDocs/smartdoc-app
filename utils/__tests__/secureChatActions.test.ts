@@ -6,6 +6,7 @@ import {
   blockedReasonText,
   buildCopyText,
   canDeleteMessage,
+  canEditMessage,
   chatSupportsMessageActions,
   createForwardSession,
   deleteErrorMessage,
@@ -160,6 +161,10 @@ describe('secure chat actions', () => {
     const resolved = resolveReplies([original, reply]);
     expect(resolved[1].reply_to).toMatchObject({ id: 2, available: true, preview: 'original text' });
     expect(unresolvedReplyIds([original, reply])).toEqual([]);
+    expect(resolveReplies([msg(2, { is_deleted: true, content: '' }), reply])[1].reply_to).toEqual({
+      id: 2,
+      available: false,
+    });
     expect(unresolvedReplyIds([reply])).toEqual([2]);
     expect(quoteDisplay({ id: 2 }, 1).state).toBe('loading');
     expect(quoteDisplay({ id: 2, available: false }, 1)).toMatchObject({
@@ -207,6 +212,8 @@ describe('secure chat actions', () => {
     const now = Date.parse('2026-12-30T10:01:10Z');
     expect(canDeleteMessage(own, [msg(1), own], { capabilities: caps, currentUserId: 1, now })).toBe(true);
     expect(canDeleteMessage(own, [own, msg(11)], { capabilities: caps, currentUserId: 1, now })).toBe(false);
+    expect(canEditMessage({ ...own, receipt_status: 'delivered' }, [own], { currentUserId: 1, now })).toBe(true);
+    expect(canEditMessage({ ...own, receipt_status: 'read' }, [own], { currentUserId: 1, now })).toBe(false);
     expect(canDeleteMessage({ ...own, can_delete: false }, [own], { capabilities: caps, currentUserId: 1, now })).toBe(false);
     expect(isActionableMessage(msg(1, { message_type: 'system' }), 7)).toBe(false);
     expect(isActionableMessage(msg(1, { is_sending: true }), 7)).toBe(false);
@@ -220,7 +227,7 @@ describe('secure chat actions', () => {
     expect(toggleDestination(targets, dest(99)).limitReached).toBe(true);
   });
 
-  it('drops deleted messages, blanks their quotes, and pages older rows', () => {
+  it('tombstones deleted messages, blanks their quotes, and pages older rows', () => {
     const list = [
       msg(1),
       msg(2, {
@@ -230,8 +237,10 @@ describe('secure chat actions', () => {
       msg(3),
     ];
     const after = removeDeletedMessage(list, 1);
-    expect(after.map((m) => m.id)).toEqual([2, 3]);
-    expect(after[0].reply_to).toEqual({ id: 1, available: false });
+    expect(after.map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(after[0].is_deleted).toBe(true);
+    expect(after[0].content).toBe('');
+    expect(after[1].reply_to).toEqual({ id: 1, available: false });
     expect(prependOlderMessages([list[1], list[2]], [list[0], list[1]]).map((m) => m.id)).toEqual([1, 2, 3]);
     expect(retainOlderMessages(list, [list[1], list[2]])?.map((m) => m.id)).toEqual([1, 2, 3]);
     expect(retainOlderMessages([list[2]], [list[0], list[1]])).toBeNull();

@@ -71,14 +71,53 @@ export default function ChatParticipantsScreen() {
     
     try {
       setLoading(true);
-      // Load chat details to get participants
-      // Try to get chat from the chats list first
-      const chatsResponse = await api.getChats();
+      // Prefer the messages payload, which includes the chat and its participants.
+      const response = await api.getChatMessages(chatId);
+      const chatFromMessages = (response as any).chat || (response as any).data?.chat;
+      if (response.success && Array.isArray(chatFromMessages?.participants) && chatFromMessages.participants.length > 0) {
+        const normalizedFromChat = chatFromMessages.participants.map((p: any) => {
+          const user = p.user || p;
+          const username = user.username ||
+                         (user.firstName && user.lastName ? `${user.firstName} ${user.lastName}` : null) ||
+                         user.name ||
+                         user.display_name ||
+                         user.email?.split('@')[0] ||
+                         'User';
+          const email = user.email || user.email_address || '';
+          return {
+            id: user.id || p.user_id || p.id,
+            username: username,
+            email: email,
+            firstName: user.firstName || user.first_name || undefined,
+            lastName: user.lastName || user.last_name || undefined,
+            name: user.name || undefined,
+          };
+        });
+        setParticipants(normalizedFromChat);
+        setFilteredParticipants(normalizedFromChat);
+        setLoading(false);
+        return;
+      }
+
+      // Fall back to paged chat lists (active, then archived).
+      let foundChat: any = null;
+      for (const archivedOnly of [false, true]) {
+        let offset = 0;
+        for (let page = 0; page < 25; page++) {
+          const chatsResponse = await api.getChats(50, offset, archivedOnly);
+          const rows = Array.isArray((chatsResponse as any)?.chats) ? (chatsResponse as any).chats : [];
+          foundChat = rows.find((c: any) => Number(c.id) === Number(chatId)) || null;
+          if (foundChat || !(chatsResponse as any)?.pagination?.has_more || rows.length === 0) break;
+          offset += 50;
+        }
+        if (foundChat) break;
+      }
+      const chatsResponse = { success: !!foundChat, chats: foundChat ? [foundChat] : [] };
       
       console.log('📋 Chats response:', JSON.stringify(chatsResponse, null, 2));
       
       if (chatsResponse.success && chatsResponse.chats) {
-        const chat = chatsResponse.chats.find((c: any) => c.id === chatId);
+        const chat = chatsResponse.chats.find((c: any) => Number(c.id) === Number(chatId));
         console.log('📋 Found chat:', JSON.stringify(chat, null, 2));
         
         if (chat && chat.participants) {
@@ -114,7 +153,7 @@ export default function ChatParticipantsScreen() {
       }
       
       // Fallback: try to get from messages endpoint
-      const response = await api.getChatMessages(chatId);
+      const fallbackResponse = response;
       console.log('📋 Messages response:', JSON.stringify(response, null, 2));
       
       if (response.success) {

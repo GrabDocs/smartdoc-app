@@ -104,7 +104,7 @@ export default function ClientsButton({
   useLayoutEffect(() => {
     if (!itemType || itemId == null) return;
     const cached = readLinkedClientsCache(user?.id, itemType, itemId);
-    if (cached) setIds(cached);
+    setIds(cached || []);
     let cancelled = false;
     void hydrateLinkedClientsCache(user?.id, itemType, itemId).then((idsFromDisk) => {
       if (!cancelled && idsFromDisk) setIds(idsFromDisk);

@@ -46,6 +46,43 @@ export function writeLinkedClientsCache(
   void AsyncStorage.setItem(diskKey, JSON.stringify({ savedAt: Date.now(), ids })).catch(() => {});
 }
 
+function parseLinkedClientsDiskKey(
+  userId: string | number,
+  diskKey: string,
+): { itemType: string; itemId: number } | null {
+  const suffix = scopedStorageKey(userId, '');
+  if (!suffix || !diskKey.startsWith('clients_linked_') || !diskKey.endsWith(suffix)) return null;
+  const body = diskKey.slice('clients_linked_'.length, diskKey.length - suffix.length);
+  const splitAt = body.lastIndexOf('_');
+  if (splitAt <= 0) return null;
+  const itemType = body.slice(0, splitAt);
+  const itemId = Number(body.slice(splitAt + 1));
+  if (!itemType || !Number.isFinite(itemId)) return null;
+  return { itemType, itemId };
+}
+
+export async function hydrateAllLinkedClientsCache(
+  userId: string | number | null | undefined,
+): Promise<void> {
+  if (userId == null) return;
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const suffix = scopedStorageKey(userId, '');
+    if (!suffix) return;
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith('clients_linked_') && key.endsWith(suffix))
+        .map(async (key) => {
+          const parsed = parseLinkedClientsDiskKey(userId, key);
+          if (!parsed) return;
+          await hydrateLinkedClientsCache(userId, parsed.itemType, parsed.itemId);
+        }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
 export async function hydrateLinkedClientsCache(
   userId: string | number | null | undefined,
   itemType?: string,

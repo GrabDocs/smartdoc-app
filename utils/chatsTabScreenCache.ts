@@ -148,7 +148,7 @@ export async function hydrateChatsTabMessagesCache<T>(
           chatId,
           messages: disk.messages,
           timestamp: disk.timestamp || Date.now(),
-          hasMore: disk.hasMore,
+          hasMore: inferredChatsTabHasMore(disk),
           capabilities: disk.capabilities,
           pagination: disk.pagination,
         });
@@ -168,16 +168,25 @@ export async function readChatsTabMessagesCache<T>(
   return readDisk(messagesDiskKey(userId, chatId));
 }
 
+export function inferredChatsTabHasMore<T>(cache: ChatsTabMessagesCache<T>): boolean {
+  if (cache.hasMore != null) return !!cache.hasMore;
+  if (cache.pagination && typeof cache.pagination === 'object' && 'has_more' in (cache.pagination as object)) {
+    return (cache.pagination as { has_more?: boolean }).has_more === true;
+  }
+  return false;
+}
+
 export function historyResponseFromChatsTabCache<T>(cache: ChatsTabMessagesCache<T>): {
   success: true;
   messages: T[];
   pagination: unknown;
   capabilities?: unknown;
 } {
+  const hasMore = inferredChatsTabHasMore(cache);
   return {
     success: true,
     messages: cache.messages,
-    pagination: cache.pagination ?? { has_more: !!cache.hasMore },
+    pagination: cache.pagination ?? { has_more: hasMore },
     capabilities: cache.capabilities,
   };
 }

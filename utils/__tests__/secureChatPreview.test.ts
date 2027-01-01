@@ -6,4 +6,5 @@ test('chat list preview describes file-only messages', () => {
   expect(secureChatPreview({ content: '', attachments: [{ name: 'a.pdf' }, { name: 'b.pdf' }] })).toBe('📎 a.pdf +1');
   expect(secureChatPreview({ content: '', message_type: 'file' })).toBe('📎 Attachment');
   expect(secureChatPreview(null)).toBe('');
+  expect(secureChatPreview({ is_deleted: true, content: 'secret' })).toBe('Deleted');
 });

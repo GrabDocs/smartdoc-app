@@ -79,6 +79,11 @@ import {
 } from '../utils/openSecureChat';
 import { isOwnSecureChatMessage, liveSecureChatBannerCopy } from '../utils/secureChatLiveBanner';
 import { playIncomingSecureChatSound } from '../utils/secureChatMessageSound';
+import {
+  fetchChatAndAckDelivery,
+  receiveSecureChatMessage,
+  syncSecureChatDelivery,
+} from '../utils/secureChatReceive';
 import { resetAppIconBadge } from '../utils/appIconBadge';
 import { refreshAppIconBadge, refreshSecureChatUnread } from '../utils/secureChatUnread';
 import IncomingShareBridge from '../components/incoming/IncomingShareBridge';
@@ -232,6 +237,10 @@ function RootLayoutNav() {
 
         if (type === 'chat_message') {
           const chatId = parseSecureChatId(data.chat_id ?? data.conversation_id);
+          // A push is only a wake-up. Fetch the message, persist it, then ACK delivery.
+          if (chatId && userRef.current?.id != null) {
+            void fetchChatAndAckDelivery(userRef.current.id, chatId);
+          }
           if (AppState.currentState === 'active') {
             void playIncomingSecureChatSound({
               chat_id: chatId,
@@ -347,7 +356,18 @@ function RootLayoutNav() {
           const uid = userRef.current?.id;
           if (uid != null) socket?.emit('join_user_room', { user_id: uid });
         };
-        socket.on('connect', joinUserRoom);
+        const receiveLiveChatMessage = (payload: any) => {
+          const uid = userRef.current?.id;
+          if (uid == null) return;
+          void receiveSecureChatMessage(uid, payload);
+        };
+        socket.on('connect', () => {
+          joinUserRoom();
+          const uid = userRef.current?.id;
+          if (uid != null) void syncSecureChatDelivery(uid);
+        });
+        socket.on('new_chat_message', receiveLiveChatMessage);
+        socket.on('chat_notification', receiveLiveChatMessage);
         socket.on('new_chat_message', presentLiveBanner);
         socket.on('chat_notification', presentLiveBanner);
         socket.on('new_chat_message', () => {
@@ -386,7 +406,10 @@ function RootLayoutNav() {
       }, 800);
     });
     const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshAppIconBadge();
+      if (state === 'active') {
+        void refreshAppIconBadge();
+        if (user?.id != null) void syncSecureChatDelivery(user.id);
+      }
     });
     return () => {
       openSub.remove();

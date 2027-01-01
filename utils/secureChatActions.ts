@@ -59,6 +59,8 @@ export interface SecureMessageActionFields {
   reply_to?: ReplyTo | null;
   is_forwarded?: boolean;
   can_delete?: boolean;
+  is_edited?: boolean;
+  is_deleted?: boolean;
 }
 
 export interface ActionableMessage extends SecureMessageActionFields {
@@ -89,6 +91,8 @@ export interface ParsedSecureMessage extends SecureMessageActionFields {
   reply_to_message_id: number | null;
   reply_to: ReplyTo | null;
   is_forwarded: boolean;
+  is_edited: boolean;
+  is_deleted: boolean;
 }
 
 export interface SecureChatCapabilities {
@@ -206,7 +210,16 @@ export function parseSecureMessage(
     reply_to_message_id: replyTo ? replyTo.id : null,
     reply_to: replyTo,
     is_forwarded: msg.is_forwarded === true,
+    is_edited: msg.is_deleted === true ? false : msg.is_edited === true || msg.metadata?.is_edited === true,
+    is_deleted: msg.is_deleted === true,
   };
+  if (parsed.is_deleted) {
+    parsed.content = '';
+    parsed.attachments = [];
+    parsed.reply_to = null;
+    parsed.reply_to_message_id = null;
+    parsed.is_forwarded = false;
+  }
   if (!opts.fromSocket && isOwn && typeof msg.can_delete === 'boolean') {
     parsed.can_delete = msg.can_delete;
   }
@@ -215,6 +228,9 @@ export function parseSecureMessage(
 
 /** Combine two copies of one message without losing a resolved quote or a delete hint. */
 export function mergeSecureMessage<T extends ActionableMessage>(existing: T, incoming: T): T {
+  if (existing.is_deleted || incoming.is_deleted) {
+    return tombstoneDeletedMessage({ ...existing, ...incoming, is_deleted: true });
+  }
   const merged: T = { ...existing, ...incoming };
   const prevQuote = existing.reply_to;
   const nextQuote = incoming.reply_to;
@@ -278,10 +294,14 @@ export function chatSupportsMessageActions(
   return type === 'direct' || type === 'user_direct' || type === 'workspace';
 }
 
-export function isConfirmedMessage(msg: ActionableMessage | null | undefined): boolean {
+export function isHistoryMessage(msg: ActionableMessage | null | undefined): boolean {
   if (!msg || msg.is_sending) return false;
   const id = toPositiveId(msg.id);
   return id != null && id < MAX_SERVER_MESSAGE_ID;
+}
+
+export function isConfirmedMessage(msg: ActionableMessage | null | undefined): boolean {
+  return isHistoryMessage(msg) && !msg?.is_deleted;
 }
 
 export function isActionableMessage(msg: ActionableMessage | null | undefined, chatId: number | null): boolean {
@@ -309,7 +329,7 @@ export function compareMessages(a: ActionableMessage, b: ActionableMessage): num
 export function latestMessage<T extends ActionableMessage>(messages: T[]): T | null {
   let best: T | null = null;
   for (const m of messages) {
-    if (isConfirmedMessage(m) && (!best || compareMessages(m, best) > 0)) best = m;
+    if (isConfirmedMessage(m) && !m.is_deleted && (!best || compareMessages(m, best) > 0)) best = m;
   }
   return best;
 }
@@ -317,7 +337,7 @@ export function latestMessage<T extends ActionableMessage>(messages: T[]): T | n
 export function oldestMessage<T extends ActionableMessage>(messages: T[]): T | null {
   let best: T | null = null;
   for (const m of messages) {
-    if (isConfirmedMessage(m) && (!best || compareMessages(m, best) < 0)) best = m;
+    if (isHistoryMessage(m) && (!best || compareMessages(m, best) < 0)) best = m;
   }
   return best;
 }
@@ -366,7 +386,11 @@ export function resolveReplies<T extends ActionableMessage>(
   const next = messages.map((m) => {
     if (!isUnresolvedReply(m.reply_to)) return m;
     const loaded = byId.get(m.reply_to.id);
-    const resolved = loaded ? buildReplyTo(loaded) : known?.get(m.reply_to.id);
+    const resolved = loaded
+      ? loaded.is_deleted
+        ? { id: Number(loaded.id), available: false as const }
+        : buildReplyTo(loaded)
+      : known?.get(m.reply_to.id);
     if (!resolved) return m;
     changed = true;
     return { ...m, reply_to: resolved };
@@ -390,7 +414,7 @@ export function findFetchedMessage(response: any, messageId: number): any | null
 }
 
 export function replyFromFetched(raw: any | null, messageId: number): ReplyTo {
-  if (!raw) return { id: messageId, available: false };
+  if (!raw || raw.is_deleted === true) return { id: messageId, available: false };
   return buildReplyTo(parseSecureMessage(raw, { chatId: raw.chat_id || 0 }));
 }
 
@@ -507,13 +531,32 @@ export function applyCanDelete<T extends ActionableMessage>(messages: T[], messa
   return changed ? next : messages;
 }
 
-/** Remove a deleted message and blank out quotes that point at it. */
+export function tombstoneDeletedMessage<T extends ActionableMessage>(message: T): T {
+  if (message.is_deleted && !message.content && !(message.attachments && message.attachments.length)) {
+    return message;
+  }
+  return {
+    ...message,
+    is_deleted: true,
+    is_edited: false,
+    content: '',
+    attachments: [],
+    reply_to: null,
+    reply_to_message_id: null,
+    is_forwarded: false,
+    can_delete: false,
+  };
+}
+
+/** Keep a deleted row as a tombstone and blank out quotes that point at it. */
 export function removeDeletedMessage<T extends ActionableMessage>(messages: T[], messageId: number): T[] {
   let changed = false;
   const next: T[] = [];
   for (const m of messages) {
     if (Number(m.id) === messageId) {
-      changed = true;
+      const tombstone = tombstoneDeletedMessage(m);
+      if (tombstone !== m) changed = true;
+      next.push(tombstone);
       continue;
     }
     const target = m.reply_to?.id ?? m.reply_to_message_id;
@@ -551,7 +594,7 @@ export const REPLY_UNAVAILABLE_SEND_TEXT = 'The message you replied to is no lon
 // Menu
 // ---------------------------------------------------------------------------
 
-export type SecureMessageActionId = 'reply' | 'copy' | 'forward' | 'select' | 'create_task' | 'info' | 'delete';
+export type SecureMessageActionId = 'reply' | 'copy' | 'forward' | 'select' | 'create_task' | 'info' | 'edit' | 'delete';
 
 export const ACTION_LABELS: Record<SecureMessageActionId, string> = {
   reply: 'Reply',
@@ -560,8 +603,37 @@ export const ACTION_LABELS: Record<SecureMessageActionId, string> = {
   select: 'Select',
   create_task: 'Create task',
   info: 'Message info',
+  edit: 'Edit',
   delete: 'Delete',
 };
+
+export const EDIT_ERROR_FALLBACK = "Couldn't edit this message.";
+
+const EDIT_ERRORS: Record<string, string> = {
+  MESSAGE_ALREADY_READ: 'Someone has already read this message.',
+  EDIT_WINDOW_EXPIRED: 'Messages can only be edited within 15 minutes.',
+  EDIT_BLOCKED_BY_REPLY: 'Someone has already replied.',
+  EDIT_FORWARDED_MESSAGE: 'Forwarded messages cannot be edited.',
+};
+
+export function editErrorMessage(code: string | null | undefined): string {
+  return (code && EDIT_ERRORS[code]) || EDIT_ERROR_FALLBACK;
+}
+
+export function canEditMessage(
+  msg: ActionableMessage,
+  messages: ActionableMessage[],
+  opts: { currentUserId?: number | string | null; now?: number },
+): boolean {
+  if (!isOwnSecureMessage(msg, opts.currentUserId) || msg.is_deleted || msg.is_forwarded) return false;
+  if (!isConfirmedMessage(msg) || !messageText(msg)) return false;
+  if (hasBeenRead(msg) || deleteWindowRemainingMs(msg, opts.now) <= 0) return false;
+  for (const other of messages) {
+    if (!isConfirmedMessage(other) || compareMessages(other, msg) <= 0) continue;
+    if (!isOwnSecureMessage(other, opts.currentUserId)) return false;
+  }
+  return true;
+}
 
 export function availableActions(
   msg: ActionableMessage,
@@ -573,6 +645,7 @@ export function availableActions(
     canCreateTask?: boolean;
     canShowInfo?: boolean;
     canDelete?: boolean;
+    canEdit?: boolean;
   },
 ): SecureMessageActionId[] {
   if (!isActionableMessage(msg, opts.chatId)) return [];
@@ -584,6 +657,7 @@ export function availableActions(
   if (opts.capabilities.forward || hasText) actions.push('select');
   if (opts.canCreateTask && hasText) actions.push('create_task');
   if (opts.canShowInfo && isOwnSecureMessage(msg, opts.currentUserId)) actions.push('info');
+  if (opts.canEdit) actions.push('edit');
   if (opts.canDelete && opts.capabilities.delete) actions.push('delete');
   return actions;
 }

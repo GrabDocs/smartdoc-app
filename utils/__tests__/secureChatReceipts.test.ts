@@ -1,4 +1,14 @@
-import { canAckSecureChatRead, latestSecureChatMessageId, nextSecureChatUnreadCount } from '../secureChatReceipts';
+import {
+  ackSecureChatDelivered,
+  ackSecureChatThrough,
+  canAckSecureChatRead,
+  chatListDeliveryTargets,
+  incomingSecureChatDeliveryTarget,
+  latestSecureChatMessageId,
+  nextSecureChatUnreadCount,
+  resetSecureChatDeliveryAcksForTests,
+} from '../secureChatReceipts';
+import { apiService as api } from '../../services/api';
 
 jest.mock('react-native', () => ({
   AppState: { currentState: 'active' },
@@ -35,5 +45,52 @@ describe('secure chat receipts', () => {
     expect(canAckSecureChatRead('active')).toBe(true);
     expect(canAckSecureChatRead('inactive')).toBe(true);
     expect(canAckSecureChatRead('background')).toBe(false);
+  });
+
+  it('treats a live payload as a delivery target even when the chat is closed', () => {
+    expect(
+      incomingSecureChatDeliveryTarget(
+        { chat_id: 12, message: { id: 44, sender_id: 8 } },
+        9,
+      ),
+    ).toEqual({ chatId: 12, messageId: 44 });
+  });
+
+  it('does not treat the sender echo as a delivery acknowledgment', () => {
+    expect(
+      incomingSecureChatDeliveryTarget(
+        { chat_id: 12, message: { id: 44, sender_id: 9 } },
+        9,
+      ),
+    ).toBeNull();
+  });
+
+  it('collects latest message ids from the chat list for reconnect catch-up', () => {
+    expect(
+      chatListDeliveryTargets([
+        { id: 3, latest_message: { id: 90 } },
+        { id: 4, latest_message: null },
+      ]),
+    ).toEqual([{ chatId: 3, messageId: 90 }]);
+  });
+});
+
+describe('secure chat delivery acks', () => {
+  beforeEach(() => {
+    resetSecureChatDeliveryAcksForTests();
+    (api.ackChatDelivered as jest.Mock).mockReset().mockResolvedValue({ success: true });
+    (api.ackChatRead as jest.Mock).mockReset().mockResolvedValue({ success: true });
+  });
+
+  it('acks delivery without marking the chat read', async () => {
+    await ackSecureChatDelivered(12, 44);
+    expect(api.ackChatDelivered).toHaveBeenCalledWith(12, 44);
+    expect(api.ackChatRead).not.toHaveBeenCalled();
+  });
+
+  it('acks both delivery and read when the conversation is open', async () => {
+    await ackSecureChatThrough(12, 44);
+    expect(api.ackChatDelivered).toHaveBeenCalledWith(12, 44);
+    expect(api.ackChatRead).toHaveBeenCalledWith(12, 44);
   });
 });

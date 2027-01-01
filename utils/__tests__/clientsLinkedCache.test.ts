@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { screenCache } from '../screenCache';
 import {
+  hydrateAllLinkedClientsCache,
   hydrateLinkedClientsCache,
   readLinkedClientsCache,
   writeLinkedClientsCache,
@@ -13,6 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
       store.set(key, value);
     }),
     getItem: jest.fn(async (key: string) => store.get(key) ?? null),
+    getAllKeys: jest.fn(async () => Array.from(store.keys())),
     removeItem: jest.fn(async (key: string) => {
       store.delete(key);
     }),
@@ -32,5 +34,15 @@ describe('linked clients cache', () => {
     screenCache.clear();
     await expect(hydrateLinkedClientsCache(7, 'user_chat', 42)).resolves.toEqual([3, 9]);
     expect(readLinkedClientsCache(7, 'user_chat', 42)).toEqual([3, 9]);
+  });
+
+  it('hydrates every linked-client cache for the signed-in user', async () => {
+    writeLinkedClientsCache(7, 'user_chat', 42, [3, 9]);
+    writeLinkedClientsCache(7, 'user_chat', 43, [4]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    screenCache.clear();
+    await hydrateAllLinkedClientsCache(7);
+    expect(readLinkedClientsCache(7, 'user_chat', 42)).toEqual([3, 9]);
+    expect(readLinkedClientsCache(7, 'user_chat', 43)).toEqual([4]);
   });
 });

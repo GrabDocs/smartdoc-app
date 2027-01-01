@@ -5309,6 +5309,21 @@ class ApiService {
     }
   }
 
+  /** Edit one of the viewer's own unread messages. */
+  async editChatMessage(chatId: number, messageId: number, content: string): Promise<ApiResponse> {
+    try {
+      const response = await this.client.put(MOBILE_ENDPOINTS.USER_CHAT_MESSAGE(chatId, messageId), {
+        content,
+      });
+      return response.data;
+    } catch (error: any) {
+      throw toSecureChatApiError(
+        error,
+        error.response?.data?.error || error.message || "Couldn't edit this message.",
+      );
+    }
+  }
+
   /** Delete one of the viewer's own messages for everyone. */
   async deleteChatMessage(chatId: number, messageId: number): Promise<ApiResponse> {
     try {

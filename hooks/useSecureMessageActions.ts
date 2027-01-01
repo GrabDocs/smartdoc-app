@@ -29,12 +29,14 @@ import {
   buildCopyText,
   buildReplyTo,
   canDeleteMessage,
+  canEditMessage,
   capabilitiesFromHistory,
   compareMessages,
   createForwardSession,
   deleteCandidate,
   deleteErrorMessage,
   deleteWindowRemainingMs,
+  editErrorMessage,
   errorCodeOf,
   findFetchedMessage,
   hasCopyableText,
@@ -79,6 +81,7 @@ const ACTION_ICONS: Record<SecureMessageActionId, ActionMenuItem['icon']> = {
   select: 'checkmark-circle-outline',
   create_task: 'checkbox-outline',
   info: 'information-circle-outline',
+  edit: 'create-outline',
   delete: 'trash-outline',
 };
 
@@ -141,6 +144,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
   const [reply, setReply] = useState<{ chatId: number; quote: ReplyTo } | null>(null);
   const [selection, setSelection] = useState<{ chatId: number; ids: number[] } | null>(null);
   const [menu, setMenu] = useState<{ chatId: number; id: number } | null>(null);
+  const [editing, setEditing] = useState<{ chatId: number; id: number; content: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -300,6 +304,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
     setReply((r) => (r && r.chatId === chatId ? r : null));
     setSelection((s) => (s && s.chatId === chatId ? s : null));
     setMenu((m) => (m && m.chatId === chatId ? m : null));
+    setEditing((e) => (e && e.chatId === chatId ? e : null));
     setPickerOpen(false);
     setHighlightId(null);
     setLoadingOlder(false);
@@ -441,8 +446,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
         .getChatMessages(id, { limit: 1, quiet: true })
         .then((res: any) => {
           if (!res?.success || !Array.isArray(res.messages)) return;
-          const remaining = res.messages.filter((m: any) => !deleted!.has(Number(m?.id)));
-          opts.current.onPreviewRefresh(id, remaining[remaining.length - 1] ?? null);
+          opts.current.onPreviewRefresh(id, res.messages[res.messages.length - 1] ?? null);
         })
         .catch(() => {});
     },
@@ -494,6 +498,56 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
     },
     [performDelete],
   );
+
+  const editingId = editing && editing.chatId === chatId ? editing.id : null;
+  const cancelEdit = useCallback(() => setEditing(null), []);
+  const setEditingContent = useCallback((content: string) => {
+    setEditing((prev) => (prev ? { ...prev, content } : prev));
+  }, []);
+  const saveEdit = useCallback(async () => {
+    const current = editing;
+    const id = chatRef.current;
+    if (!current || !id || current.chatId !== id) return;
+    const content = current.content.trim();
+    if (!content) {
+      Toast.show({ type: 'error', text1: 'Message cannot be empty' });
+      return;
+    }
+    try {
+      const res: any = await api.editChatMessage(id, current.id, content);
+      if (!res?.success) throw toSecureChatApiError(res || {}, editErrorMessage(null));
+      const updated = res.message || {};
+      opts.current.setMessages((prev) =>
+        prev.map((m) =>
+          Number(m.id) === current.id
+            ? {
+                ...m,
+                ...updated,
+                content,
+                is_edited: true,
+                can_delete: typeof updated.can_delete === 'boolean' ? updated.can_delete : m.can_delete,
+              }
+            : m,
+        ),
+      );
+      setEditing(null);
+      Toast.show({ type: 'success', text1: 'Message updated' });
+      api
+        .getChatMessages(id, { limit: 1, quiet: true })
+        .then((preview: any) => {
+          if (!preview?.success || !Array.isArray(preview.messages)) return;
+          opts.current.onPreviewRefresh(id, preview.messages[preview.messages.length - 1] ?? null);
+        })
+        .catch(() => {});
+    } catch (e) {
+      Toast.show({
+        type: 'error',
+        text1: "Couldn't edit",
+        text2: editErrorMessage(errorCodeOf(e)),
+        visibilityTime: 4000,
+      });
+    }
+  }, [editing]);
 
   // -------------------------------------------------------------------------
   // Paging and jumping
@@ -843,6 +897,7 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
             currentUserId: o.currentUserId,
             hasPendingSend: o.hasPendingSend,
           }),
+        canEdit: canEditMessage(msg, chatMessages(id), { currentUserId: o.currentUserId }),
       });
     },
     [chatMessages],
@@ -867,6 +922,10 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
           return opts.current.onCreateTask?.(msg);
         case 'info':
           return later(() => opts.current.onShowInfo?.(msg));
+        case 'edit':
+          return later(() => {
+            setEditing({ chatId: id, id: messageId, content: messageText(msg) });
+          });
         case 'delete':
           return later(() => confirmDelete(id, messageId));
         case 'jump':
@@ -972,8 +1031,8 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
     isActionableMessage(msg, chatId) && !selectionMode ? () => openMenu(Number(msg.id)) : undefined;
 
   const listExtraData = useMemo(
-    () => ({ selectedIds, highlightId, metaVersion, deletableId, screenReader, chatId, canReply }),
-    [selectedIds, highlightId, metaVersion, deletableId, screenReader, chatId, canReply],
+    () => ({ selectedIds, highlightId, metaVersion, deletableId, screenReader, chatId, canReply, editingId }),
+    [selectedIds, highlightId, metaVersion, deletableId, screenReader, chatId, canReply, editingId],
   );
 
   const onJump = useCallback((id: number) => void jumpToMessage(id), [jumpToMessage]);
@@ -982,6 +1041,11 @@ export function useSecureMessageActions<T extends ActionableMessage>(options: Us
     enabled: !!chatId,
     capabilities,
     replyTarget,
+    editingId,
+    editingContent: editing && editing.chatId === chatId ? editing.content : '',
+    setEditingContent,
+    saveEdit,
+    cancelEdit,
     selectionMode,
     hasMore,
     loadingOlder,

@@ -6,6 +6,7 @@ import {
   hydrateChatsTabScreenCache,
   persistChatsTabListCache,
   historyResponseFromChatsTabCache,
+  inferredChatsTabHasMore,
   persistChatsTabMessagesCache,
   readChatsTabMessagesCache,
   resetChatsTabScreenCacheHydrationForTests,
@@ -63,6 +64,8 @@ describe('chats tab screen cache', () => {
       success: true,
       pagination: { has_more: true },
     });
+    expect(inferredChatsTabHasMore({ messages: new Array(50).fill({ id: 1 }), timestamp: Date.now() })).toBe(false);
+    expect(inferredChatsTabHasMore({ messages: [], timestamp: Date.now(), pagination: { has_more: true } })).toBe(true);
   });
 
   it('waits for an in-flight list hydrate instead of treating it as done', async () => {

@@ -111,6 +111,7 @@ export function applySecureChatReceipts<T extends SecureChatRow>(
 /** Chat-list preview. A message with only files has empty content. */
 export function secureChatPreview(message: any): string {
   if (!message) return '';
+  if (message.is_deleted) return 'Deleted';
   const content = typeof message.content === 'string' ? message.content : '';
   if (content.trim()) return content;
   const raw = [message.metadata?.attachments, message.attachments].find((list) => Array.isArray(list) && list.length);
