@@ -463,5 +463,5 @@ const styles = StyleSheet.create({
   headerActionBtn: { padding: 6 },
   bodyHost: { flex: 1 },
   body: { flex: 1, overflow: 'hidden' },
-  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 20 },
+  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 20, elevation: 20 },
 });

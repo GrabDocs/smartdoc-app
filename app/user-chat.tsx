@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { USER_CHAT_OPEN_OWNER, clearOpenSecureChatOwner, isViewingOpenSecureChat, setOpenSecureChatId } from '../utils/openSecureChat';
 import { ackOpenSecureChat, ackSecureChatThrough, nextSecureChatUnreadCount } from '../utils/secureChatReceipts';
 import {
@@ -48,6 +48,15 @@ import { useLimitError } from '../contexts/LimitErrorContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useChatConnectivity } from '../hooks/useChatConnectivity';
 import { userChatFavoritesStorageKey } from '../services/userScopedCache';
+import {
+  historyResponseFromMessagesCache,
+  hydrateUserChatScreenCache,
+  invalidateUserChatMessagesCache,
+  readUserChatMessagesCache,
+  readUserMessagesListCache,
+  writeUserChatMessagesCache,
+  writeUserMessagesListCache,
+} from '../utils/userChatScreenCache';
 import { useThemeColors } from '../hooks/useThemeColors';
 import { apiService as api } from '../services/api';
 import { secureStorage } from '../utils/storage';
@@ -242,8 +251,13 @@ function UserChatScreen() {
     return () => sub.remove();
   }, []);
   const [newMessage, setNewMessage] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [listHydrated, setListHydrated] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const openedRouteChatIdRef = useRef<number | null>(null);
+  const [messagesListVisible, setMessagesListVisible] = useState(true);
+  const initialPinRef = useRef(false);
+  const messagesLoadSeqRef = useRef(0);
   const chatMoreButtonRef = useRef<View>(null);
   const [chatMenuVisible, setChatMenuVisible] = useState(false);
   const [chatMenuAnchor, setChatMenuAnchor] = useState({ top: 0, right: 0 });
@@ -256,6 +270,10 @@ function UserChatScreen() {
   // Pagination for the chat list
   const [chatOffset, setChatOffset] = useState(0);
   const [hasMoreChats, setHasMoreChats] = useState(false);
+  const chatOffsetRef = useRef(0);
+  const hasMoreChatsRef = useRef(false);
+  chatOffsetRef.current = chatOffset;
+  hasMoreChatsRef.current = hasMoreChats;
   const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
   /** Ignore stale getChats responses when switching active ↔ archived quickly. */
   const chatsLoadSeqRef = useRef(0);
@@ -298,6 +316,10 @@ function UserChatScreen() {
   const socketRef = useRef<Socket | null>(null);
   const socketInitCancelledRef = useRef(false);
   const messagesListRef = useRef<SectionList>(null);
+  const chatsRef = useRef<Chat[]>([]);
+  chatsRef.current = chats;
+  const loadMessagesRef = useRef<(chatId: number) => Promise<void>>(async () => {});
+  const skipNextFocusReloadRef = useRef(true);
   const [isConnected, setIsConnected] = useState(false);
   const [otherUserOnline, setOtherUserOnline] = useState(false);
   const [typingUsers, setTypingUsers] = useState<{ [userId: number]: string }>({}); // userId -> username
@@ -708,20 +730,64 @@ function UserChatScreen() {
   const scrollToBottom = (animated = true) => {
     scrollToBottomTimersRef.current.forEach(t => clearTimeout(t));
     scrollToBottomTimersRef.current = [];
+    const pinningOpen = initialPinRef.current;
+    const useAnimated = pinningOpen ? false : animated;
     const attempt = () => {
       const list = messagesListRef.current;
       if (!list) return;
       const scrollResponder = (list as any).getScrollResponder?.();
       if (scrollResponder?.scrollToEnd) {
-        scrollResponder.scrollToEnd({ animated });
+        scrollResponder.scrollToEnd({ animated: useAnimated });
       }
     };
-    scrollToBottomTimersRef.current.push(setTimeout(attempt, 50));
-    scrollToBottomTimersRef.current.push(setTimeout(attempt, 250));
-    scrollToBottomTimersRef.current.push(setTimeout(attempt, 600));
+    attempt();
+    scrollToBottomTimersRef.current.push(setTimeout(attempt, 16));
+    scrollToBottomTimersRef.current.push(setTimeout(() => {
+      attempt();
+      if (pinningOpen) {
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
+      }
+    }, pinningOpen ? 32 : 600));
+  };
+
+  const restoreCachedHistory = (chatId: number, cached: NonNullable<ReturnType<typeof readUserChatMessagesCache<ChatMessage>>>) => {
+    if (!secureActionsRef.current) return cached.messages;
+    return secureActionsRef.current.ingestHistory(
+      chatId,
+      historyResponseFromMessagesCache(cached),
+      cached.messages,
+      'replace',
+    );
+  };
+
+  const beginChatOpen = async (chatId: number) => {
+    messagesLoadSeqRef.current += 1;
+    initialPinRef.current = true;
+    await hydrateUserChatScreenCache(authUser?.id);
+    const cached = readUserChatMessagesCache<ChatMessage>(authUser?.id, chatId);
+    if (cached) {
+      setMessages(restoreCachedHistory(chatId, cached));
+      setMessagesLoading(false);
+      setMessagesListVisible(false);
+      secureActionsRef.current?.pinToBottom();
+    } else {
+      setMessages([]);
+      setMessagesLoading(true);
+      setMessagesListVisible(false);
+    }
+  };
+
+  const findChatForOpen = (chatId: number): Chat | undefined => {
+    return (
+      chatsRef.current.find((c) => Number(c.id) === Number(chatId)) ||
+      readUserMessagesListCache<Chat>(authUser?.id, 'active')?.chats.find((c) => Number(c.id) === Number(chatId)) ||
+      readUserMessagesListCache<Chat>(authUser?.id, 'archived')?.chats.find((c) => Number(c.id) === Number(chatId))
+    );
   };
 
   useEffect(() => {
+    void hydrateUserChatScreenCache(authUser?.id);
     loadUserProfile();
     loadWorkspaces();
     loadFavorites();
@@ -773,20 +839,16 @@ function UserChatScreen() {
       // If chatId is provided, find and select it (or create minimal chat and load messages)
       if (params.chatId) {
         const chatId = parseInt(params.chatId as string);
-        const chat = chats.find(c => c.id === chatId);
-        
-        if (chat) {
-          setSelectedChat(chat);
-          selectedChatRef.current = chat;
-          setOpenSecureChatId(chatId, USER_CHAT_OPEN_OWNER);
-          loadMessages(chatId);
+        if (openedRouteChatIdRef.current === chatId && Number(selectedChatRef.current?.id) === chatId) {
           router.setParams({});
           return;
         }
-        // Chat not in list (e.g. opened via context before list refreshed): still load existing conversation
+        openedRouteChatIdRef.current = chatId;
+        await hydrateUserChatScreenCache(authUser?.id);
+        const known = findChatForOpen(chatId) || chats.find(c => c.id === chatId);
         const chatType = (params.chatType === 'workspace' ? 'workspace' : 'user_direct') as 'user_direct' | 'workspace';
         const workspaceName = (params.workspaceName as string) || 'Chat';
-        const minimalChat: Chat = {
+        const chatToOpen: Chat = known || {
           id: chatId,
           title: chatType === 'workspace' ? `#${workspaceName}` : 'Chat',
           type: chatType,
@@ -799,11 +861,23 @@ function UserChatScreen() {
             ? { id: parseInt(params.workspaceId as string), name: params.workspaceName as string, slug: '' }
             : undefined,
         };
-        setSelectedChat(minimalChat);
-        selectedChatRef.current = minimalChat;
+        setSelectedChat(chatToOpen);
+        selectedChatRef.current = chatToOpen;
         setOpenSecureChatId(chatId, USER_CHAT_OPEN_OWNER);
         setIsNewChat(false);
+        await beginChatOpen(chatId);
         loadMessages(chatId);
+        if (!known || !known.participants?.length || known.title === 'Chat') {
+          void api.getChats(USER_CHAT_PAGE_SIZE, 0, false).then((response: any) => {
+            const raw = Array.isArray(response?.chats) ? response.chats.find((c: any) => Number(c.id) === chatId) : null;
+            if (!raw || Number(selectedChatRef.current?.id) !== chatId) return;
+            const fresh = rawChatToChat(raw);
+            setSelectedChat((prev) => (prev && Number(prev.id) === chatId ? { ...prev, ...fresh } : prev));
+            selectedChatRef.current = selectedChatRef.current
+              ? { ...selectedChatRef.current, ...fresh }
+              : fresh;
+          }).catch(() => {});
+        }
         router.setParams({});
         return;
       }
@@ -855,6 +929,7 @@ function UserChatScreen() {
             setSelectedChat(newChat);
             selectedChatRef.current = newChat;
             setOpenSecureChatId(newChat.id, USER_CHAT_OPEN_OWNER);
+            await beginChatOpen(chatData.id);
             loadMessages(chatData.id);
           }
         } catch (error: any) {
@@ -921,17 +996,32 @@ function UserChatScreen() {
   const loadChats = useCallback(async (mode: 'active' | 'archived' = listModeRef.current) => {
     const seq = ++chatsLoadSeqRef.current;
     const archivedOnly = mode === 'archived';
+    const cached = readUserMessagesListCache<Chat>(authUser?.id, mode);
+    const keepVisibleList = Boolean(cached?.chats.length) || chatsRef.current.length > 0;
     try {
-      setLoading(true);
+      if (!keepVisibleList) setLoading(true);
       const response = await api.getChats(USER_CHAT_PAGE_SIZE, 0, archivedOnly);
       if (seq !== chatsLoadSeqRef.current) return;
       if (response.success && Array.isArray((response as any).chats)) {
         const rawChats = ((response as any).chats as any[]).filter(
           (c) => !!c.is_archived === archivedOnly,
         );
-        setChats(rawChats.map(rawChatToChat));
-        setHasMoreChats((response as any).pagination?.has_more ?? false);
-        setChatOffset(USER_CHAT_PAGE_SIZE);
+        const nextChats = rawChats.map(rawChatToChat);
+        const firstPageIds = new Set(nextChats.map((c) => c.id));
+        const preservedTail = chatsRef.current.filter((c) => !firstPageIds.has(c.id));
+        const mergedChats = preservedTail.length > 0 ? [...nextChats, ...preservedTail] : nextChats;
+        const hasMore = preservedTail.length > 0
+          ? hasMoreChatsRef.current || ((response as any).pagination?.has_more ?? false)
+          : ((response as any).pagination?.has_more ?? false);
+        const nextOffset = preservedTail.length > 0 ? Math.max(chatOffsetRef.current, USER_CHAT_PAGE_SIZE) : USER_CHAT_PAGE_SIZE;
+        setChats(mergedChats);
+        setHasMoreChats(hasMore);
+        setChatOffset(nextOffset);
+        writeUserMessagesListCache(authUser?.id, mode, {
+          chats: mergedChats,
+          hasMore,
+          offset: nextOffset,
+        });
         // Merge server favorites so web favorites show on mobile
         setFavoriteChatIds(prev => {
           const next = new Set(prev);
@@ -941,7 +1031,7 @@ function UserChatScreen() {
           persistFavoriteChats(next);
           return next;
         });
-      } else {
+      } else if (!keepVisibleList) {
         // Don't keep the previous mode's list under the wrong title.
         setChats([]);
         setHasMoreChats(false);
@@ -949,7 +1039,7 @@ function UserChatScreen() {
       }
     } catch (error) {
       console.error('Failed to load chats:', error);
-      if (seq === chatsLoadSeqRef.current) {
+      if (seq === chatsLoadSeqRef.current && !keepVisibleList) {
         setChats([]);
         setHasMoreChats(false);
         setChatOffset(0);
@@ -960,15 +1050,59 @@ function UserChatScreen() {
         setRefreshing(false);
       }
     }
-  }, [persistFavoriteChats]);
+  }, [authUser?.id, persistFavoriteChats]);
+
+  useLayoutEffect(() => {
+    let cancelled = false;
+    const applyCachedList = () => {
+      const cached = readUserMessagesListCache<Chat>(authUser?.id, listMode);
+      if (cached) {
+        setChats(cached.chats);
+        setHasMoreChats(cached.hasMore);
+        setChatOffset(cached.offset);
+        setLoading(false);
+        return true;
+      }
+      setChats([]);
+      setChatOffset(0);
+      setHasMoreChats(false);
+      return false;
+    };
+    applyCachedList();
+    if (readUserMessagesListCache<Chat>(authUser?.id, listMode)) setListHydrated(true);
+    void (async () => {
+      await hydrateUserChatScreenCache(authUser?.id);
+      if (cancelled) return;
+      const restored = applyCachedList();
+      setListHydrated(true);
+      if (!restored) setLoading(true);
+      void loadChats(listMode);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [listMode, authUser?.id, loadChats]);
 
   useEffect(() => {
-    setChats([]);
-    setChatOffset(0);
-    setHasMoreChats(false);
-    setLoading(true);
-    void loadChats(listMode);
-  }, [listMode, authUser?.id, loadChats]);
+    if (loading || !listHydrated) return;
+    writeUserMessagesListCache(authUser?.id, listMode, {
+      chats,
+      hasMore: hasMoreChats,
+      offset: chatOffset,
+    });
+  }, [authUser?.id, chatOffset, chats, hasMoreChats, listHydrated, listMode, loading]);
+
+  useEffect(() => {
+    const open = selectedChatRef.current;
+    if (!open) return;
+    const fresh = chats.find((c) => Number(c.id) === Number(open.id));
+    if (!fresh) return;
+    if (open.participants.length === 0 || open.title === 'Chat' || open.title !== fresh.title) {
+      const next = { ...open, ...fresh };
+      setSelectedChat(next);
+      selectedChatRef.current = next;
+    }
+  }, [chats, selectedChat?.id]);
 
   const loadMoreChats = async () => {
     if (isLoadingMoreChats || !hasMoreChats) return;
@@ -1205,8 +1339,24 @@ function UserChatScreen() {
   };
 
   const loadMessages = async (chatId: number) => {
+    const seq = messagesLoadSeqRef.current;
+    await hydrateUserChatScreenCache(authUser?.id);
+    if (seq !== messagesLoadSeqRef.current) return;
+    const cached = readUserChatMessagesCache<ChatMessage>(authUser?.id, chatId);
+    if (
+      cached &&
+      Number(selectedChatRef.current?.id) === Number(chatId) &&
+      messagesRef.current.length === 0
+    ) {
+      setMessages(restoreCachedHistory(chatId, cached));
+      setMessagesLoading(false);
+      setMessagesListVisible(false);
+    }
+    const keepVisibleMessages =
+      (cached != null) ||
+      (Number(selectedChatRef.current?.id) === Number(chatId) && messagesRef.current.length > 0);
     try {
-      setMessagesLoading(true);
+      if (!keepVisibleMessages) setMessagesLoading(true);
       
       // Ensure userProfile is loaded before determining message ownership
       if (!userProfile) {
@@ -1214,6 +1364,8 @@ function UserChatScreen() {
       }
       
       const response = await api.getChatMessages(chatId);
+      if (seq !== messagesLoadSeqRef.current) return;
+      if (Number(selectedChatRef.current?.id) !== Number(chatId)) return;
       if (response.success && (response as any).messages) {
         // Use auth user id first (available immediately) so sent messages are always on the right on first open
         const userId = currentUserIdRef.current ?? userProfile?.id;
@@ -1223,8 +1375,28 @@ function UserChatScreen() {
         const convertedMessages = secureActionsRef.current
           ? secureActionsRef.current.ingestHistory(chatId, response, parsedMessages, 'retain')
           : parsedMessages;
-        secureActionsRef.current?.pinToBottom();
+        if (secureActionsRef.current?.shouldAutoScroll() ?? true) {
+          secureActionsRef.current?.pinToBottom();
+        }
         setMessages(convertedMessages);
+        writeUserChatMessagesCache(authUser?.id, chatId, convertedMessages, {
+          hasMore: !!(response as any).pagination?.has_more,
+          capabilities: (response as any).capabilities,
+          pagination: (response as any).pagination,
+        });
+        const chatMeta = (response as any).chat || (response as any).data?.chat;
+        if (chatMeta && Number(selectedChatRef.current?.id) === Number(chatId)) {
+          const mapped = rawChatToChat({
+            ...(selectedChatRef.current || {}),
+            ...chatMeta,
+            id: chatId,
+            display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
+          });
+          setSelectedChat((prev) => (prev && Number(prev.id) === Number(chatId) ? { ...prev, ...mapped } : prev));
+          selectedChatRef.current = selectedChatRef.current
+            ? { ...selectedChatRef.current, ...mapped }
+            : mapped;
+        }
         if (isViewingOpenSecureChat(chatId)) {
           void ackOpenSecureChat(chatId, convertedMessages);
           setChats(prev => prev.map(chat => chat.id === chatId ? { ...chat, unread_count: 0 } : chat));
@@ -1232,8 +1404,12 @@ function UserChatScreen() {
       } else {
         console.warn(`⚠️ No messages found for chat ${chatId}`);
         setMessages([]);
+        writeUserChatMessagesCache(authUser?.id, chatId, [], { hasMore: false });
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
       }
     } catch (error: any) {
+      if (seq !== messagesLoadSeqRef.current) return;
       console.error(`❌ Failed to load messages for chat ${chatId}:`, error.message || error);
       // If chat doesn't exist, clear messages, refresh chat list, and navigate back
       if (error.message?.includes('Chat not found') || 
@@ -1241,21 +1417,28 @@ function UserChatScreen() {
           error.message?.includes('not found') ||
           error.response?.status === 404) {
         console.warn(`⚠️ Chat ${chatId} not found, refreshing chat list and clearing selection`);
+        invalidateUserChatMessagesCache(authUser?.id, chatId);
         setMessages([]);
         setSelectedChat(null);
         setIsNewChat(false);
+        setMessagesListVisible(true);
         // Refresh the chat list to remove stale chat IDs
         loadChats();
         // Show user-friendly message
         Alert.alert('Chat Not Found', 'This chat may have been deleted or you no longer have access to it.');
-      } else {
+      } else if (!keepVisibleMessages) {
         // Show error for other cases
         Alert.alert('Error', error.message || 'Failed to load messages. Please try again.');
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
       }
     } finally {
-      setMessagesLoading(false);
+      if (seq === messagesLoadSeqRef.current) {
+        setMessagesLoading(false);
+      }
     }
   };
+  loadMessagesRef.current = loadMessages;
 
   const handleChatPress = (chat: Chat) => {
     const nextChat = listMode === 'archived' ? { ...chat, is_archived: true } : chat;
@@ -1265,7 +1448,7 @@ function UserChatScreen() {
     setIsNewChat(false);
     setSelectedRecipient(null);
     setAttachedFiles([]);
-    loadMessages(chat.id);
+    void beginChatOpen(chat.id).then(() => loadMessages(chat.id));
   };
 
   const handleNewChat = () => {
@@ -1354,7 +1537,7 @@ function UserChatScreen() {
                       selectedChatRef.current = acceptedChat;
                       setOpenSecureChatId(acceptedChat.id, USER_CHAT_OPEN_OWNER);
                       loadChats();
-                      loadMessages(acceptedChat.id);
+                      void beginChatOpen(acceptedChat.id).then(() => loadMessages(acceptedChat.id));
                     }
                   } catch (err: any) {
                     Alert.alert('Error', err?.message || 'Could not accept');
@@ -1426,7 +1609,7 @@ function UserChatScreen() {
         setOpenSecureChatId(newChat.id, USER_CHAT_OPEN_OWNER);
         setSelectedRecipient(null);
         setNewMessage('');
-        loadMessages(newChat.id);
+        void beginChatOpen(newChat.id).then(() => loadMessages(newChat.id));
       }
     } catch (error) {
       console.error('Failed to create chat:', error);
@@ -1794,12 +1977,11 @@ function UserChatScreen() {
 
   const messageSectionsRef = useRef(messageSections);
   messageSectionsRef.current = messageSections;
-  const chatsRef = useRef(chats);
   chatsRef.current = chats;
 
   const forwardedChatRow = (target: ForwardedChat): Chat => {
     const latest = target.messages[target.messages.length - 1];
-    const existing = chatsRef.current.find((c) => Number(c.id) === target.chatId);
+    const existing = chatsRef.current.find((c) => Number(c.id) === target.chatId) || findChatForOpen(target.chatId);
     const patch = latest ? previewPatch(latest, currentUserIdRef.current) : {};
     if (existing) return { ...existing, ...patch };
     const now = new Date().toISOString();
@@ -1890,8 +2072,23 @@ function UserChatScreen() {
       setNewMessage('');
       setTypingUsers({});
       setReceiptSheetMessageId(null);
-      setMessages([]);
       handleChatPress(forwardedChatRow(target));
+      if (!forwardedChatRow(target).participants?.length) {
+        void api.getChatMessages(target.chatId, { quiet: true }).then((response: any) => {
+          const chatMeta = response?.chat || response?.data?.chat;
+          if (!chatMeta || Number(selectedChatRef.current?.id) !== Number(target.chatId)) return;
+          const mapped = rawChatToChat({
+            ...(selectedChatRef.current || {}),
+            ...chatMeta,
+            id: target.chatId,
+            display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
+          });
+          setSelectedChat((prev) => (prev && Number(prev.id) === Number(target.chatId) ? { ...prev, ...mapped } : prev));
+          selectedChatRef.current = selectedChatRef.current
+            ? { ...selectedChatRef.current, ...mapped }
+            : mapped;
+        }).catch(() => {});
+      }
     },
     onCreateTask: isHomeAppVisible('tasks')
       ? (msg) => {
@@ -1918,11 +2115,38 @@ function UserChatScreen() {
   };
 
   useEffect(() => {
-    if (messageSections.length === 0) return;
+    if (messageSections.length === 0) {
+      if (!messagesLoading && selectedChat) {
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
+      }
+      return;
+    }
     const last = messageSections[messageSections.length - 1];
     if (!last?.data.length) return;
     autoScrollToBottom(false);
-  }, [messageSections]);
+  }, [messageSections, messagesLoading, selectedChat]);
+
+  useEffect(() => {
+    const chatId = selectedChat?.id;
+    if (!chatId || messagesLoading) return;
+    writeUserChatMessagesCache(authUser?.id, chatId, messages);
+  }, [authUser?.id, messages, messagesLoading, selectedChat?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (skipNextFocusReloadRef.current) {
+        skipNextFocusReloadRef.current = false;
+        return;
+      }
+      const openChatId = selectedChatRef.current?.id;
+      if (openChatId) {
+        void loadMessagesRef.current(openChatId);
+        return;
+      }
+      void loadChats(listModeRef.current);
+    }, [loadChats])
+  );
 
   // When keyboard opens, scroll so last message stays visible above the keyboard
   useEffect(() => {
@@ -2993,6 +3217,9 @@ function UserChatScreen() {
             }
             if (selectedChat || isNewChat) {
               // If in a chat, go back to chat list
+              messagesLoadSeqRef.current += 1;
+              initialPinRef.current = false;
+              setMessagesListVisible(true);
               setSelectedChat(null);
               setIsNewChat(false);
               setSelectedRecipient(null);
@@ -3023,11 +3250,27 @@ function UserChatScreen() {
                 {truncateAppHeaderTitle(selectedChat?.title || 'Chat')}
               </AppHeaderTitle>
               <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 8, marginTop: 2 }}>
-                <Text style={dynamicStyles.headerSubtitle}>
-                  {selectedChat.participants.length} participant{selectedChat.participants.length !== 1 ? 's' : ''}
-                </Text>
+                <View
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                  accessible
+                  accessibilityLabel={`${selectedChat.participants.length} participant${selectedChat.participants.length !== 1 ? 's' : ''}`}
+                >
+                  <Ionicons name="person-outline" size={13} color={colors.textSecondary} />
+                  <Text style={dynamicStyles.headerSubtitle}>
+                    {selectedChat.participants.length}
+                  </Text>
+                </View>
                 {isConnected && otherUserOnline && (
-                  <Text style={{ fontSize: 10, color: colors.textSecondary }}>• Connected</Text>
+                  <View
+                    accessibilityLabel="Online"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#22C55E',
+                      flexShrink: 0,
+                    }}
+                  />
                 )}
                 {(selectedChat.type === 'user_direct' || selectedChat.type === 'direct') ? (
                   <ClientsButton itemType="user_chat" itemId={selectedChat.id} compact allowCreate />
@@ -3106,7 +3349,7 @@ function UserChatScreen() {
                   : 'Type @ to find teammates or workspaces to message privately'}
               </Text>
             </View>
-          ) : messagesLoading ? (
+          ) : messagesLoading && messages.length === 0 ? (
             <View style={dynamicStyles.emptyContainer}>
               <ActivityIndicator size="large" color="#007AFF" />
             </View>
@@ -3136,7 +3379,7 @@ function UserChatScreen() {
                 setTimeout(() => autoScrollToBottom(false), 400);
               }}
               stickySectionHeadersEnabled={false}
-              style={dynamicStyles.messagesList}
+              style={[dynamicStyles.messagesList, { opacity: messagesListVisible ? 1 : 0 }]}
               contentContainerStyle={{ paddingBottom: 16 }}
               refreshControl={
                 <RefreshControl
@@ -3147,7 +3390,7 @@ function UserChatScreen() {
                   }}
                 />
               }
-              onContentSizeChange={() => autoScrollToBottom(true)}
+              onContentSizeChange={() => autoScrollToBottom(false)}
               onLayout={() => autoScrollToBottom(false)}
             />
             </MessageListGestureRoot>
@@ -3363,7 +3606,9 @@ function UserChatScreen() {
         </View>
       </View>
 
-      {loading ? (
+      {!listHydrated && chats.length === 0 ? (
+        <View style={dynamicStyles.emptyContainer} />
+      ) : loading ? (
         <View style={dynamicStyles.emptyContainer}>
           <ActivityIndicator size="large" color="#007AFF" />
         </View>

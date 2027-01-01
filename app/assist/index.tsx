@@ -669,19 +669,19 @@ export default function AssistTodayScreen() {
     }
   };
 
+  const listOpen = Boolean(sectionPanel);
+
   const fromMenu = (action: () => void) => {
     setMenuItem(null);
+    if (listOpen) {
+      action();
+      return;
+    }
     setTimeout(action, SHEET_SWAP_MS);
   };
 
   const openMenu = (item: AssistBriefItem) => {
-    if (!sectionPanel) {
-      setMenuItem(item);
-      return;
-    }
-    // iOS can't show the menu on top of the open list, so close the list first.
-    setSectionPanel(null);
-    setTimeout(() => setMenuItem(item), SHEET_SWAP_MS);
+    setMenuItem(item);
   };
 
   const openItemSource = (item: AssistBriefItem) => {
@@ -967,37 +967,163 @@ export default function AssistTodayScreen() {
         {renderBody()}
       </ScrollView>
 
-      <Sheet visible={menuItem !== null} title={menuItem?.title || ''} onClose={() => setMenuItem(null)} palette={palette}>
-        {menuItem ? (
-          <>
-            <SheetAction icon="calendar-outline" label="Add to calendar" onPress={() => fromMenu(() => openCalendarSheet(menuItem))} palette={palette} />
-            {isHomeAppVisible('tasks') ? (
-              <SheetAction
-                icon="checkbox-outline"
-                label="Create a task"
-                onPress={() => fromMenu(() => router.push(createTaskHref({
-                  title: menuItem.title,
-                  description: menuItem.detail || undefined,
-                  due_at: menuItem.due_at,
-                  source_type: ownerId ? undefined : 'assist_brief_item',
-                  source_id: ownerId ? undefined : menuItem.id,
-                }) as any))}
-                palette={palette}
-              />
-            ) : null}
-            <SheetAction icon="create-outline" label="Edit" onPress={() => fromMenu(() => openEdit(menuItem))} palette={palette} />
-            <SheetAction icon="close-circle-outline" label="Dismiss" onPress={() => fromMenu(() => void dismiss(menuItem))} palette={palette} />
-          </>
-        ) : null}
-      </Sheet>
+      {listOpen ? null : (
+        <Sheet visible={menuItem !== null} title={menuItem?.title || ''} onClose={() => setMenuItem(null)} palette={palette}>
+          {menuItem ? (
+            <>
+              <SheetAction icon="calendar-outline" label="Add to calendar" onPress={() => fromMenu(() => openCalendarSheet(menuItem))} palette={palette} />
+              {isHomeAppVisible('tasks') ? (
+                <SheetAction
+                  icon="checkbox-outline"
+                  label="Create a task"
+                  onPress={() => fromMenu(() => router.push(createTaskHref({
+                    title: menuItem.title,
+                    description: menuItem.detail || undefined,
+                    due_at: menuItem.due_at,
+                    source_type: ownerId ? undefined : 'assist_brief_item',
+                    source_id: ownerId ? undefined : menuItem.id,
+                  }) as any))}
+                  palette={palette}
+                />
+              ) : null}
+              <SheetAction icon="create-outline" label="Edit" onPress={() => fromMenu(() => openEdit(menuItem))} palette={palette} />
+              <SheetAction icon="close-circle-outline" label="Dismiss" onPress={() => fromMenu(() => void dismiss(menuItem))} palette={palette} />
+            </>
+          ) : null}
+        </Sheet>
+      )}
 
       <MinimizableBottomSheet
-        visible={Boolean(sectionPanel)}
-        onClose={() => setSectionPanel(null)}
+        visible={listOpen}
+        onClose={() => {
+          setSectionPanel(null);
+          setMenuItem(null);
+          setEditing(null);
+          setCalendarItem(null);
+        }}
         title={sectionPanel?.title || ''}
         subtitle={sectionPanel ? `${sectionPanel.items.length} ${sectionPanel.items.length === 1 ? 'item' : 'items'}` : undefined}
         heightRatio={0.9}
         minimizable={false}
+        overlay={
+          listOpen ? (
+            <>
+              <Sheet
+                visible={menuItem !== null}
+                title={menuItem?.title || ''}
+                onClose={() => setMenuItem(null)}
+                palette={palette}
+                presentation="overlay"
+              >
+                {menuItem ? (
+                  <>
+                    <SheetAction icon="calendar-outline" label="Add to calendar" onPress={() => fromMenu(() => openCalendarSheet(menuItem))} palette={palette} />
+                    {isHomeAppVisible('tasks') ? (
+                      <SheetAction
+                        icon="checkbox-outline"
+                        label="Create a task"
+                        onPress={() => fromMenu(() => router.push(createTaskHref({
+                          title: menuItem.title,
+                          description: menuItem.detail || undefined,
+                          due_at: menuItem.due_at,
+                          source_type: ownerId ? undefined : 'assist_brief_item',
+                          source_id: ownerId ? undefined : menuItem.id,
+                        }) as any))}
+                        palette={palette}
+                      />
+                    ) : null}
+                    <SheetAction icon="create-outline" label="Edit" onPress={() => fromMenu(() => openEdit(menuItem))} palette={palette} />
+                    <SheetAction icon="close-circle-outline" label="Dismiss" onPress={() => fromMenu(() => void dismiss(menuItem))} palette={palette} />
+                  </>
+                ) : null}
+              </Sheet>
+              <Sheet
+                visible={editing !== null}
+                title="Edit item"
+                onClose={() => setEditing(null)}
+                footer={<PrimaryButton label="Save" disabled={!editTitle.trim()} onPress={() => void saveEdit()} palette={palette} />}
+                palette={palette}
+                presentation="overlay"
+              >
+                <Text style={[styles.sheetText, { color: palette.muted }]}>This changes the item in Assist only. The original email stays the same.</Text>
+                <TextInput
+                  value={editTitle}
+                  onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
+                  maxLength={ASSIST_TITLE_MAX_LENGTH}
+                  placeholder="Title"
+                  placeholderTextColor={palette.muted}
+                  accessibilityLabel="Title"
+                  style={fieldStyle(palette)}
+                />
+                <TextInput
+                  value={editDetail}
+                  onChangeText={setEditDetail}
+                  placeholder="Notes"
+                  placeholderTextColor={palette.muted}
+                  accessibilityLabel="Notes"
+                  multiline
+                  style={[fieldStyle(palette), styles.notes]}
+                />
+                <View style={styles.sheetRow}>
+                  <SheetAction
+                    icon="calendar-outline"
+                    label={editDue ? formatDue(`${editDue}T12:00:00`) || editDue : 'No due date'}
+                    onPress={openEditDuePicker}
+                    palette={palette}
+                  />
+                  {editDue ? <TextAction label="Clear" onPress={() => { setEditDue(''); setEditDueOpen(false); }} palette={palette} /> : null}
+                </View>
+                {editDueOpen && Platform.OS === 'ios' ? (
+                  <DateTimePicker
+                    value={editDueDate()}
+                    mode="date"
+                    display="inline"
+                    themeVariant={palette.isDark ? 'dark' : 'light'}
+                    accentColor={palette.accent}
+                    onChange={(_event, date) => { if (date) setEditDue(dueInputValue(date.toISOString())); }}
+                  />
+                ) : null}
+              </Sheet>
+              <Sheet
+                visible={calendarItem !== null}
+                title="Add to calendar"
+                onClose={() => { if (!calSaving) setCalendarItem(null); }}
+                footer={<PrimaryButton label="Add event" busy={calSaving} onPress={() => void confirmCalendar()} palette={palette} />}
+                palette={palette}
+                presentation="overlay"
+              >
+                <Text style={[styles.sheetText, { color: palette.muted }]}>
+                  {[calendarItem?.title, calDueHint ? 'The time is suggested from the due date.' : null].filter(Boolean).join('\n')}
+                </Text>
+                <Card palette={palette}>
+                  <SwitchRow first title="All day" value={calAllDay} onChange={setCalAllDay} palette={palette} />
+                  <DetailRow icon="time-outline" label="Starts" value={formatWhenLabel(calStart)} editable onPress={() => openCalPicker('start')} palette={palette} />
+                  {!calAllDay ? (
+                    <DetailRow icon="time-outline" label="Ends" value={formatWhenLabel(calEnd)} editable onPress={() => openCalPicker('end')} palette={palette} />
+                  ) : null}
+                </Card>
+                {Platform.OS === 'ios' && (showIosCalStart || (showIosCalEnd && !calAllDay)) ? (
+                  <DateTimePicker
+                    key={showIosCalStart ? 'start' : 'end'}
+                    value={showIosCalStart ? calStart : calEnd}
+                    mode="datetime"
+                    display="spinner"
+                    themeVariant={palette.isDark ? 'dark' : 'light'}
+                    onChange={(_event, date) => {
+                      if (!date) return;
+                      if (!showIosCalStart) {
+                        setCalEnd(date);
+                        return;
+                      }
+                      setCalStart(date);
+                      setCalEnd((prev) => (prev <= date ? new Date(date.getTime() + 60 * 60 * 1000) : prev));
+                    }}
+                  />
+                ) : null}
+              </Sheet>
+            </>
+          ) : null
+        }
       >
         <ScrollView contentContainerStyle={styles.panel}>
           {sectionPanel?.items.length
@@ -1006,89 +1132,93 @@ export default function AssistTodayScreen() {
         </ScrollView>
       </MinimizableBottomSheet>
 
-      <Sheet
-        visible={editing !== null}
-        title="Edit item"
-        onClose={() => setEditing(null)}
-        footer={<PrimaryButton label="Save" disabled={!editTitle.trim()} onPress={() => void saveEdit()} palette={palette} />}
-        palette={palette}
-      >
-        <Text style={[styles.sheetText, { color: palette.muted }]}>This changes the item in Assist only. The original email stays the same.</Text>
-        <TextInput
-          value={editTitle}
-          onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
-          maxLength={ASSIST_TITLE_MAX_LENGTH}
-          placeholder="Title"
-          placeholderTextColor={palette.muted}
-          accessibilityLabel="Title"
-          style={fieldStyle(palette)}
-        />
-        <TextInput
-          value={editDetail}
-          onChangeText={setEditDetail}
-          placeholder="Notes"
-          placeholderTextColor={palette.muted}
-          accessibilityLabel="Notes"
-          multiline
-          style={[fieldStyle(palette), styles.notes]}
-        />
-        <View style={styles.sheetRow}>
-          <SheetAction
-            icon="calendar-outline"
-            label={editDue ? formatDue(`${editDue}T12:00:00`) || editDue : 'No due date'}
-            onPress={openEditDuePicker}
+      {listOpen ? null : (
+        <>
+          <Sheet
+            visible={editing !== null}
+            title="Edit item"
+            onClose={() => setEditing(null)}
+            footer={<PrimaryButton label="Save" disabled={!editTitle.trim()} onPress={() => void saveEdit()} palette={palette} />}
             palette={palette}
-          />
-          {editDue ? <TextAction label="Clear" onPress={() => { setEditDue(''); setEditDueOpen(false); }} palette={palette} /> : null}
-        </View>
-        {editDueOpen && Platform.OS === 'ios' ? (
-          <DateTimePicker
-            value={editDueDate()}
-            mode="date"
-            display="inline"
-            themeVariant={palette.isDark ? 'dark' : 'light'}
-            accentColor={palette.accent}
-            onChange={(_event, date) => { if (date) setEditDue(dueInputValue(date.toISOString())); }}
-          />
-        ) : null}
-      </Sheet>
+          >
+            <Text style={[styles.sheetText, { color: palette.muted }]}>This changes the item in Assist only. The original email stays the same.</Text>
+            <TextInput
+              value={editTitle}
+              onChangeText={(value) => setEditTitle(value.slice(0, ASSIST_TITLE_MAX_LENGTH))}
+              maxLength={ASSIST_TITLE_MAX_LENGTH}
+              placeholder="Title"
+              placeholderTextColor={palette.muted}
+              accessibilityLabel="Title"
+              style={fieldStyle(palette)}
+            />
+            <TextInput
+              value={editDetail}
+              onChangeText={setEditDetail}
+              placeholder="Notes"
+              placeholderTextColor={palette.muted}
+              accessibilityLabel="Notes"
+              multiline
+              style={[fieldStyle(palette), styles.notes]}
+            />
+            <View style={styles.sheetRow}>
+              <SheetAction
+                icon="calendar-outline"
+                label={editDue ? formatDue(`${editDue}T12:00:00`) || editDue : 'No due date'}
+                onPress={openEditDuePicker}
+                palette={palette}
+              />
+              {editDue ? <TextAction label="Clear" onPress={() => { setEditDue(''); setEditDueOpen(false); }} palette={palette} /> : null}
+            </View>
+            {editDueOpen && Platform.OS === 'ios' ? (
+              <DateTimePicker
+                value={editDueDate()}
+                mode="date"
+                display="inline"
+                themeVariant={palette.isDark ? 'dark' : 'light'}
+                accentColor={palette.accent}
+                onChange={(_event, date) => { if (date) setEditDue(dueInputValue(date.toISOString())); }}
+              />
+            ) : null}
+          </Sheet>
 
-      <Sheet
-        visible={calendarItem !== null}
-        title="Add to calendar"
-        onClose={() => { if (!calSaving) setCalendarItem(null); }}
-        footer={<PrimaryButton label="Add event" busy={calSaving} onPress={() => void confirmCalendar()} palette={palette} />}
-        palette={palette}
-      >
-        <Text style={[styles.sheetText, { color: palette.muted }]}>
-          {[calendarItem?.title, calDueHint ? 'The time is suggested from the due date.' : null].filter(Boolean).join('\n')}
-        </Text>
-        <Card palette={palette}>
-          <SwitchRow first title="All day" value={calAllDay} onChange={setCalAllDay} palette={palette} />
-          <DetailRow icon="time-outline" label="Starts" value={formatWhenLabel(calStart)} editable onPress={() => openCalPicker('start')} palette={palette} />
-          {!calAllDay ? (
-            <DetailRow icon="time-outline" label="Ends" value={formatWhenLabel(calEnd)} editable onPress={() => openCalPicker('end')} palette={palette} />
-          ) : null}
-        </Card>
-        {Platform.OS === 'ios' && (showIosCalStart || (showIosCalEnd && !calAllDay)) ? (
-          <DateTimePicker
-            key={showIosCalStart ? 'start' : 'end'}
-            value={showIosCalStart ? calStart : calEnd}
-            mode="datetime"
-            display="spinner"
-            themeVariant={palette.isDark ? 'dark' : 'light'}
-            onChange={(_event, date) => {
-              if (!date) return;
-              if (!showIosCalStart) {
-                setCalEnd(date);
-                return;
-              }
-              setCalStart(date);
-              setCalEnd((prev) => (prev <= date ? new Date(date.getTime() + 60 * 60 * 1000) : prev));
-            }}
-          />
-        ) : null}
-      </Sheet>
+          <Sheet
+            visible={calendarItem !== null}
+            title="Add to calendar"
+            onClose={() => { if (!calSaving) setCalendarItem(null); }}
+            footer={<PrimaryButton label="Add event" busy={calSaving} onPress={() => void confirmCalendar()} palette={palette} />}
+            palette={palette}
+          >
+            <Text style={[styles.sheetText, { color: palette.muted }]}>
+              {[calendarItem?.title, calDueHint ? 'The time is suggested from the due date.' : null].filter(Boolean).join('\n')}
+            </Text>
+            <Card palette={palette}>
+              <SwitchRow first title="All day" value={calAllDay} onChange={setCalAllDay} palette={palette} />
+              <DetailRow icon="time-outline" label="Starts" value={formatWhenLabel(calStart)} editable onPress={() => openCalPicker('start')} palette={palette} />
+              {!calAllDay ? (
+                <DetailRow icon="time-outline" label="Ends" value={formatWhenLabel(calEnd)} editable onPress={() => openCalPicker('end')} palette={palette} />
+              ) : null}
+            </Card>
+            {Platform.OS === 'ios' && (showIosCalStart || (showIosCalEnd && !calAllDay)) ? (
+              <DateTimePicker
+                key={showIosCalStart ? 'start' : 'end'}
+                value={showIosCalStart ? calStart : calEnd}
+                mode="datetime"
+                display="spinner"
+                themeVariant={palette.isDark ? 'dark' : 'light'}
+                onChange={(_event, date) => {
+                  if (!date) return;
+                  if (!showIosCalStart) {
+                    setCalEnd(date);
+                    return;
+                  }
+                  setCalStart(date);
+                  setCalEnd((prev) => (prev <= date ? new Date(date.getTime() + 60 * 60 * 1000) : prev));
+                }}
+              />
+            ) : null}
+          </Sheet>
+        </>
+      )}
 
       <AssistSourceSheet visible={Boolean(sourcePanel)} content={sourcePanel} onClose={() => setSourcePanel(null)} />
 

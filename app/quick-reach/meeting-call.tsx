@@ -93,6 +93,8 @@ interface Meeting {
   hostUserIds?: string[];
   /** Present when row came from own vs invited-meetings merge */
   source?: MeetingSource;
+  /** Per-user archive flag. Live archived meetings still appear while the call is active. */
+  archived?: boolean;
 }
 
 function meetingMatchesSearch(meeting: Meeting, query: string): boolean {
@@ -428,6 +430,7 @@ function mapRawToMeetingListRow(m: any, source: MeetingSource): MeetingListRow |
     currentHostId: raw.current_host_id ?? raw.currentHostId ?? undefined,
     hostUserIds: extractReachHostUserIds(raw.meeting_hosts ?? raw.meetingHosts),
     source,
+    archived: raw.archived === true || raw.is_archived === true,
     sortTime,
     createdFallbackMs,
   };
@@ -697,7 +700,10 @@ export default function MeetingCallScreen() {
         const keys = [m.id, m.meetingId]
           .map((v) => normalizeMeetingIdForMerge(v))
           .filter(Boolean);
-        return !keys.some((k) => removedKeys.has(k));
+        if (keys.some((k) => removedKeys.has(k))) return false;
+        // Archived meetings stay on Live only while the call is active.
+        if (m.archived && m.status !== 'active') return false;
+        return true;
       });
 
       console.log(`📱 Meetings loaded in ${loadTime}ms`, {
@@ -1522,7 +1528,9 @@ export default function MeetingCallScreen() {
       try {
         const res = await apiClient.archiveMeeting(meeting.id);
         if (res.success) {
-          removeMeetingFromLocalList(meeting);
+          if (meeting.status !== 'active') {
+            removeMeetingFromLocalList(meeting);
+          }
           Toast.show({ type: 'success', text1: 'Meeting archived' });
           void loadMeetings({ silent: true });
         } else {
@@ -1542,7 +1550,7 @@ export default function MeetingCallScreen() {
 
     Alert.alert(
       'Archive meeting',
-      'This hides the meeting from Live, Upcoming, and Recent. You can still join it from the link, meeting ID, or Archived.',
+      'This hides the meeting from Live, Upcoming, and Recent. If the meeting is live, it stays in Live until the call ends. You can still join it from the link, meeting ID, or Archived.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Archive', onPress: () => { void runArchive(); } },
@@ -1912,10 +1920,19 @@ export default function MeetingCallScreen() {
       flex: 1,
       marginRight: 8,
     },
+    meetingBadges: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 0,
+    },
     statusBadge: {
       paddingHorizontal: 8,
       paddingVertical: 4,
       borderRadius: 6,
+    },
+    statusArchived: {
+      backgroundColor: '#B45309',
     },
     statusOngoing: {
       backgroundColor: '#34C759',
@@ -2266,7 +2283,7 @@ export default function MeetingCallScreen() {
         const host = isReachMeetingHost(item, user?.id);
         const canEnd = canEndReachMeetingFromList(item, user?.id);
         const canDelete = canDeleteReachMeetingFromList(item, user?.id);
-        const isArchived = archivedMeetings.some(
+        const isArchived = Boolean(item.archived) || archivedMeetings.some(
           (m) =>
             normalizeMeetingIdForMerge(m.meetingId || m.id) ===
             normalizeMeetingIdForMerge(item.meetingId || item.id)
@@ -2304,8 +2321,20 @@ export default function MeetingCallScreen() {
     >
       <View style={dynamicStyles.meetingHeader}>
         <Text style={dynamicStyles.meetingTitle} numberOfLines={1}>{item.title}</Text>
-        <View style={[dynamicStyles.statusBadge, statusStyle]}>
-          <Text style={dynamicStyles.statusText}>{statusLabel}</Text>
+        <View style={dynamicStyles.meetingBadges}>
+          {(item.archived ||
+            archivedMeetings.some(
+              (m) =>
+                normalizeMeetingIdForMerge(m.meetingId || m.id) ===
+                normalizeMeetingIdForMerge(item.meetingId || item.id)
+            )) && (
+            <View style={[dynamicStyles.statusBadge, dynamicStyles.statusArchived]}>
+              <Text style={dynamicStyles.statusText}>ARCHIVED</Text>
+            </View>
+          )}
+          <View style={[dynamicStyles.statusBadge, statusStyle]}>
+            <Text style={dynamicStyles.statusText}>{statusLabel}</Text>
+          </View>
         </View>
       </View>
       
@@ -2411,7 +2440,7 @@ export default function MeetingCallScreen() {
           </TouchableOpacity>
         ) : null}
         
-        {archivedMeetings.some(
+        {item.archived || archivedMeetings.some(
           (m) =>
             normalizeMeetingIdForMerge(m.meetingId || m.id) ===
             normalizeMeetingIdForMerge(item.meetingId || item.id)
@@ -2461,6 +2490,7 @@ export default function MeetingCallScreen() {
           </FeedbackTouchable>
         ) : !canControlReachMeeting(item, user?.id) &&
           item.status !== 'active' &&
+          !item.archived &&
           !archivedMeetings.some(
             (m) =>
               normalizeMeetingIdForMerge(m.meetingId || m.id) ===
@@ -2485,19 +2515,24 @@ export default function MeetingCallScreen() {
     );
   };
 
+  const keepArchivedMeetingOnDefaultList = (meeting: Meeting) =>
+    !meeting.archived || meeting.status === 'active';
+
   const filteredOngoingMeetings = useMemo(
-    () => ongoingMeetings.filter((m) => meetingMatchesSearch(m, searchQuery)),
+    () => ongoingMeetings.filter((m) => keepArchivedMeetingOnDefaultList(m) && meetingMatchesSearch(m, searchQuery)),
     [ongoingMeetings, searchQuery]
   );
 
   const filteredUpcomingMeetings = useMemo(
-    () => upcomingMeetings.filter((m) => meetingMatchesSearch(m, searchQuery)),
+    () => upcomingMeetings.filter((m) => keepArchivedMeetingOnDefaultList(m) && meetingMatchesSearch(m, searchQuery)),
     [upcomingMeetings, searchQuery]
   );
 
   const filteredRecentMeetings = useMemo(() => {
     const now = new Date();
-    const recent = sortMeetingsNewestFirst(meetings.filter((m) => isRecentMeeting(m, now)));
+    const recent = sortMeetingsNewestFirst(
+      meetings.filter((m) => keepArchivedMeetingOnDefaultList(m) && isRecentMeeting(m, now))
+    );
     return recent.filter((m) => meetingMatchesSearch(m, searchQuery));
   }, [meetings, searchQuery]);
 

@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { resumeLiveReachMeetingRoute } from '../../constants/reachMeeting';
 import { apiClient } from '../../services/api';
 import { resolveAppDeepLinkPath } from '../../utils/resolveAppDeepLinkPath';
@@ -100,16 +100,22 @@ class PushNotificationService {
         const data = notification.request.content.data as Record<string, unknown> | undefined;
         const type = typeof data?.type === 'string' ? data.type : '';
         // In-app banner handles these while foregrounded (same idea as chat_message).
+        const appIsActive = AppState.currentState === 'active';
         const suppressOsBanner =
           type === 'chat_message' ||
           type === 'workspace_meeting_started' ||
           type === 'chat_call_started' ||
           type === 'meeting_started' ||
           type === 'meeting_status_changed';
+        const suppressChatBanner = type === 'chat_message' && appIsActive;
+        const hideBanner = type === 'chat_message' ? suppressChatBanner : suppressOsBanner;
         return {
-          shouldShowAlert: !suppressOsBanner,
-          shouldPlaySound: !suppressOsBanner,
-          shouldSetBadge: !suppressOsBanner,
+          shouldShowAlert: !hideBanner,
+          shouldShowBanner: !hideBanner,
+          shouldShowList: !hideBanner,
+          // Foreground chat uses the in-app sound; background chat uses the OS sound.
+          shouldPlaySound: type === 'chat_message' ? !appIsActive : !suppressOsBanner,
+          shouldSetBadge: true,
         };
       },
     });
@@ -155,7 +161,9 @@ class PushNotificationService {
     let finalStatus = existingStatus;
 
     if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
+      const { status } = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
       finalStatus = status;
     }
 
@@ -217,6 +225,7 @@ class PushNotificationService {
         name: 'Team Chat',
         description: 'Notifications from team chat messages',
         importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
       },
       {
         id: 'workspace_updates',

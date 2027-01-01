@@ -117,9 +117,9 @@ export default function ChatParticipantsScreen() {
       const response = await api.getChatMessages(chatId);
       console.log('📋 Messages response:', JSON.stringify(response, null, 2));
       
-      if (response.success && response.data) {
+      if (response.success) {
         // Extract participants from chat data
-        const chatData = response.data.chat || response.data;
+        const chatData = (response as any).chat || (response as any).data?.chat || (response as any).data || response;
         const participantsList = chatData.participants || [];
         
         // Normalize participant data structure

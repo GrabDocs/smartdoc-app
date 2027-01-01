@@ -426,6 +426,7 @@ export function Sheet({
   onDismissed,
   footer,
   palette,
+  presentation = 'modal',
   children,
 }: {
   visible: boolean;
@@ -435,32 +436,45 @@ export function Sheet({
   onDismissed?: () => void;
   footer?: React.ReactNode;
   palette: ScreenPalette;
+  /** overlay stays in the parent sheet so an expanded list can remain visible. */
+  presentation?: 'modal' | 'overlay';
   children: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const body = (
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheetRoot}>
+      <TouchableOpacity
+        style={[StyleSheet.absoluteFill, styles.scrim]}
+        activeOpacity={1}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+      />
+      <View style={[styles.sheet, { backgroundColor: palette.card, paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={styles.sheetHeader}>
+          <Text accessibilityRole="header" numberOfLines={1} style={[styles.sheetTitle, { color: palette.text }]}>{title}</Text>
+          <TouchableOpacity onPress={onClose} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel="Close">
+            <Ionicons name="close" size={22} color={palette.muted} />
+          </TouchableOpacity>
+        </View>
+        <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+          {children}
+        </ScrollView>
+        {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
+      </View>
+    </KeyboardAvoidingView>
+  );
+  if (presentation === 'overlay') {
+    if (!visible) return null;
+    return (
+      <View style={styles.sheetOverlay} pointerEvents="auto">
+        {body}
+      </View>
+    );
+  }
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={onDismissed}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheetRoot}>
-        <TouchableOpacity
-          style={[StyleSheet.absoluteFill, styles.scrim]}
-          activeOpacity={1}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        />
-        <View style={[styles.sheet, { backgroundColor: palette.card, paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.sheetHeader}>
-            <Text accessibilityRole="header" numberOfLines={1} style={[styles.sheetTitle, { color: palette.text }]}>{title}</Text>
-            <TouchableOpacity onPress={onClose} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel="Close">
-              <Ionicons name="close" size={22} color={palette.muted} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
-            {children}
-          </ScrollView>
-          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
-        </View>
-      </KeyboardAvoidingView>
+      {body}
     </Modal>
   );
 }
@@ -568,6 +582,7 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 12, fontWeight: '600' },
 
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 30 },
   scrim: { backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { maxHeight: '85%', borderTopLeftRadius: 16, borderTopRightRadius: 16 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 8, paddingTop: 8 },

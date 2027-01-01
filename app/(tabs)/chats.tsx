@@ -127,6 +127,18 @@ import { extractLimitErrorData, getErrorResponseData } from '../../utils/limitEr
 import { floatingDialogSurfaceStyle, modalScrimOverlayStyle } from '../../utils/dialogSurfaceStyles';
 import { screenCache } from '../../utils/screenCache';
 import {
+  historyResponseFromChatsTabCache,
+  hydrateChatsTabMessagesCache,
+  hydrateChatsTabScreenCache,
+  invalidateChatsTabListCache,
+  persistChatsTabListCache,
+  persistChatsTabMessagesCache,
+  readChatsTabListCache,
+  readChatsTabMessagesCache,
+  removeChatsTabMessagesCache,
+  type ChatsTabMessagesCache,
+} from '../../utils/chatsTabScreenCache';
+import {
   chatContextsStorageKey,
   chatListScreenKey,
   favoriteChatsStorageKey,
@@ -195,6 +207,7 @@ const HEADER_ACTION_HIT_SLOP = { top: 12, bottom: 12, left: 10, right: 10 };
 const ChatConversationHeader = React.memo(function ChatConversationHeader({
   title,
   subtitle,
+  subtitleContent,
   shareDisabled,
   onBack,
   onOpenHistory,
@@ -208,6 +221,7 @@ const ChatConversationHeader = React.memo(function ChatConversationHeader({
 }: {
   title: string;
   subtitle: string;
+  subtitleContent?: React.ReactNode;
   shareDisabled: boolean;
   onBack: () => void;
   onOpenHistory: () => void;
@@ -228,7 +242,7 @@ const ChatConversationHeader = React.memo(function ChatConversationHeader({
           <AppHeaderTitle fill={false} shrink={false}>
             {truncateChatHeaderTitle(title)}
           </AppHeaderTitle>
-          <Text style={subtitleStyle}>{subtitle}</Text>
+          {subtitleContent ?? <Text style={subtitleStyle}>{subtitle}</Text>}
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', zIndex: 2 }} collapsable={false}>
@@ -739,7 +753,9 @@ export default function ChatsScreen() {
     }, [])
   );
   const [newMessage, setNewMessage] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [listHydrated, setListHydrated] = useState(false);
+  const [otherUserOnline, setOtherUserOnline] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Pagination state for the chat list
@@ -750,6 +766,8 @@ export default function ChatsScreen() {
   const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesListVisible, setMessagesListVisible] = useState(true);
+  const initialPinRef = useRef(false);
   const [isGoingBack, setIsGoingBack] = useState(false); // Track if user is going back to chat list
 
   /** True after navigating from Calendar → ChatGD (`chatSource=calendar`); cleared when leaving default assistant. */
@@ -929,13 +947,108 @@ export default function ChatsScreen() {
   const loadedChatIdRef = useRef<number | null>(null); // Track which chat's messages are currently loaded to prevent unnecessary reloads
   const selectedChatRef = useRef<Chat | null>(null); // Track selectedChat to preserve it across reloads
   const forwardedOpenChatIdRef = useRef<number | null>(null);
-  /** Per-chat message cache: chatId → { messages, timestamp }. Cleared when a new message is sent. */
-  const messageCacheRef = useRef<Map<number, { messages: ChatMessage[]; timestamp: number }>>(new Map());
+  /** Per-chat message cache with optional paging meta from the last history GET. */
+  const messageCacheRef = useRef<Map<number, ChatsTabMessagesCache<ChatMessage>>>(new Map());
+  const persistThreadCache = useCallback((chatId: number, messages: ChatMessage[], meta?: { hasMore?: boolean; capabilities?: unknown; pagination?: unknown }) => {
+    if (chatId <= 0) return;
+    const prev = messageCacheRef.current.get(chatId);
+    const next: ChatsTabMessagesCache<ChatMessage> = {
+      messages,
+      timestamp: Date.now(),
+      hasMore: meta?.hasMore ?? prev?.hasMore,
+      capabilities: meta?.capabilities ?? prev?.capabilities,
+      pagination: meta?.pagination ?? prev?.pagination,
+    };
+    if (messageCacheRef.current.size >= 40 && !messageCacheRef.current.has(chatId)) {
+      const oldest = messageCacheRef.current.keys().next().value;
+      if (oldest != null) messageCacheRef.current.delete(oldest);
+    }
+    messageCacheRef.current.set(chatId, next);
+    persistChatsTabMessagesCache(authUserId, chatId, messages, {
+      hasMore: next.hasMore,
+      capabilities: next.capabilities,
+      pagination: next.pagination,
+    });
+  }, [authUserId]);
+  const restoreCachedThread = (chatId: number, cached: ChatsTabMessagesCache<ChatMessage>) => {
+    if (!secureActionsRef.current) return cached.messages;
+    return secureActionsRef.current.ingestHistory(
+      chatId,
+      historyResponseFromChatsTabCache(cached),
+      cached.messages,
+      'replace',
+    );
+  };
 
   useEffect(() => {
     messageCacheRef.current.clear();
+    void (async () => {
+      await hydrateChatsTabScreenCache(authUserId);
+      const entries = await hydrateChatsTabMessagesCache<ChatMessage>(authUserId);
+      entries.forEach((entry) => {
+        if (!messageCacheRef.current.has(entry.chatId)) {
+          messageCacheRef.current.set(entry.chatId, {
+            messages: entry.messages,
+            timestamp: entry.timestamp,
+            hasMore: entry.hasMore,
+            capabilities: entry.capabilities,
+            pagination: entry.pagination,
+          });
+        }
+      });
+    })();
   }, [authUserId]);
-  const MESSAGE_CACHE_MS = 2 * 60_000; // 2-minute TTL for cached messages
+
+  useLayoutEffect(() => {
+    let cancelled = false;
+    const applyCachedList = () => {
+      const cached = readChatsTabListCache<{ mergedChats?: Chat[]; userChats?: Chat[] }>(authUserId);
+      const restored = cached?.mergedChats?.length
+        ? cached.mergedChats
+        : cached?.userChats?.length
+          ? [DEFAULT_CHAT_ASSISTANT, ...cached.userChats]
+          : null;
+      if (!restored?.length) return false;
+      setChats(restored);
+      setLoading(false);
+      return true;
+    };
+    applyCachedList();
+    if (readChatsTabListCache(authUserId)) setListHydrated(true);
+    void (async () => {
+      await hydrateChatsTabScreenCache(authUserId);
+      if (cancelled) return;
+      applyCachedList();
+      setListHydrated(true);
+      if (!readChatsTabListCache(authUserId)) setLoading(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUserId]);
+
+  useEffect(() => {
+    if (loading || !listHydrated || !authUserId || chats.length === 0) return;
+    if (chats.length === 1 && chats[0]?.id === -1) return;
+    const key = chatListScreenKey(authUserId);
+    if (!key) return;
+    const prev = screenCache.get<Record<string, unknown>>(key, 24 * 60 * 60_000) || {};
+    const next = { ...prev, mergedChats: chats };
+    screenCache.set(key, next);
+    persistChatsTabListCache(authUserId, next);
+  }, [authUserId, chats, listHydrated, loading]);
+
+  useEffect(() => {
+    const chatId = selectedChat?.id;
+    if (!chatId || chatId <= 0 || messagesLoading) return;
+    if (loadedChatIdRef.current !== chatId) return;
+    const timer = setTimeout(() => {
+      persistThreadCache(chatId, messages);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [authUserId, messages, messagesLoading, persistThreadCache, selectedChat?.id]);
+
+  const MESSAGE_CACHE_MS = 24 * 60 * 60_000; // Session TTL so reopening a chat can show the last thread immediately
   /** Last time the full chat list was fetched. Used to debounce useFocusEffect reloads. */
   const chatListLastLoadRef = useRef<number>(0);
   const CHAT_LIST_DEBOUNCE_MS = 30_000; // Don't reload chat list more than once per 30 s
@@ -1122,6 +1235,8 @@ export default function ChatsScreen() {
   const scrollToLastMessage = (animated = true) => {
     scrollTimersRef.current.forEach(t => clearTimeout(t));
     scrollTimersRef.current = [];
+    const pinningOpen = initialPinRef.current;
+    const useAnimated = pinningOpen ? false : animated;
 
     const attempt = () => {
       const list = messagesRef.current;
@@ -1129,14 +1244,23 @@ export default function ChatsScreen() {
       // Access the underlying ScrollView's scrollToEnd – works regardless of item heights
       const scrollResponder = (list as any).getScrollResponder?.();
       if (scrollResponder?.scrollToEnd) {
-        scrollResponder.scrollToEnd({ animated });
+        scrollResponder.scrollToEnd({ animated: useAnimated });
       }
     };
 
+    attempt();
     // Deferred so it never runs synchronously inside onScrollToIndexFailed
-    scrollTimersRef.current.push(setTimeout(attempt, 50));
-    scrollTimersRef.current.push(setTimeout(attempt, 250));
-    scrollTimersRef.current.push(setTimeout(attempt, 600));
+    scrollTimersRef.current.push(setTimeout(attempt, 16));
+    scrollTimersRef.current.push(setTimeout(() => {
+      attempt();
+      if (pinningOpen) {
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
+      }
+    }, pinningOpen ? 32 : 250));
+    if (!pinningOpen) {
+      scrollTimersRef.current.push(setTimeout(attempt, 600));
+    }
   };
 
   /** Kept in a ref so scrollToLastMessage can always read the current value without stale closures */
@@ -1394,6 +1518,18 @@ export default function ChatsScreen() {
       setRouteInputPlaceholder(null);
     }
   }, [selectedChat?.id]);
+
+  useEffect(() => {
+    const open = selectedChatRef.current;
+    if (!open || (open.type !== 'user_direct' && open.type !== 'workspace')) return;
+    const fresh = chats.find((c) => Number(c.id) === Number(open.id) && (c.type === 'user_direct' || c.type === 'workspace'));
+    if (!fresh) return;
+    if ((open.participants?.length || 0) === 0 || open.title === 'Chat' || open.title !== fresh.title) {
+      const next = { ...open, ...fresh };
+      setSelectedChat(next);
+      selectedChatRef.current = next;
+    }
+  }, [chats, selectedChat?.id]);
 
   // Handle fileId parameter from documents screen (fileName passed from Files to keep display name)
   useEffect(() => {
@@ -1878,6 +2014,9 @@ export default function ChatsScreen() {
         if (viewingIncoming && !isOwnIncoming && data?.message?.id) {
           void ackSecureChatThrough(Number(incomingChatId), data.message.id);
         }
+        if (viewingIncoming && !isOwnIncoming) {
+          setOtherUserOnline(true);
+        }
         // Use state setter with function form to access latest selectedChat and messages
         setSelectedChat(currentChat => {
           if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
@@ -2068,6 +2207,33 @@ export default function ChatsScreen() {
         })();
       });
 
+      socket.on('user_online', (data: any) => {
+        const currentChat = selectedChatRef.current;
+        const uid = currentUserIdRef.current;
+        if (currentChat && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
+          setOtherUserOnline(true);
+        }
+      });
+
+      socket.on('user_offline', (data: any) => {
+        const currentChat = selectedChatRef.current;
+        const uid = currentUserIdRef.current;
+        if (currentChat && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
+          setOtherUserOnline(false);
+        }
+      });
+
+      socket.on('chat_participants_status', (data: any) => {
+        const currentChat = selectedChatRef.current;
+        const uid = currentUserIdRef.current;
+        if (currentChat && Number(data?.chat_id) === Number(currentChat.id)) {
+          const hasOnlineParticipant = data.participants?.some((p: any) =>
+            Number(p.user_id) !== Number(uid) && p.is_online
+          );
+          setOtherUserOnline(!!hasOnlineParticipant);
+        }
+      });
+
       socket.on('chat_typing', (data: any) => {
         if (!data || data.chat_id == null || data.user_id == null) return;
 
@@ -2082,6 +2248,7 @@ export default function ChatsScreen() {
           if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
             const userId = userProfileRef.current?.data?.id || userProfileRef.current?.id;
             if (incomingChatId === currentChat.id && incomingUserId !== userId) {
+              setOtherUserOnline(true);
               if (data.is_typing) {
                 // Try to get username from multiple sources (same as web)
                 let displayName: string | null = null;
@@ -2206,13 +2373,17 @@ export default function ChatsScreen() {
           chatId != null &&
           (selectedChat?.type === 'user_direct' || selectedChat?.type === 'workspace');
         if (needsRoom && socketRef.current && isSocketConnected) {
+          setOtherUserOnline(false);
           socketRef.current.emit('join_chat_room', { chat_id: chatId });
+          socketRef.current.emit('get_chat_participants_status', { chatId });
           return () => {
             if (socketRef.current && isSocketConnected) {
               socketRef.current.emit('leave_chat_room', { chat_id: chatId });
             }
+            setOtherUserOnline(false);
           };
         }
+        setOtherUserOnline(false);
       }, [selectedChat?.id, selectedChat?.type, isSocketConnected]);
 
   // Initial data load is handled by useFocusEffect below — it fires on first mount AND
@@ -2808,11 +2979,17 @@ export default function ChatsScreen() {
   flatMessageDataRef.current = flatMessageData;
 
   useEffect(() => {
-    if (flatMessageData.length === 0) return;
+    if (flatMessageData.length === 0) {
+      if (!messagesLoading && selectedChat) {
+        initialPinRef.current = false;
+        setMessagesListVisible(true);
+      }
+      return;
+    }
     // Secure chats stay put while the reader is scrolled up.
     if (secureActionsRef.current && !secureActionsRef.current.shouldAutoScroll()) return;
     scrollToLastMessage(false); // non-animated on initial load so it snaps instantly
-  }, [flatMessageData]);
+  }, [flatMessageData, messagesLoading, selectedChat]);
 
   // When keyboard opens, scroll so last message stays visible above the keyboard
   useEffect(() => {
@@ -2887,14 +3064,22 @@ export default function ChatsScreen() {
       delete (updated as any).last_message_at;
       return updated;
     });
-    const k = authUserId ? chatListScreenKey(authUserId) : null;
-    if (k) screenCache.invalidate(k);
     return sortChatsByLastMessage(next);
   };
 
-  const loadChats = async (limit: number = CHATS_PAGE_SIZE, offset: number = 0) => {
+  const loadChats = async (limit: number = CHATS_PAGE_SIZE, offset: number = 0, skipCache = false) => {
+    let servedFromCache = false;
     try {
-      setLoading(true);
+      await hydrateChatsTabScreenCache(authUserId);
+      const CHAT_LIST_CACHE_KEY_EARLY = authUserId ? chatListScreenKey(authUserId) : null;
+      const cachedPeek = offset === 0 && !skipCache && CHAT_LIST_CACHE_KEY_EARLY
+        ? screenCache.get(CHAT_LIST_CACHE_KEY_EARLY, 24 * 60 * 60_000)
+        : null;
+      if (!cachedPeek) {
+        if (chats.length === 0) setLoading(true);
+      } else if (chats.length > 0) {
+        setLoading(false);
+      }
       
       // Load persisted chat contexts from AsyncStorage FIRST (survives app restart)
       const persistedContexts = await loadPersistedChatContexts(authUserId);
@@ -2909,7 +3094,7 @@ export default function ChatsScreen() {
       let aiPagination: { has_more: boolean; total: number } = { has_more: false, total: 0 };
 
       const CHAT_LIST_CACHE_KEY = authUserId ? chatListScreenKey(authUserId) : null;
-      const CHAT_LIST_CACHE_MS = 30_000;
+      const CHAT_LIST_CACHE_MS = 24 * 60 * 60_000;
       interface ChatListCacheData {
         histories: any[];
         userChats: Chat[];
@@ -2918,15 +3103,21 @@ export default function ChatsScreen() {
         serverFavoriteChatIds: number[];
         aiPagination: { has_more: boolean; total: number };
         userChatHasMore: boolean;
+        mergedChats?: Chat[];
       }
 
       // On first page loads, serve cached API data immediately to skip 3 network round-trips.
       // Context restoration from AsyncStorage still runs every time (it's local & fast).
-      const cachedChatData = offset === 0 && CHAT_LIST_CACHE_KEY
+      const cachedChatData = offset === 0 && !skipCache && CHAT_LIST_CACHE_KEY
         ? screenCache.get<ChatListCacheData>(CHAT_LIST_CACHE_KEY, CHAT_LIST_CACHE_MS)
         : null;
 
       if (cachedChatData) {
+        servedFromCache = true;
+        if (cachedChatData.mergedChats?.length) {
+          setChats(cachedChatData.mergedChats);
+          setLoading(false);
+        }
         // Populate chatStore with cached histories so the rest of the merge logic works unchanged
         useChatStore.setState({ histories: cachedChatData.histories });
         userChats = cachedChatData.userChats;
@@ -2964,7 +3155,7 @@ export default function ChatsScreen() {
         // Cache the raw API results so subsequent tab-focuses skip these 3 requests
         const { histories: freshHistories } = useChatStore.getState();
         if (CHAT_LIST_CACHE_KEY) {
-          screenCache.set<ChatListCacheData>(CHAT_LIST_CACHE_KEY, {
+          const nextCache: ChatListCacheData = {
             histories: freshHistories || [],
             userChats,
             rawUserChats,
@@ -2972,7 +3163,9 @@ export default function ChatsScreen() {
             serverFavoriteChatIds,
             aiPagination,
             userChatHasMore,
-          });
+          };
+          screenCache.set<ChatListCacheData>(CHAT_LIST_CACHE_KEY, nextCache);
+          persistChatsTabListCache(authUserId, nextCache);
         }
       }
 
@@ -3639,11 +3832,28 @@ export default function ChatsScreen() {
       // CRITICAL: Log bookmark chats to verify they're being preserved
       const bookmarkChats = chatsToSet.filter(c => c.type === 'bookmark_focused' || c.bookmark_context);
       setChats(chatsToSet);
+      if (offset === 0 && CHAT_LIST_CACHE_KEY) {
+        const prevCache = screenCache.get<ChatListCacheData>(CHAT_LIST_CACHE_KEY, CHAT_LIST_CACHE_MS);
+        const nextCache: ChatListCacheData = {
+          histories: prevCache?.histories || useChatStore.getState().histories || [],
+          userChats: prevCache?.userChats || userChats,
+          rawUserChats: prevCache?.rawUserChats || rawUserChats,
+          serverFavoriteHistoryIds: prevCache?.serverFavoriteHistoryIds || serverFavoriteHistoryIds,
+          serverFavoriteChatIds: prevCache?.serverFavoriteChatIds || serverFavoriteChatIds,
+          aiPagination: prevCache?.aiPagination || aiPagination,
+          userChatHasMore: prevCache?.userChatHasMore ?? userChatHasMore,
+          mergedChats: chatsToSet,
+        };
+        screenCache.set<ChatListCacheData>(CHAT_LIST_CACHE_KEY, nextCache);
+        persistChatsTabListCache(authUserId, nextCache);
+      }
 
       // If we opened from bookmark (nav params): select the bookmark chat and load its messages when it's an existing backend chat
       if (bookmarkChatToSelect) {
         setSelectedChat(bookmarkChatToSelect);
         selectedChatRef.current = bookmarkChatToSelect;
+        initialPinRef.current = true;
+        setMessagesListVisible(false);
         if (bookmarkChatToSelect.id > 0) {
           loadMessages(bookmarkChatToSelect.id, true);
         } else {
@@ -3690,6 +3900,9 @@ export default function ChatsScreen() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      if (servedFromCache && offset === 0 && !skipCache) {
+        void loadChats(limit, 0, true);
+      }
     }
   };
 
@@ -4168,14 +4381,27 @@ export default function ChatsScreen() {
     // Show cached messages immediately (if available and not streaming) so the UI
     // is responsive when switching between chats while the network fetch runs.
     if (chatId > 0 && !isStreamingRef.current) {
+      if (!messageCacheRef.current.get(chatId)) {
+        const disk = await readChatsTabMessagesCache<ChatMessage>(authUserId, chatId);
+        if (disk?.messages) {
+          messageCacheRef.current.set(chatId, {
+            messages: disk.messages,
+            timestamp: disk.timestamp || Date.now(),
+            hasMore: disk.hasMore,
+            capabilities: disk.capabilities,
+            pagination: disk.pagination,
+          });
+        }
+      }
       const cachedEntry = messageCacheRef.current.get(chatId);
       if (cachedEntry && Date.now() - cachedEntry.timestamp < MESSAGE_CACHE_MS) {
-        setMessages(cachedEntry.messages);
+        setMessages(restoreCachedThread(chatId, cachedEntry));
         setMessagesLoading(false);
         loadedChatIdRef.current = chatId;
         // Continue below to refresh in background (don't return)
       } else if (cachedEntry) {
         messageCacheRef.current.delete(chatId);
+        removeChatsTabMessagesCache(authUserId, chatId);
       }
     }
 
@@ -4187,7 +4413,8 @@ export default function ChatsScreen() {
       return;
     }
 
-    setMessagesLoading(true);
+    const cachedVisible = chatId > 0 && !!messageCacheRef.current.get(chatId);
+    if (!cachedVisible) setMessagesLoading(true);
     // Declared outside try — `catch` is a sibling block and cannot see bindings from inside `try`.
     let chatIdForApi = chatId;
 
@@ -4210,6 +4437,7 @@ export default function ChatsScreen() {
       if (chatId === -2 && !effectiveChat?.bookmark_context && !effectiveChat?.document_context) {
         setMessages([]);
         loadedChatIdRef.current = chatId;
+        setMessagesLoading(false);
         return;
       }
       
@@ -4300,6 +4528,19 @@ export default function ChatsScreen() {
               // Web chat.tsx returns: { success: true, messages: ChatMessage[] }
               // Use auth user id first (available immediately); fallback to profile so sent messages are always on the right on first open
               const userId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
+              const chatMeta = (response as any).chat || (response as any).data?.chat;
+              if (chatMeta && Number(selectedChatRef.current?.id) === Number(chatIdForApi)) {
+                const mapped = mapUserChatListRow({
+                  ...(selectedChatRef.current || {}),
+                  ...chatMeta,
+                  id: chatIdForApi,
+                  display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
+                });
+                setSelectedChat((prev) => (prev && Number(prev.id) === Number(chatIdForApi) ? { ...prev, ...mapped } : prev));
+                selectedChatRef.current = selectedChatRef.current
+                  ? { ...selectedChatRef.current, ...mapped }
+                  : mapped;
+              }
               const convertedMessages: ChatMessage[] = (response as any).messages.map((msg: any) =>
                 mapSecureMessage(msg, chatIdForApi, userId)
               );
@@ -4371,6 +4612,18 @@ export default function ChatsScreen() {
                 } else {
                   setMessages(deduplicatedMessages);
                 }
+                if (Number(chatIdForApi) > 0) {
+                  const cache = messageCacheRef.current;
+                  if (cache.size >= 40 && !cache.has(Number(chatIdForApi))) {
+                    const oldest = cache.keys().next().value;
+                    if (oldest != null) cache.delete(oldest);
+                  }
+                  persistThreadCache(Number(chatIdForApi), deduplicatedMessages, {
+                    hasMore: !!(response as any).pagination?.has_more,
+                    capabilities: (response as any).capabilities,
+                    pagination: (response as any).pagination,
+                  });
+                }
               } else {
                 // Same chat, merge messages (for updates while viewing the same chat)
                 setMessages(prev => {
@@ -4403,6 +4656,17 @@ export default function ChatsScreen() {
                   });
                   return mergedMessages;
                 });
+              }
+              if (!shouldReplace && Number(chatIdForApi) > 0) {
+                persistThreadCache(
+                  Number(chatIdForApi),
+                  messageCacheRef.current.get(Number(chatIdForApi))?.messages || deduplicatedMessages,
+                  {
+                    hasMore: !!(response as any).pagination?.has_more,
+                    capabilities: (response as any).capabilities,
+                    pagination: (response as any).pagination,
+                  },
+                );
               }
               loadedChatIdRef.current = chatIdForApi; // Track that we've loaded this chat
               if (isViewingOpenSecureChat(chatIdForApi)) {
@@ -4651,7 +4915,7 @@ export default function ChatsScreen() {
               const oldest = cache.keys().next().value;
               if (oldest != null) cache.delete(oldest);
             }
-            cache.set(chatIdForApi, { messages: deduplicatedMessages, timestamp: Date.now() });
+            persistThreadCache(chatIdForApi, deduplicatedMessages);
           }
         } else {
           // Same chat, merge messages (for updates while viewing the same chat)
@@ -5970,7 +6234,6 @@ export default function ChatsScreen() {
 
     try {
       currentChatIdRef.current = chatId;
-      messageCacheRef.current.delete(chatId);
       newMessageRef.current = '';
       setNewMessage('');
       setAttachedFiles([]);
@@ -6015,14 +6278,14 @@ export default function ChatsScreen() {
         ...confirmedSecureSendsRef.current.filter((entry) => now - entry.at < 120000),
         { chatId, at: now, message: sent },
       ];
-      messageCacheRef.current.delete(chatId);
-
       if (isStillOpen()) {
         lastMessageSentTimeRef.current = now;
         secureActionsRef.current?.pinToBottom();
         setMessages((prev) => {
           const echoed = prev.find((m) => Number(m.id) === Number(sent.id));
-          return upsertSentSecureMessage(prev, echoed ? mergeSecureMessage(echoed, sent) : sent);
+          const next = upsertSentSecureMessage(prev, echoed ? mergeSecureMessage(echoed, sent) : sent);
+          persistThreadCache(chatId, next);
+          return next;
         });
         AccessibilityInfo.announceForAccessibility('Message sent');
       }
@@ -6147,8 +6410,6 @@ export default function ChatsScreen() {
     
     // Update ref with current chat ID at the start of sending
     currentChatIdRef.current = selectedChat.id !== -1 ? Number(selectedChat.id) : null;
-    // Bust message cache immediately so re-opening this chat shows the latest
-    if (currentChatIdRef.current) messageCacheRef.current.delete(currentChatIdRef.current);
 
     // Declare assistantMessageIndex outside try-catch so it's accessible in both
     let assistantMessageIndex = 0;
@@ -6992,6 +7253,13 @@ export default function ChatsScreen() {
     setSelectedChat(chatToSelect);
     // Set ref immediately so loadMessages can use it (state update is async; ref is sync)
     selectedChatRef.current = chatToSelect;
+    initialPinRef.current = true;
+    setMessagesListVisible(false);
+    const cachedOpen = chatToSelect.id > 0 ? messageCacheRef.current.get(chatToSelect.id) : null;
+    if (cachedOpen && Date.now() - cachedOpen.timestamp < MESSAGE_CACHE_MS) {
+      setMessages(restoreCachedThread(chatToSelect.id, cachedOpen));
+      setMessagesLoading(false);
+    }
     if (chatToSelect.type === 'user_direct' || chatToSelect.type === 'workspace') {
       const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
       if (sheetOpen) {
@@ -7034,7 +7302,11 @@ export default function ChatsScreen() {
   const forwardedChatRow = (target: ForwardedChat): Chat => {
     const latest = target.messages[target.messages.length - 1];
     const patch = latest ? previewPatch(latest, currentUserIdRef.current) : {};
-    const existing = chatsRef.current.find((c) => isSameSecureChat(c, target.chatId));
+    const cachedList = readChatsTabListCache<{ mergedChats?: Chat[]; userChats?: Chat[] }>(authUserId);
+    const existing =
+      chatsRef.current.find((c) => isSameSecureChat(c, target.chatId)) ||
+      cachedList?.mergedChats?.find((c) => isSameSecureChat(c, target.chatId)) ||
+      cachedList?.userChats?.find((c) => Number(c.id) === target.chatId);
     if (existing) return { ...existing, ...patch };
     const now = new Date().toISOString();
     const isWorkspace = target.chatType === 'workspace';
@@ -7088,21 +7360,26 @@ export default function ChatsScreen() {
       // The cache is keyed by bare id, which AI chats can share.
       const cached = messageCacheRef.current.get(chatId);
       if (cached) {
-        messageCacheRef.current.set(chatId, { ...cached, messages: removeDeletedMessage(cached.messages, messageId) });
+        const nextMessages = removeDeletedMessage(cached.messages, messageId);
+        persistThreadCache(chatId, nextMessages, {
+          hasMore: cached.hasMore,
+          capabilities: cached.capabilities,
+          pagination: cached.pagination,
+        });
       }
       setReceiptSheet((open) => (open && open.chatId === chatId && open.messageId === messageId ? null : open));
     },
     onPreviewRefresh: (chatId, latest) => {
       const patch = previewPatch(latest, currentUserIdRef.current);
-      const k = authUserId ? chatListScreenKey(authUserId) : null;
-      if (k) screenCache.invalidate(k);
       setChats((prev) => prev.map((chat) => (isSameSecureChat(chat, chatId) ? { ...chat, ...patch } : chat)));
     },
     onForwarded: (targets) => {
       const rows = targets.map(forwardedChatRow);
-      const k = authUserId ? chatListScreenKey(authUserId) : null;
-      if (k) screenCache.invalidate(k);
-      rows.forEach((row) => messageCacheRef.current.delete(row.id));
+      invalidateChatsTabListCache(authUserId);
+      rows.forEach((row) => {
+        messageCacheRef.current.delete(row.id);
+        removeChatsTabMessagesCache(authUserId, Number(row.id));
+      });
       setChats((prev) => {
         const next = prev.map((chat) => {
           const row = rows.find((r) => isSameSecureChat(chat, Number(r.id)));
@@ -7131,10 +7408,33 @@ export default function ChatsScreen() {
       setSelectedChat(chat);
       selectedChatRef.current = chat;
       currentChatIdRef.current = target.chatId;
+      initialPinRef.current = true;
+      setMessagesListVisible(false);
+      const cachedOpen = chat.id > 0 ? messageCacheRef.current.get(chat.id) : null;
+      if (cachedOpen && Date.now() - cachedOpen.timestamp < MESSAGE_CACHE_MS) {
+        setMessages(restoreCachedThread(chat.id, cachedOpen));
+        setMessagesLoading(false);
+      }
       const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
       if (sheetOpen) setOpenSecureChatId(chat.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
       restoreChatContext(chat);
       void loadMessages(chat.id, true);
+      if (!chat.participants?.length) {
+        void api.getChatMessages(chat.id, { quiet: true }).then((response: any) => {
+          const chatMeta = response?.chat || response?.data?.chat;
+          if (!chatMeta || Number(selectedChatRef.current?.id) !== Number(chat.id)) return;
+          const mapped = mapUserChatListRow({
+            ...(selectedChatRef.current || {}),
+            ...chatMeta,
+            id: chat.id,
+            display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
+          });
+          setSelectedChat((prev) => (prev && Number(prev.id) === Number(chat.id) ? { ...prev, ...mapped } : prev));
+          selectedChatRef.current = selectedChatRef.current
+            ? { ...selectedChatRef.current, ...mapped }
+            : mapped;
+        }).catch(() => {});
+      }
     },
     onCreateTask: isHomeAppVisible('tasks')
       ? (msg) => {
@@ -7325,6 +7625,8 @@ export default function ChatsScreen() {
     
     setSelectedChat(null);
     setMessages([]);
+    initialPinRef.current = false;
+    setMessagesListVisible(true);
     loadedChatIdRef.current = null; // Clear loaded chat ID when leaving chat
     
     // When leaving a placeholder bookmark/document chat (-2): refresh list to get real chat from backend
@@ -7333,8 +7635,7 @@ export default function ChatsScreen() {
     if (selectedChat && selectedChat.id === -2 && (selectedChat.bookmark_context || selectedChat.document_context)) {
       placeholderChatToPreserveRef.current = selectedChat;
       setTimeout(() => {
-        const k = authUserId ? chatListScreenKey(authUserId) : null;
-        if (k) screenCache.invalidate(k);
+        invalidateChatsTabListCache(authUserId);
         loadChats();
       }, 500);
     }
@@ -7680,6 +7981,8 @@ export default function ChatsScreen() {
     });
     setSelectedChat(newChat);
     setMessages([]);
+    initialPinRef.current = true;
+    setMessagesListVisible(false);
     loadedChatIdRef.current = null; // Reset loaded chat ID so loadMessages will load for new chat
     
     // Load welcome message for the new chat
@@ -7998,10 +8301,9 @@ export default function ChatsScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    const k = authUserId ? chatListScreenKey(authUserId) : null;
-    if (k) screenCache.invalidate(k);
+    invalidateChatsTabListCache(authUserId);
     chatListLastLoadRef.current = 0; // Reset debounce so loadChats actually runs
-    loadChats();
+    loadChats(CHATS_PAGE_SIZE, 0, true);
   };
 
   const onRefreshMessages = async () => {
@@ -8500,8 +8802,7 @@ export default function ChatsScreen() {
               const success = await useChatStore.getState().deleteChatHistory(chatId);
               
               if (success) {
-                const k = authUserId ? chatListScreenKey(authUserId) : null;
-    if (k) screenCache.invalidate(k);
+                invalidateChatsTabListCache(authUserId);
                 // Remove from local chats list
                 setChats(prev => prev.filter(chat => chat.id !== chatId));
                 
@@ -8988,7 +9289,9 @@ export default function ChatsScreen() {
             )}
           </View>
           {/* Chat list */}
-          {loading ? (
+          {!listHydrated && chats.length <= 1 ? (
+            <View style={{ paddingVertical: 40 }} />
+          ) : loading ? (
             <View style={{ paddingVertical: 40, alignItems: 'center' }}>
               <ActivityIndicator size="large" color="#007AFF" />
             </View>
@@ -9179,7 +9482,9 @@ export default function ChatsScreen() {
         </View>
       </View>
 
-      {loading ? (
+      {!listHydrated && chats.length <= 1 ? (
+        <View style={dynamicStyles.loadingContainer} />
+      ) : loading ? (
         <View style={dynamicStyles.loadingContainer}>
           <ActivityIndicator size="large" color="#007AFF" />
           <Text style={dynamicStyles.loadingText}>Loading chats...</Text>
@@ -9282,6 +9587,32 @@ export default function ChatsScreen() {
             headerChat?.type === 'workspace' ? 'Workspace Chat' :
             headerChat?.type === 'user_direct' ? 'Direct Message' : 'Chat'
           }
+          subtitleContent={
+            headerChat && (headerChat.type === 'user_direct' || headerChat.type === 'workspace') ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                <View
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+                  accessibilityLabel={`${headerChat.participants?.length || 0} participants`}
+                >
+                  <Ionicons name="person-outline" size={13} color={colors.textSecondary} />
+                  <Text style={dynamicStyles.chatSubtitle}>
+                    {headerChat.participants?.length || 0}
+                  </Text>
+                </View>
+                {isSocketConnected && otherUserOnline ? (
+                  <View
+                    accessibilityLabel="Online"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#22C55E',
+                    }}
+                  />
+                ) : null}
+              </View>
+            ) : undefined
+          }
           shareDisabled={!selectedChat || messages.length === 0}
           onBack={handleConversationHeaderBack}
           onOpenHistory={handleOpenChatHistory}
@@ -9294,6 +9625,41 @@ export default function ChatsScreen() {
           actionButtonStyle={dynamicStyles.searchTypeButton}
         />
       )}
+      {isSheet && headerChat && (headerChat.type === 'user_direct' || headerChat.type === 'workspace') ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            paddingHorizontal: 16,
+            paddingBottom: 8,
+          }}
+        >
+          <View
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+            accessibilityLabel={`${headerChat.participants?.length || 0} participants`}
+          >
+            <Ionicons name="person-outline" size={13} color={colors.textSecondary} />
+            <Text style={dynamicStyles.chatSubtitle}>
+              {headerChat.participants?.length || 0}
+            </Text>
+          </View>
+          {isSocketConnected && otherUserOnline ? (
+            <View
+              accessibilityLabel="Online"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: '#22C55E',
+              }}
+            />
+          ) : null}
+          {headerChat.type === 'user_direct' ? (
+            <ClientsButton itemType="user_chat" itemId={headerChat.id} compact allowCreate />
+          ) : null}
+        </View>
+      ) : null}
 
       <View
         style={[
@@ -9316,7 +9682,7 @@ export default function ChatsScreen() {
           />
         ) : null}
         {/* ── TOP AREA: messages or loading (hidden in empty state — 60/40 spacers position the input) ── */}
-        {!isEmptyChat && (messagesLoading ? (
+        {!isEmptyChat && (messagesLoading && messages.length === 0 ? (
           <View style={dynamicStyles.loadingContainer}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={dynamicStyles.loadingText}>Loading messages...</Text>
@@ -9356,7 +9722,12 @@ export default function ChatsScreen() {
               keyExtractor={(flatItem) =>
                 flatItem.type === 'header' ? `header-${flatItem.title}` : `msg-${flatItem.message.id}`
               }
-              style={dynamicStyles.messagesList}
+              style={[dynamicStyles.messagesList, { opacity: messagesListVisible ? 1 : 0 }]}
+              onLayout={() => scrollToLastMessage(false)}
+              onContentSizeChange={() => {
+                if (secureActionsRef.current && !secureActionsRef.current.shouldAutoScroll()) return;
+                scrollToLastMessage(false);
+              }}
               ListFooterComponent={
                 // Typing Indicator for user chats
                 selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace') && Object.keys(typingUsers).length > 0 ? (

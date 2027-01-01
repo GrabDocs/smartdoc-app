@@ -72,7 +72,7 @@ const baseExpo = {
         "comgooglemaps",
         "maps",
       ],
-      UIBackgroundModes: ["voip", "audio"],
+      UIBackgroundModes: ["voip", "audio", "remote-notification"],
       LSSupportsOpeningDocumentsInPlace: false,
       CFBundleDocumentTypes: [
         {

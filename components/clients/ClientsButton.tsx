@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAuth } from '../../app/context/auth';
 import { useVisibleApps } from '../../contexts/VisibleAppsContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import {
@@ -9,6 +10,11 @@ import {
   prefetchClientsPicker,
   setItemClients,
 } from '../../services/clientsApi';
+import {
+  hydrateLinkedClientsCache,
+  readLinkedClientsCache,
+  writeLinkedClientsCache,
+} from '../../utils/clientsLinkedCache';
 import ClientPickerModal from './ClientPickerModal';
 
 export interface ClientsButtonProps {
@@ -39,11 +45,15 @@ export default function ClientsButton({
   lockWhenSet,
 }: ClientsButtonProps) {
   const colors = useThemeColors();
+  const { user } = useAuth();
   const { isHomeAppVisible } = useVisibleApps();
   const clientsFeatureVisible = isHomeAppVisible('clients');
   const [count, setCount] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [ids, setIds] = useState<number[]>(selectedClientIds || []);
+  const [ids, setIds] = useState<number[]>(() => {
+    if (selectedClientIds) return selectedClientIds;
+    return readLinkedClientsCache(user?.id, itemType, itemId) || [];
+  });
   const controlledRef = useRef(selectedClientIds !== undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -84,11 +94,25 @@ export default function ClientsButton({
       const clients = await getClientsForItem(itemType, itemId);
       const next = clients.map((c) => c.id);
       setIds(next);
+      writeLinkedClientsCache(user?.id, itemType, itemId, next);
       onChangeRef.current?.(next);
     } catch {
       /* ignore */
     }
-  }, [itemType, itemId]);
+  }, [itemType, itemId, user?.id]);
+
+  useLayoutEffect(() => {
+    if (!itemType || itemId == null) return;
+    const cached = readLinkedClientsCache(user?.id, itemType, itemId);
+    if (cached) setIds(cached);
+    let cancelled = false;
+    void hydrateLinkedClientsCache(user?.id, itemType, itemId).then((idsFromDisk) => {
+      if (!cancelled && idsFromDisk) setIds(idsFromDisk);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [itemType, itemId, user?.id]);
 
   useEffect(() => {
     if (!clientsFeatureVisible) return;
@@ -107,6 +131,7 @@ export default function ClientsButton({
     }
     setIds(nextIds);
     onChangeRef.current?.(nextIds);
+    writeLinkedClientsCache(user?.id, itemType, itemId, nextIds);
     if (itemType && itemId != null) {
       await setItemClients({
         client_ids: nextIds,
@@ -122,7 +147,6 @@ export default function ClientsButton({
   };
 
   if (!clientsFeatureVisible) return null;
-  if (count === null) return null;
   if (count === 0 && !allowCreate) return null;
 
   const badge = ids.length;

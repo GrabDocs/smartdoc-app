@@ -78,6 +78,7 @@ import {
   shouldShowSecureChatBanner,
 } from '../utils/openSecureChat';
 import { isOwnSecureChatMessage, liveSecureChatBannerCopy } from '../utils/secureChatLiveBanner';
+import { playIncomingSecureChatSound } from '../utils/secureChatMessageSound';
 import { resetAppIconBadge } from '../utils/appIconBadge';
 import { refreshAppIconBadge, refreshSecureChatUnread } from '../utils/secureChatUnread';
 import IncomingShareBridge from '../components/incoming/IncomingShareBridge';
@@ -220,14 +221,23 @@ function RootLayoutNav() {
         const content = notification.request.content;
         const data = (content.data || {}) as Record<string, unknown>;
         const type = data.type ?? data.action_type;
+        if (typeof content.badge === 'number' && Number.isFinite(content.badge)) {
+          void pushNotificationService.setBadgeCount(content.badge);
+        }
+        void refreshAppIconBadge();
 
         if (type === 'meeting_status_changed' || isReachMeetingStartedNotificationType(type)) {
           DeviceEventEmitter.emit(MEETING_STATUS_CHANGED_EVENT, data);
         }
 
         if (type === 'chat_message') {
-          void refreshSecureChatUnread();
           const chatId = parseSecureChatId(data.chat_id ?? data.conversation_id);
+          if (AppState.currentState === 'active') {
+            void playIncomingSecureChatSound({
+              chat_id: chatId,
+              message_id: data.message_id ?? data.messageId,
+            });
+          }
           if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
           const message =
             (typeof content.body === 'string' && content.body.trim()) ||
@@ -301,6 +311,7 @@ function RootLayoutNav() {
       if (AppState.currentState === 'background') return;
       if (isOwnSecureChatMessage(payload, userRef.current.id)) return;
       const chatId = parseSecureChatId(payload?.chat_id ?? payload?.message?.chat_id);
+      void playIncomingSecureChatSound(payload);
       if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
       const message = liveSecureChatBannerCopy(payload);
       setSecureChatBanner((prev) => {
