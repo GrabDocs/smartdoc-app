@@ -91,15 +91,54 @@ export function parseStoredFavoriteKeys(stored: unknown): string[] {
   return keys;
 }
 
-export function isFavoriteChat(
+export type FavoriteCatalogState = {
+  historyCatalogComplete?: boolean;
+  userCatalogComplete?: boolean;
+  confirmedMissingHistoryIds?: Iterable<number>;
+  confirmedMissingUserChatIds?: Iterable<number>;
+  userChatFavoriteIds?: Iterable<number>;
+};
+
+function catalogIdSet(ids?: Iterable<number>): Set<number> {
+  return new Set([...(ids || [])].map((id) => Number(id)).filter((id) => Number.isFinite(id)));
+}
+
+function leftoverCounterpartConfirmedMissing(
   chat: { id: number; type?: string | null; source?: string | null },
-  favorites: Set<string>,
-  loadedChats?: Array<{ id: number; type?: string | null; source?: string | null }>,
+  catalogs?: FavoriteCatalogState,
 ): boolean {
-  if (favorites.has(chatListKey(chat))) return true;
+  const id = Number(chat.id);
+  const chatIsUser = isSecureUserChat(chat) || chat.source === 'user';
+  return chatIsUser
+    ? catalogIdSet(catalogs?.confirmedMissingHistoryIds).has(id)
+    : catalogIdSet(catalogs?.confirmedMissingUserChatIds).has(id);
+}
+
+export function isFavoriteChat(
+  chat: { id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null },
+  favorites: Set<string>,
+  loadedChats?: Array<{ id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null }>,
+  catalogs?: FavoriteCatalogState,
+): boolean {
+  if (favorites.has(chatListKey(chat)) || chat.is_favorite === true) return true;
   if (!favorites.has(`legacy_${chat.id}`) || !loadedChats?.length) return false;
   const matches = loadedChats.filter((row) => Number(row.id) === Number(chat.id));
-  return matches.length === 1 && chatListKey(matches[0]) === chatListKey(chat);
+  if (matches.some((row) => row.is_favorite === true)) {
+    return matches.some(
+      (row) => row.is_favorite === true && chatListKey(row) === chatListKey(chat),
+    );
+  }
+  // A leftover numeric id that matches both chats stars only the owner that
+  // migration will keep, so the favorite stays visible without starring both.
+  if (matches.length > 1) {
+    const ownerIsUser = catalogIdSet(catalogs?.userChatFavoriteIds).has(Number(chat.id));
+    const chatIsUser = isSecureUserChat(chat) || chat.source === 'user';
+    return ownerIsUser ? chatIsUser : !chatIsUser;
+  }
+  if (matches.length !== 1 || chatListKey(matches[0]) !== chatListKey(chat)) return false;
+  if (leftoverCounterpartConfirmedMissing(chat, catalogs)) return true;
+  const chatIsUser = isSecureUserChat(chat) || chat.source === 'user';
+  return chatIsUser ? catalogs?.historyCatalogComplete === true : catalogs?.userCatalogComplete === true;
 }
 
 export function shouldPreserveLocalChatType(
@@ -168,7 +207,7 @@ export function resolvePersistedChatContextKey(
 
 export function migrateLegacyFavoriteKeys(
   favorites: Iterable<string>,
-  chats: Array<{ id: number; type?: string | null; source?: string | null }>,
+  chats: Array<{ id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null }>,
   opts?: {
     dropUnresolvedLegacy?: boolean;
     catalogsComplete?: boolean;
@@ -176,6 +215,10 @@ export function migrateLegacyFavoriteKeys(
     userCatalogComplete?: boolean;
     serverHistoryFavoriteIds?: Iterable<number>;
     serverChatFavoriteIds?: Iterable<number>;
+    userChatFavoriteIds?: Iterable<number>;
+    confirmedMissingHistoryIds?: Iterable<number>;
+    confirmedMissingUserChatIds?: Iterable<number>;
+    unflaggedCollisionReady?: boolean;
   },
 ): Set<string> {
   const source = new Set(favorites);
@@ -183,6 +226,9 @@ export function migrateLegacyFavoriteKeys(
   const presence = new Map<number, { ai: boolean; user: boolean }>();
   const historyCatalogComplete = opts?.historyCatalogComplete ?? opts?.catalogsComplete ?? true;
   const userCatalogComplete = opts?.userCatalogComplete ?? opts?.catalogsComplete ?? true;
+  const confirmedMissingHistoryIds = catalogIdSet(opts?.confirmedMissingHistoryIds);
+  const confirmedMissingUserChatIds = catalogIdSet(opts?.confirmedMissingUserChatIds);
+  const userChatFavoriteIds = catalogIdSet(opts?.userChatFavoriteIds);
   const serverHistoryFavoriteIds = new Set(
     [...(opts?.serverHistoryFavoriteIds || [])].map((id) => Number(id)).filter((id) => Number.isFinite(id)),
   );
@@ -192,9 +238,14 @@ export function migrateLegacyFavoriteKeys(
   chats.forEach((chat) => {
     const id = Number(chat.id);
     const row = presence.get(id) || { ai: false, user: false };
-    if (isSecureUserChat(chat) || chat.source === 'user') row.user = true;
+    const chatIsUser = isSecureUserChat(chat) || chat.source === 'user';
+    if (chatIsUser) row.user = true;
     else row.ai = true;
     presence.set(id, row);
+    if (chat.is_favorite === true) {
+      if (chatIsUser) serverChatFavoriteIds.add(id);
+      else serverHistoryFavoriteIds.add(id);
+    }
   });
   source.forEach((key) => {
     const legacy = /^legacy_(\d+)$/.exec(key);
@@ -215,14 +266,22 @@ export function migrateLegacyFavoriteKeys(
       return;
     }
     if (row.ai && row.user) {
-      if (!opts?.dropUnresolvedLegacy) next.add(key);
+      const collisionReady = opts?.unflaggedCollisionReady ?? (historyCatalogComplete && userCatalogComplete);
+      if (!collisionReady) {
+        next.add(key);
+        return;
+      }
+      // Both chats exist and neither is flagged. Keep one owner so a leftover
+      // numeric favorite does not star ChatGD N and UserChat N together.
+      if (userChatFavoriteIds.has(id)) next.add(`user_${id}`);
+      else next.add(`ai_${id}`);
       return;
     }
-    if (row.ai && userCatalogComplete) {
+    if (row.ai && (userCatalogComplete || confirmedMissingUserChatIds.has(id))) {
       next.add(`ai_${id}`);
       return;
     }
-    if (row.user && historyCatalogComplete) {
+    if (row.user && (historyCatalogComplete || confirmedMissingHistoryIds.has(id))) {
       next.add(`user_${id}`);
       return;
     }
@@ -230,7 +289,9 @@ export function migrateLegacyFavoriteKeys(
   });
   if (opts?.dropUnresolvedLegacy && historyCatalogComplete && userCatalogComplete) {
     [...next].forEach((key) => {
-      if (key.startsWith('legacy_')) next.delete(key);
+      const legacy = /^legacy_(\d+)$/.exec(key);
+      if (!legacy) return;
+      next.delete(key);
     });
   }
   return next;

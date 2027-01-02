@@ -90,6 +90,12 @@ describe('secure chat send', () => {
       { id: 12, type: 'ai_assistant', source: 'llm' },
       new Set(['legacy_12']),
       [{ id: 12, type: 'ai_assistant', source: 'llm' }],
+    )).toBe(false);
+    expect(isFavoriteChat(
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      new Set(['legacy_12']),
+      [{ id: 12, type: 'ai_assistant', source: 'llm' }],
+      { userCatalogComplete: true },
     )).toBe(true);
     expect(isFavoriteChat(
       { id: 12, type: 'ai_assistant', source: 'llm' },
@@ -98,7 +104,62 @@ describe('secure chat send', () => {
         { id: 12, type: 'ai_assistant', source: 'llm' },
         { id: 12, type: 'user_direct', source: 'user' },
       ],
+      { historyCatalogComplete: true, userCatalogComplete: true },
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'user_direct', source: 'user' },
+      new Set(['legacy_12']),
+      [
+        { id: 12, type: 'ai_assistant', source: 'llm' },
+        { id: 12, type: 'user_direct', source: 'user' },
+      ],
+      { historyCatalogComplete: true, userCatalogComplete: true },
     )).toBe(false);
+    expect(isFavoriteChat(
+      { id: 12, type: 'user_direct', source: 'user' },
+      new Set(['legacy_12']),
+      [
+        { id: 12, type: 'ai_assistant', source: 'llm' },
+        { id: 12, type: 'user_direct', source: 'user' },
+      ],
+      { userChatFavoriteIds: [12] },
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      new Set(['legacy_12']),
+      [{ id: 12, type: 'ai_assistant', source: 'llm' }],
+      { confirmedMissingUserChatIds: [12] },
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'user_direct', source: 'user' },
+      new Set(['legacy_12']),
+      [{ id: 12, type: 'user_direct', source: 'user' }],
+      { confirmedMissingHistoryIds: [12] },
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'user_direct', source: 'user', is_favorite: true },
+      new Set(['legacy_12']),
+      [
+        { id: 12, type: 'ai_assistant', source: 'llm' },
+        { id: 12, type: 'user_direct', source: 'user', is_favorite: true },
+      ],
+      { historyCatalogComplete: true, userCatalogComplete: true },
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      new Set(['legacy_12']),
+      [
+        { id: 12, type: 'ai_assistant', source: 'llm' },
+        { id: 12, type: 'user_direct', source: 'user', is_favorite: true },
+      ],
+      { historyCatalogComplete: true, userCatalogComplete: true },
+    )).toBe(false);
+    expect(isFavoriteChat(
+      { id: 12, type: 'user_direct', source: 'user' },
+      new Set(['legacy_12']),
+      [{ id: 12, type: 'user_direct', source: 'user' }],
+      { historyCatalogComplete: true },
+    )).toBe(true);
     expect(shouldPreserveLocalChatType(
       { type: 'user_direct', source: 'llm' },
       { type: 'ai_assistant', source: 'llm' },
@@ -122,7 +183,27 @@ describe('secure chat send', () => {
     expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
       { id: 12, type: 'ai_assistant', source: 'llm' },
       { id: 12, type: 'user_direct', source: 'user' },
-    ], { dropUnresolvedLegacy: true })]).toEqual([]);
+    ], { dropUnresolvedLegacy: true })]).toEqual(['ai_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      { id: 12, type: 'user_direct', source: 'user' },
+    ], { dropUnresolvedLegacy: true, userChatFavoriteIds: [12] })]).toEqual(['user_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      { id: 12, type: 'user_direct', source: 'user' },
+    ], {
+      dropUnresolvedLegacy: true,
+      historyCatalogComplete: false,
+      userCatalogComplete: false,
+      unflaggedCollisionReady: false,
+    })]).toEqual(['legacy_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+    ], { dropUnresolvedLegacy: true, userCatalogComplete: false, confirmedMissingUserChatIds: [12] })]).toEqual(['ai_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      { id: 12, type: 'user_direct', source: 'user', is_favorite: true },
+    ], { dropUnresolvedLegacy: true })].sort()).toEqual(['user_12']);
     expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
       { id: 12, type: 'ai_assistant', source: 'llm' },
     ], { dropUnresolvedLegacy: true, userCatalogComplete: false })]).toEqual(['legacy_12']);

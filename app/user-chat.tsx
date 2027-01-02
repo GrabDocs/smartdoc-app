@@ -470,27 +470,61 @@ function UserChatScreen() {
           void receiveSecureChatMessage(incomingUserId, data);
         }
         // Always update chat list first
-        setChats(prev => prev.map(chat => 
-          Number(chat.id) === Number(data.chat_id) 
-            ? {
-                ...chat,
-                last_message: secureChatPreview(data.message).substring(0, 50),
-                updated_at: data.message.created_at,
-                last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? null,
-                last_message_receipt_status:
+        const incomingChatId = Number(data.chat_id);
+        const applyIncomingChat = (incomingChat?: Chat | null) => {
+          setChats(prev => {
+            const previewPatch = {
+              last_message: secureChatPreview(data.message).substring(0, 50),
+              updated_at: data.message.created_at,
+              last_message_sender_id: data.message.sender_id ?? data.message.sender?.id ?? null,
+              last_message_receipt_status:
+                currentUserIdRef.current != null &&
+                Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current)
+                  ? (data.message.receipt_status || 'sent')
+                  : null,
+            };
+            const existing = prev.some(chat => Number(chat.id) === incomingChatId);
+            if (existing) {
+              return prev.map(chat =>
+                Number(chat.id) === incomingChatId
+                  ? {
+                      ...chat,
+                      ...previewPatch,
+                      unread_count: nextSecureChatUnreadCount(chat.unread_count, {
+                        isOwnMessage:
+                          currentUserIdRef.current != null &&
+                          Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current),
+                        isViewingChat: isViewingOpenSecureChat(data.chat_id),
+                      }),
+                    }
+                  : chat,
+              );
+            }
+            if (!incomingChat) return prev;
+            return [{
+              ...incomingChat,
+              ...previewPatch,
+              unread_count: nextSecureChatUnreadCount(incomingChat.unread_count, {
+                isOwnMessage:
                   currentUserIdRef.current != null &&
-                  Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current)
-                    ? (data.message.receipt_status || 'sent')
-                    : null,
-                unread_count: nextSecureChatUnreadCount(chat.unread_count, {
-                  isOwnMessage:
-                    currentUserIdRef.current != null &&
-                    Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current),
-                  isViewingChat: isViewingOpenSecureChat(data.chat_id),
-                }),
-              }
-            : chat
-        ));
+                  Number(data.message.sender_id ?? data.message.sender?.id) === Number(currentUserIdRef.current),
+                isViewingChat: isViewingOpenSecureChat(data.chat_id),
+              }),
+            }, ...prev];
+          });
+        };
+        applyIncomingChat();
+        if (!chatsRef.current.some(chat => Number(chat.id) === incomingChatId)) {
+          void api.getChatMessages(incomingChatId, { quiet: true, limit: 1 }).then((response: any) => {
+            const chatMeta = response?.chat || response?.data?.chat;
+            if (!chatMeta) return;
+            applyIncomingChat(rawChatToChat({
+              ...chatMeta,
+              id: incomingChatId,
+              latest_message: data.message || chatMeta.latest_message,
+            }));
+          }).catch(() => {});
+        }
         
         // Use state setters with function form to access latest values
         setSelectedChat(currentChat => {

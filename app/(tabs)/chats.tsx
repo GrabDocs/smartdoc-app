@@ -155,6 +155,7 @@ import {
   chatContextsStorageKey,
   chatListScreenKey,
   favoriteChatsStorageKey,
+  userChatFavoritesStorageKey,
 } from '../../services/userScopedCache';
 import { secureStorage } from '../../utils/storage';
 import {
@@ -321,6 +322,7 @@ interface Chat {
   type: 'ai_assistant' | 'user_direct' | 'workspace' | 'document_focused' | 'bookmark_focused';
   /** Backend source: 'llm' = ChatHistory, 'user' = UserChat. Used for favorite API (unified ID). */
   source?: 'llm' | 'user';
+  is_favorite?: boolean;
   /** Server chat type for secure chats; `type` folds meeting chats into 'workspace'. */
   raw_type?: string;
   participants: ChatParticipant[];
@@ -519,6 +521,122 @@ function findChatForAction(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+function isMissingChatError(error: unknown): boolean {
+  const err = error as { status?: number; response?: { status?: number }; message?: string } | null;
+  const status = err?.status ?? err?.response?.status;
+  const message = String(err?.message || '');
+  return status === 404 || /\b404\b/.test(message) || /not found/i.test(message);
+}
+
+async function withFavoriteLookupRetries<T>(lookup: () => Promise<T>, attempts = 5): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await lookup();
+    } catch (error) {
+      lastError = error;
+      if (isMissingChatError(error)) throw error;
+    }
+  }
+  throw lastError;
+}
+
+function upsertFavoritePresenceChat(
+  chats: Array<{ id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null }>,
+  nextChat: { id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null },
+) {
+  const index = chats.findIndex((chat) => chatListKey(chat) === chatListKey(nextChat));
+  if (index === -1) {
+    chats.push(nextChat);
+    return;
+  }
+  chats[index] = {
+    ...chats[index],
+    ...nextChat,
+    is_favorite: chats[index].is_favorite === true || nextChat.is_favorite === true,
+  };
+}
+
+async function probeMissingFavoriteCounterparts(
+  leftoverIds: number[],
+  loadedChats: Array<{ id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null }>,
+): Promise<{
+  chats: Array<{ id: number; type?: string | null; source?: string | null; is_favorite?: boolean | null }>;
+  complete: boolean;
+  missingHistoryIds: number[];
+  missingUserChatIds: number[];
+}> {
+  const next = [...loadedChats];
+  const missingHistoryIds: number[] = [];
+  const missingUserChatIds: number[] = [];
+  let complete = true;
+  for (const id of leftoverIds) {
+    const matches = next.filter((chat) => Number(chat.id) === id);
+    const hasAi = matches.some((chat) => !(isSecureUserChat(chat) || chat.source === 'user'));
+    const hasUser = matches.some((chat) => isSecureUserChat(chat) || chat.source === 'user');
+    const needsFlagLookup = matches.length > 1 && !matches.some((chat) => chat.is_favorite === true);
+    if (!hasAi || needsFlagLookup) {
+      try {
+        const response = await withFavoriteLookupRetries(() => api.getChatConversation(id));
+        const history = (response as any)?.data ?? response;
+        if (history && (history.id != null || (response as any)?.success !== false)) {
+          upsertFavoritePresenceChat(next, {
+            id,
+            type: 'ai_assistant',
+            source: 'llm',
+            is_favorite: history.is_favorite === true,
+          });
+        } else if (!hasAi) {
+          missingHistoryIds.push(id);
+        }
+      } catch (error) {
+        if (isMissingChatError(error)) {
+          if (!hasAi) missingHistoryIds.push(id);
+        } else {
+          complete = false;
+        }
+      }
+    }
+    if (!hasUser || needsFlagLookup) {
+      try {
+        const response = await withFavoriteLookupRetries(() => api.getChatMessages(id, { quiet: true, limit: 1 }));
+        const chatMeta = (response as any)?.chat || (response as any)?.data?.chat;
+        if ((response as any)?.success !== false && (chatMeta || (response as any)?.messages)) {
+          upsertFavoritePresenceChat(next, {
+            id,
+            type: chatMeta?.type === 'workspace' || chatMeta?.type === 'group' ? 'workspace' : 'user_direct',
+            source: 'user',
+            is_favorite: chatMeta?.is_favorite === true,
+          });
+        } else if (!hasUser) {
+          missingUserChatIds.push(id);
+        }
+      } catch (error) {
+        if (isMissingChatError(error)) {
+          if (!hasUser) missingUserChatIds.push(id);
+        } else {
+          complete = false;
+        }
+      }
+    }
+  }
+  return { chats: next, complete, missingHistoryIds, missingUserChatIds };
+}
+
+async function readUserChatFavoriteIds(userId: string | number | null | undefined): Promise<number[]> {
+  try {
+    const key = userChatFavoritesStorageKey(userId);
+    if (!key) return [];
+    const stored = await AsyncStorage.getItem(key);
+    if (!stored) return [];
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((id) => Number(id)).filter((id) => Number.isFinite(id));
+  } catch (_) {
+    return [];
+  }
+}
+
 function truncateChatFilename(name: string, maxLength: number = 40): string {
   const nameWithoutExtension = removeFileExtension(name);
   if (nameWithoutExtension.length <= maxLength) return nameWithoutExtension;
@@ -576,6 +694,7 @@ function convertChatHistoryToListItem(history: any, bookmarks: Bookmark[]): Chat
       updated_at: String(updatedAt),
       created_at: String(createdAt),
       unread_count: 0,
+      is_favorite: historyData.is_favorite === true,
       ...(historyData.last_message_at ? { last_message_at: String(historyData.last_message_at) } : {}),
       document_context: contextFileIds && contextFileIds.length > 0
         ? {
@@ -655,6 +774,7 @@ function mapUserChatListRow(chat: any): Chat {
     unread_count: chat.unread_count || 0,
     last_message_sender_id: chat.latest_message?.sender?.id ?? chat.latest_message?.sender_id ?? null,
     last_message_receipt_status: chat.latest_message?.receipt_status ?? null,
+    is_favorite: chat.is_favorite === true,
     workspace: chat.workspace_id
       ? { id: chat.workspace_id, name: chat.display_name, slug: '' } as Workspace
       : undefined,
@@ -1072,6 +1192,12 @@ export default function ChatsScreen() {
   const chatsListRef = useRef<Chat[]>([]);
   const historyCatalogReadyRef = useRef(false);
   const userChatCatalogReadyRef = useRef(false);
+  const leftoverProbeCompleteRef = useRef(false);
+  const leftoverMissingHistoryIdsRef = useRef<number[]>([]);
+  const leftoverMissingUserChatIdsRef = useRef<number[]>([]);
+  const leftoverUserChatFavoriteIdsRef = useRef<number[]>([]);
+  const leftoverProbeRetryRef = useRef(0);
+  const [leftoverProbeNonce, setLeftoverProbeNonce] = useState(0);
   chatsListRef.current = chats;
   const forwardedOpenChatIdRef = useRef<number | null>(null);
   const threadCacheIdentity = (chatId: number, chat?: Chat | null) => {
@@ -2193,37 +2319,70 @@ export default function ChatsScreen() {
           Number(incomingSenderId) === Number(currentUserIdRef.current);
         const viewingIncoming = isViewingOpenSecureChat(incomingChatId);
         if (incomingChatId != null) {
-          setChats(prevChats => {
-            const next = prevChats.map(chat =>
-              Number(chat.id) === Number(incomingChatId) && isSecureUserChat(chat)
-                ? {
-                    ...chat,
-                    last_message: secureChatPreview(data?.message).substring(0, 50),
-                    updated_at: data?.message?.created_at || new Date().toISOString(),
-                    last_message_sender_id: incomingSenderId ?? chat.last_message_sender_id,
-                    unread_count: nextSecureChatUnreadCount(chat.unread_count, {
-                      isOwnMessage: isOwnIncoming,
-                      isViewingChat: viewingIncoming,
-                    }),
-                  }
-                : chat,
-            );
-            return [...next].sort((a, b) => {
-              if (a.id === -1) return -1;
-              if (b.id === -1) return 1;
-              const ta = Math.max(
-                parseChatActivityTimestamp((a as any).last_message_at),
-                parseChatActivityTimestamp(a.updated_at),
-                parseChatActivityTimestamp(a.created_at),
-              );
-              const tb = Math.max(
-                parseChatActivityTimestamp((b as any).last_message_at),
-                parseChatActivityTimestamp(b.updated_at),
-                parseChatActivityTimestamp(b.created_at),
-              );
-              return tb - ta;
+          invalidateUserMessagesListCache(authUserId);
+          const applyIncomingSecureChat = (incomingChat?: Chat | null) => {
+            setChats(prevChats => {
+              const previewPatch = {
+                last_message: secureChatPreview(data?.message).substring(0, 50),
+                updated_at: data?.message?.created_at || new Date().toISOString(),
+                last_message_sender_id: incomingSenderId ?? undefined,
+              };
+              const existing = prevChats.some(chat => Number(chat.id) === Number(incomingChatId) && isSecureUserChat(chat));
+              const next = existing
+                ? prevChats.map(chat =>
+                    Number(chat.id) === Number(incomingChatId) && isSecureUserChat(chat)
+                      ? {
+                          ...chat,
+                          ...previewPatch,
+                          unread_count: nextSecureChatUnreadCount(chat.unread_count, {
+                            isOwnMessage: isOwnIncoming,
+                            isViewingChat: viewingIncoming,
+                          }),
+                        }
+                      : chat,
+                  )
+                : incomingChat
+                  ? [
+                      {
+                        ...incomingChat,
+                        ...previewPatch,
+                        unread_count: nextSecureChatUnreadCount(incomingChat.unread_count, {
+                          isOwnMessage: isOwnIncoming,
+                          isViewingChat: viewingIncoming,
+                        }),
+                      },
+                      ...prevChats,
+                    ]
+                  : prevChats;
+              return [...next].sort((a, b) => {
+                if (a.id === -1) return -1;
+                if (b.id === -1) return 1;
+                const ta = Math.max(
+                  parseChatActivityTimestamp((a as any).last_message_at),
+                  parseChatActivityTimestamp(a.updated_at),
+                  parseChatActivityTimestamp(a.created_at),
+                );
+                const tb = Math.max(
+                  parseChatActivityTimestamp((b as any).last_message_at),
+                  parseChatActivityTimestamp(b.updated_at),
+                  parseChatActivityTimestamp(b.created_at),
+                );
+                return tb - ta;
+              });
             });
-          });
+          };
+          applyIncomingSecureChat();
+          if (!chatsListRef.current.some(chat => Number(chat.id) === Number(incomingChatId) && isSecureUserChat(chat))) {
+            void api.getChatMessages(Number(incomingChatId), { quiet: true, limit: 1 }).then((response: any) => {
+              const chatMeta = response?.chat || response?.data?.chat;
+              if (!chatMeta) return;
+              applyIncomingSecureChat(mapUserChatListRow({
+                ...chatMeta,
+                id: Number(incomingChatId),
+                latest_message: data?.message || chatMeta.latest_message,
+              }));
+            }).catch(() => {});
+          }
         }
         if (viewingIncoming && !isOwnIncoming && data?.message?.id) {
           void ackSecureChatThrough(Number(incomingChatId), data.message.id);
@@ -2716,7 +2875,8 @@ export default function ChatsScreen() {
       // Debounce the heavy chat-list reload: only refresh if 30s have elapsed since last load.
       // This prevents 6 parallel API calls every time the user taps the Chats tab.
       const focusNow = Date.now();
-      const shouldReloadChatList = focusNow - chatListLastLoadRef.current > CHAT_LIST_DEBOUNCE_MS;
+      const leftoverFavoritesPending = [...favoriteChatIdsRef.current].some((key) => key.startsWith('legacy_'));
+      const shouldReloadChatList = leftoverFavoritesPending || focusNow - chatListLastLoadRef.current > CHAT_LIST_DEBOUNCE_MS;
       if (shouldReloadChatList) chatListLastLoadRef.current = focusNow;
 
       Promise.all([
@@ -3249,6 +3409,16 @@ export default function ChatsScreen() {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   }, [isEmptyChat]);
 
+  const favoriteCatalogs = {
+    historyCatalogComplete: leftoverProbeCompleteRef.current || (historyCatalogReadyRef.current && !hasMoreAiChats),
+    userCatalogComplete: leftoverProbeCompleteRef.current || (userChatCatalogReadyRef.current && !hasMoreUserChats),
+    confirmedMissingHistoryIds: leftoverMissingHistoryIdsRef.current,
+    confirmedMissingUserChatIds: leftoverMissingUserChatIdsRef.current,
+    userChatFavoriteIds: leftoverUserChatFavoriteIdsRef.current,
+  };
+  void leftoverProbeNonce;
+  const isChatFavorite = (chat: Chat) => isFavoriteChat(chat, favoriteChatIds, chats, favoriteCatalogs);
+
   // Sort chat list: ChatGD Assistant (id === -1) always first; favorites right after; then all others by last activity (most recent first).
   const sortChatsByLastMessage = (chatsToSort: Chat[]): Chat[] => {
     const validChats = chatsToSort.filter(chat => chat && typeof chat === 'object');
@@ -3256,8 +3426,8 @@ export default function ChatsScreen() {
     const otherChats = validChats.filter(chat => chat.id !== -1);
     
     // Separate favorites and non-favorites
-    const favoriteChats = otherChats.filter(chat => isFavoriteChat(chat, favoriteChatIds, chats));
-    const nonFavoriteChats = otherChats.filter(chat => !isFavoriteChat(chat, favoriteChatIds, chats));
+    const favoriteChats = otherChats.filter(chat => isChatFavorite(chat));
+    const nonFavoriteChats = otherChats.filter(chat => !isChatFavorite(chat));
     
     // Sort favorites by last message timestamp
     const sortedFavorites = [...favoriteChats].sort((a, b) => getLastMessageTimestamp(b) - getLastMessageTimestamp(a));
@@ -3310,6 +3480,8 @@ export default function ChatsScreen() {
 
   const loadChats = async (limit: number = CHATS_PAGE_SIZE, offset: number = 0, skipCache = false) => {
     let servedFromCache = false;
+    let leftoverFavoriteIds: number[] = [];
+    let leftoverKeysRemain = false;
     try {
       await hydrateChatsTabScreenCache(authUserId);
       const CHAT_LIST_CACHE_KEY_EARLY = authUserId ? chatListScreenKey(authUserId) : null;
@@ -3330,6 +3502,10 @@ export default function ChatsScreen() {
         const storedFavorites = favKeyEarly ? await AsyncStorage.getItem(favKeyEarly) : null;
         if (storedFavorites) storedFavoriteKeys = parseStoredFavoriteKeys(JSON.parse(storedFavorites));
       } catch (_) { /* non-critical */ }
+
+      const hasLegacyFavorites =
+        storedFavoriteKeys.some((key) => key.startsWith('legacy_')) ||
+        [...favoriteChatIdsRef.current].some((key) => key.startsWith('legacy_'));
 
       // Parallel network: AI histories + user chats + favorites (was sequential; slowest path dominated load time)
       const { fetchChatHistories } = useChatStore.getState();
@@ -3387,67 +3563,83 @@ export default function ChatsScreen() {
         aiPagination = cachedChatData.aiPagination;
         userChatHasMore = cachedChatData.userChatHasMore;
       } else {
+        const firstPageAttempts = hasLegacyFavorites ? 5 : 1;
         await Promise.all([
-          (async () => { aiPagination = await fetchChatHistories(limit, offset); })(),
           (async () => {
-            try {
-              const userChatsResponse = await api.getChats(limit, offset);
-              if (userChatsResponse.success && (userChatsResponse as any).chats) {
-                rawUserChats = (userChatsResponse as any).chats;
-                userChatHasMore = (userChatsResponse as any).pagination?.has_more ?? false;
-                userChats = rawUserChats.map(mapUserChatListRow);
-                userChatsFetchSucceeded = true;
-                void ackSecureChatListDeliveries(authUserId, rawUserChats);
-              }
-            } catch (userChatError) {
-              if (__DEV__) console.warn('Failed to load user chats:', userChatError);
+            for (let attempt = 0; attempt < firstPageAttempts; attempt += 1) {
+              aiPagination = await fetchChatHistories(limit, offset);
+              if (!useChatStore.getState().error) break;
             }
           })(),
           (async () => {
-            try {
-              const favRes = await (api as any).getChatFavorites();
-              if (favRes?.success && (favRes.favorite_history_ids || favRes.favorite_chat_ids)) {
-                serverFavoriteHistoryIds = Array.isArray(favRes.favorite_history_ids) ? favRes.favorite_history_ids : [];
-                serverFavoriteChatIds = Array.isArray(favRes.favorite_chat_ids) ? favRes.favorite_chat_ids : [];
+            for (let attempt = 0; attempt < firstPageAttempts && !userChatsFetchSucceeded; attempt += 1) {
+              try {
+                const userChatsResponse = await api.getChats(limit, offset);
+                if (userChatsResponse.success && (userChatsResponse as any).chats) {
+                  rawUserChats = (userChatsResponse as any).chats;
+                  userChatHasMore = (userChatsResponse as any).pagination?.has_more ?? false;
+                  userChats = rawUserChats.map(mapUserChatListRow);
+                  userChatsFetchSucceeded = true;
+                  void ackSecureChatListDeliveries(authUserId, rawUserChats);
+                }
+              } catch (userChatError) {
+                if (__DEV__) console.warn('Failed to load user chats:', userChatError);
               }
-            } catch (_) { /* non-critical */ }
+            }
+          })(),
+          (async () => {
+            const favoriteAttempts = hasLegacyFavorites ? 5 : 1;
+            for (let attempt = 0; attempt < favoriteAttempts; attempt += 1) {
+              try {
+                const favRes = await (api as any).getChatFavorites();
+                if (favRes?.success && (favRes.favorite_history_ids || favRes.favorite_chat_ids)) {
+                  serverFavoriteHistoryIds = Array.isArray(favRes.favorite_history_ids) ? favRes.favorite_history_ids : [];
+                  serverFavoriteChatIds = Array.isArray(favRes.favorite_chat_ids) ? favRes.favorite_chat_ids : [];
+                  break;
+                }
+              } catch (_) { /* retry leftover favorites when the lookup fails */ }
+            }
           })(),
         ]);
 
-        const hasLegacyFavorites =
-          storedFavoriteKeys.some((key) => key.startsWith('legacy_')) ||
-          [...favoriteChatIdsRef.current].some((key) => key.startsWith('legacy_'));
         historiesFetchSucceeded = !useChatStore.getState().error;
         if (hasLegacyFavorites) {
-          let aiOffset = limit;
-          let userOffset = limit;
+          let aiOffset = historiesFetchSucceeded ? limit : 0;
+          let userOffset = userChatsFetchSucceeded ? limit : 0;
           let userFillFailed = false;
           let historyFillFailed = false;
-          while (aiPagination?.has_more || (userChatHasMore && userChatsFetchSucceeded && !userFillFailed)) {
-            if (aiPagination?.has_more && !historyFillFailed) {
+          const needsHistoryFill = () => !historyFillFailed && (!historiesFetchSucceeded || !!aiPagination?.has_more);
+          const needsUserFill = () => !userFillFailed && (!userChatsFetchSucceeded || userChatHasMore);
+          while (needsHistoryFill() || needsUserFill()) {
+            if (needsHistoryFill()) {
+              const fillingFirstHistoryPage = !historiesFetchSucceeded;
               const previousHistoryCount = (useChatStore.getState().histories || []).length;
+              const previousAiPagination = aiPagination;
               let fetched = false;
-              for (let attempt = 0; attempt < 3 && !fetched; attempt += 1) {
-                aiPagination = await fetchChatHistories(limit, aiOffset);
+              for (let attempt = 0; attempt < 5 && !fetched; attempt += 1) {
+                aiPagination = await fetchChatHistories(limit, fillingFirstHistoryPage ? 0 : aiOffset);
                 fetched = !useChatStore.getState().error;
               }
               if (!fetched) {
+                aiPagination = previousAiPagination?.has_more ? previousAiPagination : { ...previousAiPagination, has_more: true };
                 historyFillFailed = true;
                 historiesFetchSucceeded = false;
               } else {
+                historiesFetchSucceeded = true;
                 const nextHistoryCount = (useChatStore.getState().histories || []).length;
-                if (nextHistoryCount <= previousHistoryCount) {
+                if (!fillingFirstHistoryPage && nextHistoryCount <= previousHistoryCount) {
                   aiPagination = { ...aiPagination, has_more: false };
                 } else {
-                  aiOffset += limit;
+                  aiOffset = fillingFirstHistoryPage ? limit : aiOffset + limit;
                 }
               }
             }
-            if (userChatHasMore && userChatsFetchSucceeded && !userFillFailed) {
+            if (needsUserFill()) {
+              const fillingFirstUserPage = !userChatsFetchSucceeded;
               let moreUsers: any = null;
-              for (let attempt = 0; attempt < 3 && !moreUsers; attempt += 1) {
+              for (let attempt = 0; attempt < 5 && !moreUsers; attempt += 1) {
                 try {
-                  const response = await api.getChats(limit, userOffset);
+                  const response = await api.getChats(limit, fillingFirstUserPage ? 0 : userOffset);
                   if (response.success && (response as any).chats) moreUsers = response;
                 } catch (userChatError) {
                   if (__DEV__) console.warn('Failed to load more user chats for favorites:', userChatError);
@@ -3457,7 +3649,14 @@ export default function ChatsScreen() {
                 userFillFailed = true;
               } else {
                 const moreRaw = moreUsers.chats;
-                if (!moreRaw.length) {
+                if (fillingFirstUserPage) {
+                  rawUserChats = moreRaw;
+                  userChats = moreRaw.map(mapUserChatListRow);
+                  userChatsFetchSucceeded = true;
+                  userChatHasMore = moreUsers.pagination?.has_more ?? false;
+                  userOffset = limit;
+                  if (moreRaw.length) void ackSecureChatListDeliveries(authUserId, moreRaw);
+                } else if (!moreRaw.length) {
                   userChatHasMore = false;
                 } else {
                   rawUserChats = [...rawUserChats, ...moreRaw];
@@ -3469,8 +3668,8 @@ export default function ChatsScreen() {
               }
             }
             if (historyFillFailed && userFillFailed) break;
-            if (historyFillFailed && !(userChatHasMore && userChatsFetchSucceeded && !userFillFailed)) break;
-            if (userFillFailed && !(aiPagination?.has_more && !historyFillFailed)) break;
+            if (historyFillFailed && !needsUserFill()) break;
+            if (userFillFailed && !needsHistoryFill()) break;
           }
         }
 
@@ -3500,6 +3699,76 @@ export default function ChatsScreen() {
         clearError();
       }
 
+      leftoverFavoriteIds = [...new Set(
+        [...storedFavoriteKeys, ...favoriteChatIdsRef.current]
+          .map((key) => /^legacy_(\d+)$/.exec(key)?.[1])
+          .filter((id): id is string => !!id)
+          .map((id) => Number(id)),
+      )];
+      let favoritePresenceChats: Array<{
+        id: number;
+        type?: string | null;
+        source?: string | null;
+        is_favorite?: boolean | null;
+      }> = [
+        ...(userChats || []),
+        ...((histories || []).map((h: any) => ({
+          id: Number(h.id),
+          type: 'ai_assistant',
+          source: 'llm' as const,
+          is_favorite: h.is_favorite === true,
+        }))),
+      ];
+      let leftoverProbeComplete = leftoverFavoriteIds.length === 0;
+      let leftoverMissingHistoryIds: number[] = [];
+      let leftoverMissingUserChatIds: number[] = [];
+      const userChatFavoriteIds = leftoverFavoriteIds.length > 0
+        ? await readUserChatFavoriteIds(authUserId)
+        : [];
+      leftoverUserChatFavoriteIdsRef.current = userChatFavoriteIds;
+      if (leftoverFavoriteIds.length > 0) {
+        const probed = await probeMissingFavoriteCounterparts(leftoverFavoriteIds, favoritePresenceChats);
+        favoritePresenceChats = probed.chats;
+        leftoverProbeComplete = probed.complete;
+        leftoverMissingHistoryIds = probed.missingHistoryIds;
+        leftoverMissingUserChatIds = probed.missingUserChatIds;
+      }
+      leftoverProbeCompleteRef.current = leftoverProbeComplete;
+      leftoverMissingHistoryIdsRef.current = leftoverMissingHistoryIds;
+      leftoverMissingUserChatIdsRef.current = leftoverMissingUserChatIds;
+      if (leftoverFavoriteIds.length > 0) setLeftoverProbeNonce((n) => n + 1);
+
+      const historyCatalogComplete = leftoverProbeComplete || ((servedFromCache ? cachedHistoriesLoaded : (!historiesError && historiesFetchSucceeded)) && aiPagination?.has_more !== true);
+      const userCatalogComplete = leftoverProbeComplete || ((servedFromCache ? cachedUserChatsLoaded : userChatsFetchSucceeded) && !userChatHasMore);
+      const previewFavorites = new Set(favoriteChatIdsRef.current);
+      storedFavoriteKeys.forEach(key => previewFavorites.add(key));
+      serverFavoriteHistoryIds.forEach(id => previewFavorites.add(`ai_${Number(id)}`));
+      serverFavoriteChatIds.forEach(id => previewFavorites.add(`user_${Number(id)}`));
+      (histories || []).forEach((h: any) => {
+        if (h.is_favorite) previewFavorites.add(`ai_${Number(h.id)}`);
+      });
+      rawUserChats.forEach((c: any) => {
+        if (c.is_favorite) previewFavorites.add(`user_${Number(c.id)}`);
+      });
+      favoritePresenceChats.forEach((chat) => {
+        if (chat.is_favorite) previewFavorites.add(chatListKey(chat));
+      });
+      leftoverKeysRemain = [...migrateLegacyFavoriteKeys(
+        previewFavorites,
+        favoritePresenceChats,
+        {
+          dropUnresolvedLegacy: true,
+          historyCatalogComplete,
+          userCatalogComplete,
+          serverHistoryFavoriteIds: serverFavoriteHistoryIds,
+          serverChatFavoriteIds: serverFavoriteChatIds,
+          userChatFavoriteIds,
+          confirmedMissingHistoryIds: leftoverMissingHistoryIds,
+          confirmedMissingUserChatIds: leftoverMissingUserChatIds,
+          unflaggedCollisionReady: leftoverProbeComplete,
+        },
+      )].some((key) => key.startsWith('legacy_'));
+
       // Merge server favorites (from web or mobile) so favorites sync across devices
       setFavoriteChatIds(prev => {
         const next = new Set(prev);
@@ -3512,21 +3781,29 @@ export default function ChatsScreen() {
         rawUserChats.forEach((c: any) => {
           if (c.is_favorite) next.add(`user_${Number(c.id)}`);
         });
+        favoritePresenceChats.forEach((chat) => {
+          if (chat.is_favorite) next.add(chatListKey(chat));
+        });
         const migrated = migrateLegacyFavoriteKeys(
           next,
-          [...(userChats || []), ...((histories || []).map((h: any) => ({ id: Number(h.id), type: 'ai_assistant', source: 'llm' })))],
+          favoritePresenceChats,
           {
             dropUnresolvedLegacy: true,
-            historyCatalogComplete: (servedFromCache ? cachedHistoriesLoaded : (!historiesError && historiesFetchSucceeded)) && aiPagination?.has_more !== true,
-            userCatalogComplete: (servedFromCache ? cachedUserChatsLoaded : userChatsFetchSucceeded) && !userChatHasMore,
+            historyCatalogComplete,
+            userCatalogComplete,
             serverHistoryFavoriteIds: serverFavoriteHistoryIds,
             serverChatFavoriteIds: serverFavoriteChatIds,
+            userChatFavoriteIds,
+            confirmedMissingHistoryIds: leftoverMissingHistoryIds,
+            confirmedMissingUserChatIds: leftoverMissingUserChatIds,
+            unflaggedCollisionReady: leftoverProbeComplete,
           },
         );
         const favKey = authUserId ? favoriteChatsStorageKey(authUserId) : null;
         if (favKey) {
           void AsyncStorage.setItem(favKey, JSON.stringify(Array.from(migrated)));
         }
+        leftoverKeysRemain = [...migrated].some((key) => key.startsWith('legacy_'));
         return migrated;
       });
       
@@ -4133,6 +4410,15 @@ export default function ChatsScreen() {
       setRefreshing(false);
       if (servedFromCache && offset === 0 && !skipCache) {
         void loadChats(limit, 0, true);
+      } else if (
+        leftoverFavoriteIds.length > 0 &&
+        leftoverKeysRemain &&
+        leftoverProbeRetryRef.current < 2
+      ) {
+        leftoverProbeRetryRef.current += 1;
+        void loadChats(limit, 0, true);
+      } else if (!leftoverKeysRemain) {
+        leftoverProbeRetryRef.current = 0;
       }
     }
   };
@@ -4157,6 +4443,11 @@ export default function ChatsScreen() {
         hasMoreAiChats
           ? (async () => {
               const pagination = await fetchChatHistories(CHATS_PAGE_SIZE, aiChatOffset);
+              if (useChatStore.getState().error) {
+                nextHasMoreAi = true;
+                setHasMoreAiChats(true);
+                return;
+              }
               nextHasMoreAi = pagination?.has_more ?? false;
               setHasMoreAiChats(nextHasMoreAi);
               newAiOffset = aiChatOffset + CHATS_PAGE_SIZE;
@@ -4218,16 +4509,50 @@ export default function ChatsScreen() {
           const storedFavorites = favKey ? await AsyncStorage.getItem(favKey) : null;
           if (storedFavorites) storedFavoriteKeys = parseStoredFavoriteKeys(JSON.parse(storedFavorites));
         } catch (_) { /* non-critical */ }
+        const leftoverFavoriteIds = [...new Set(
+          [...storedFavoriteKeys, ...favoriteChatIdsRef.current]
+            .map((key) => /^legacy_(\d+)$/.exec(key)?.[1])
+            .filter((id): id is string => !!id)
+            .map((id) => Number(id)),
+        )];
+        let presenceChats: Array<{
+          id: number;
+          type?: string | null;
+          source?: string | null;
+          is_favorite?: boolean | null;
+        }> = [...chatsListRef.current, ...appendedChats];
+        let leftoverMissingHistoryIds = leftoverMissingHistoryIdsRef.current;
+        let leftoverMissingUserChatIds = leftoverMissingUserChatIdsRef.current;
+        let leftoverProbeComplete = leftoverFavoriteIds.length === 0;
+        if (leftoverFavoriteIds.length > 0) {
+          const probed = await probeMissingFavoriteCounterparts(leftoverFavoriteIds, presenceChats);
+          presenceChats = probed.chats;
+          leftoverProbeComplete = probed.complete;
+          leftoverMissingHistoryIds = probed.missingHistoryIds;
+          leftoverMissingUserChatIds = probed.missingUserChatIds;
+          leftoverProbeCompleteRef.current = leftoverProbeComplete;
+          leftoverMissingHistoryIdsRef.current = leftoverMissingHistoryIds;
+          leftoverMissingUserChatIdsRef.current = leftoverMissingUserChatIds;
+          setLeftoverProbeNonce((n) => n + 1);
+        }
+        const userChatFavoriteIds = leftoverFavoriteIds.length > 0
+          ? await readUserChatFavoriteIds(authUserId)
+          : [];
+        leftoverUserChatFavoriteIdsRef.current = userChatFavoriteIds;
         setFavoriteChatIds((prev) => {
           const next = new Set(prev);
           storedFavoriteKeys.forEach((key) => next.add(key));
           const migrated = migrateLegacyFavoriteKeys(
             next,
-            [...chatsListRef.current, ...appendedChats],
+            presenceChats,
             {
               dropUnresolvedLegacy: true,
-              historyCatalogComplete: historyCatalogReadyRef.current && !nextHasMoreAi && !useChatStore.getState().error,
-              userCatalogComplete: userChatCatalogReadyRef.current && !nextHasMoreUser,
+              historyCatalogComplete: leftoverProbeComplete || (historyCatalogReadyRef.current && !nextHasMoreAi && !useChatStore.getState().error),
+              userCatalogComplete: leftoverProbeComplete || (userChatCatalogReadyRef.current && !nextHasMoreUser),
+              userChatFavoriteIds,
+              confirmedMissingHistoryIds: leftoverMissingHistoryIds,
+              confirmedMissingUserChatIds: leftoverMissingUserChatIds,
+              unflaggedCollisionReady: leftoverProbeComplete,
             },
           );
           if (favKey) {
@@ -4687,11 +5012,12 @@ export default function ChatsScreen() {
       let effectiveChat = selectedForId || chat;
       if (!effectiveChat) {
         const matches = chats.filter((c) => Number(c.id) === Number(chatId));
-        if (matches.length > 1) {
+        if (matches.length === 1) {
+          effectiveChat = matches[0];
+        } else if (chatId !== -2) {
           setMessagesLoading(false);
           return;
         }
-        if (matches.length === 1) effectiveChat = matches[0];
       }
       // A chat opened after forwarding wins over an AI chat that shares its id.
       const preferSecureChat = !!selectedForId && forwardedOpenChatIdRef.current === Number(chatId) && chatSupportsMessageActions(selectedForId);
@@ -4776,13 +5102,17 @@ export default function ChatsScreen() {
         return !isNaN(currentId) && !isNaN(targetId) && currentId === targetId;
       })());
       
+      if (!effectiveChat) {
+        setMessagesLoading(false);
+        return;
+      }
+
       // Determine if this is an AI chat based on type or store presence
       // CRITICAL: Use effectiveChat (chat from list OR selectedChatRef) so user/workspace chats loaded via context still load messages
       const isAIChat = isSecureUserChat(effectiveChat)
         ? false
         : (!preferSecureChat && chatExistsInStore && !chats.some((c) => Number(c.id) === Number(chatIdForApi) && isSecureUserChat(c))) ||
-                       (effectiveChat && (effectiveChat.type === 'ai_assistant' || effectiveChat.type === 'document_focused' || effectiveChat.type === 'bookmark_focused')) ||
-                       (!effectiveChat && chats.filter((c) => Number(c.id) === Number(chatIdForApi)).length === 0);
+                       (effectiveChat.type === 'ai_assistant' || effectiveChat.type === 'document_focused' || effectiveChat.type === 'bookmark_focused');
       
       // Only use user-chat endpoint for actual user/workspace chats that are NOT AI chats
       // Use effectiveChat so when opening existing workspace/user chat (including via context), messages load
@@ -4962,6 +5292,12 @@ export default function ChatsScreen() {
             console.error(`❌ Failed to load messages for chat ${chatId}:`, error.message || error);
             // If chat doesn't exist, clear messages and refresh chat list
             if (error.message?.includes('Chat not found') || error.message?.includes('404') || error.response?.status === 404) {
+              if (isSecureUserChat(effectiveChat)) {
+                setMessages([]);
+                markLoadedChat(Number(chatIdForApi), effectiveChat);
+                setMessagesLoading(false);
+                return;
+              }
               console.warn(`⚠️ Chat ${chatId} not found in user-chat endpoint, trying chat store instead`);
               // If it's a 404, it might be an AI assistant chat that was misclassified
               // Try loading from chat store instead (use resolved id)
@@ -8375,6 +8711,7 @@ export default function ChatsScreen() {
       }
     });
     setSelectedChat(newChat);
+    selectedChatRef.current = newChat;
     setMessages([]);
     initialPinRef.current = true;
     setMessagesListVisible(false);
@@ -9068,7 +9405,7 @@ export default function ChatsScreen() {
                 <Text style={dynamicStyles.chatTitle} numberOfLines={1} ellipsizeMode="tail">
                   {safeTitle}
                 </Text>
-                {isFavoriteChat(item, favoriteChatIds, chats) && (
+                {isChatFavorite(item) && (
                   <Ionicons name="star" size={16} color="#FFD700" style={{ marginLeft: 6 }} />
                 )}
               </View>
@@ -9265,7 +9602,7 @@ export default function ChatsScreen() {
     // Type alone is unreliable: LLM chats can have selected_users/workspaces and get typed as user_direct/workspace
     const unifiedId = isSecureUserChat(chat) ? `user_${chatId}` : `llm_${chatId}`;
     const favoriteKey = favoriteKeyForChat(chat);
-    const isFavorite = isFavoriteChat(chat, favoriteChatIds, chats);
+    const isFavorite = isChatFavorite(chat);
     const nextFavorite = !isFavorite;
 
     try {
@@ -9829,7 +10166,7 @@ export default function ChatsScreen() {
                         <Text style={{ fontSize: 15, fontWeight: '500', color: colors.text, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">
                           {item.title || 'Untitled Chat'}
                         </Text>
-                        {isFavoriteChat(item, favoriteChatIds, chats) && (
+                        {isChatFavorite(item) && (
                           <Ionicons name="star" size={14} color="#FFD700" style={{ marginLeft: 4 }} />
                         )}
                       </View>
@@ -11729,12 +12066,12 @@ export default function ChatsScreen() {
             activeOpacity={0.7}
           >
             <Ionicons
-              name={menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "star" : "star-outline"}
+              name={menuChat && isChatFavorite(menuChat) ? "star" : "star-outline"}
               size={20}
-              color={menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "#FFD700" : "#007AFF"}
+              color={menuChat && isChatFavorite(menuChat) ? "#FFD700" : "#007AFF"}
             />
             <Text style={dynamicStyles.chatMenuItemText}>
-              {menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "Remove from Favorite" : "Add to Favorite"}
+              {menuChat && isChatFavorite(menuChat) ? "Remove from Favorite" : "Add to Favorite"}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
