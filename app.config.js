@@ -2,6 +2,10 @@
 // Version/build from app.versions.json (updated by scripts/deploy.ps1).
 const isCI = !!process.env.CI;
 const isDevProfile = process.env.EAS_BUILD_PROFILE === "development";
+const iosPushMode =
+  !process.env.EAS_BUILD_PROFILE || process.env.EAS_BUILD_PROFILE === "development"
+    ? "development"
+    : "production";
 
 const versions = require("./app.versions.json");
 
@@ -146,6 +150,8 @@ const baseExpo = {
       "android.permission.USE_BIOMETRIC",
       "android.permission.USE_FINGERPRINT",
       "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
     ],
     intentFilters: [
       {
@@ -261,6 +267,14 @@ const baseExpo = {
       },
     ],
     "expo-secure-store",
+    [
+      "expo-notifications",
+      {
+        enableBackgroundRemoteNotifications: true,
+        mode: iosPushMode,
+        defaultChannel: "team_chat",
+      },
+    ],
     [
       "expo-share-intent",
       {

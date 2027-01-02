@@ -75,6 +75,9 @@ export interface PushNotificationData {
   data?: Record<string, any>;
   categoryId?: string;
   priority?: 'low' | 'normal' | 'high';
+  sound?: string | boolean;
+  badge?: number;
+  identifier?: string;
 }
 
 export interface NotificationChannel {
@@ -99,27 +102,31 @@ class PushNotificationService {
       handleNotification: async (notification) => {
         const data = notification.request.content.data as Record<string, unknown> | undefined;
         const type = typeof data?.type === 'string' ? data.type : '';
-        // In-app banner handles these while foregrounded (same idea as chat_message).
+        // Chat stays quiet in the open app; other listed types use in-app UI while foregrounded.
         const appIsActive = AppState.currentState === 'active';
         const suppressOsBanner =
           type === 'chat_message' ||
+          type === 'badge_update' ||
           type === 'workspace_meeting_started' ||
           type === 'chat_call_started' ||
           type === 'meeting_started' ||
           type === 'meeting_status_changed';
-        const suppressChatBanner = type === 'chat_message' && appIsActive;
-        const hideBanner = type === 'chat_message' ? suppressChatBanner : suppressOsBanner;
+        // Keep chat quiet in the open app; lock-screen / home-screen alerts still play.
+        const hideChatWhileOpen = type === 'chat_message' && appIsActive;
+        const hideBanner = type === 'chat_message' ? hideChatWhileOpen : suppressOsBanner;
         return {
           shouldShowAlert: !hideBanner,
           shouldShowBanner: !hideBanner,
           shouldShowList: !hideBanner,
-          // Foreground chat uses the in-app sound; background chat uses the OS sound.
-          shouldPlaySound: type === 'chat_message' ? !appIsActive : !suppressOsBanner,
+          shouldPlaySound: type === 'badge_update' ? false : type === 'chat_message' ? !appIsActive : !suppressOsBanner,
           shouldSetBadge: true,
         };
       },
     });
     await this.registerNotificationCategories();
+    if (Platform.OS === 'android') {
+      await this.createNotificationChannels();
+    }
     this.initialized = true;
   }
 
@@ -157,17 +164,8 @@ class PushNotificationService {
       return null;
     }
 
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    let finalStatus = existingStatus;
-
-    if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync({
-        ios: { allowAlert: true, allowBadge: true, allowSound: true },
-      });
-      finalStatus = status;
-    }
-
-    if (finalStatus !== 'granted') {
+    const permissionsGranted = await this.ensureNotificationPermissions();
+    if (!permissionsGranted) {
       console.log('Failed to get push token for push notification!');
       return null;
     }
@@ -224,8 +222,9 @@ class PushNotificationService {
         id: 'team_chat',
         name: 'Team Chat',
         description: 'Notifications from team chat messages',
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: Notifications.AndroidImportance.MAX,
         sound: 'default',
+        vibrationPattern: [0, 250, 250, 250],
       },
       {
         id: 'workspace_updates',
@@ -250,8 +249,10 @@ class PushNotificationService {
         name: channel.name,
         description: channel.description,
         importance: channel.importance,
-        sound: channel.sound,
+        sound: channel.sound ?? 'default',
         vibrationPattern: channel.vibrationPattern,
+        enableVibrate: true,
+        showBadge: true,
       });
     }
   }
@@ -262,14 +263,26 @@ class PushNotificationService {
     if (!Notifications) return null;
     try {
       const notificationId = await Notifications.scheduleNotificationAsync({
+        identifier: notification.identifier,
         content: {
           title: notification.title,
           body: notification.body,
           data: notification.data || {},
           categoryIdentifier: notification.categoryId,
+          sound: notification.sound ?? 'default',
+          badge: notification.badge,
           priority: await this.getPriorityValue(notification.priority),
         },
-        trigger: delay > 0 ? { seconds: delay } : null,
+        trigger:
+          delay > 0
+            ? {
+                type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                seconds: delay,
+                channelId: notification.categoryId || 'default',
+              }
+            : Platform.OS === 'android'
+              ? { channelId: notification.categoryId || 'default' }
+              : null,
       });
 
       return notificationId;
@@ -349,10 +362,50 @@ class PushNotificationService {
     const Notifications = await getNotifications();
     if (!Notifications) return;
     try {
-      await Notifications.setBadgeCountAsync(count);
+      const granted = await this.ensureNotificationPermissions();
+      if (!granted) return;
+      const applied = await Notifications.setBadgeCountAsync(Math.max(0, Number(count) || 0));
+      if (applied === false) {
+        console.warn('Unable to update the app icon badge count');
+      }
     } catch (error) {
       console.error('Error setting badge count:', error);
     }
+  }
+
+  /** Ask for alert, sound, and badge permission so closed-app alerts can play and count. */
+  async ensureNotificationPermissions(): Promise<boolean> {
+    const Notifications = await getNotifications();
+    if (!Notifications) return false;
+    try {
+      const current = await Notifications.getPermissionsAsync();
+      const iosNeedsPrompt =
+        Platform.OS === 'ios' &&
+        (current.ios?.allowsBadge === false ||
+          current.ios?.allowsSound === false ||
+          current.ios?.allowsAlert === false);
+      if (current.status === 'granted' && !iosNeedsPrompt) {
+        return true;
+      }
+      const requested = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
+      return requested.status === 'granted';
+    } catch (error) {
+      console.error('Error requesting notification permissions:', error);
+      return false;
+    }
+  }
+
+  /** OS notification with sound + badge while the app is closed or backgrounded. */
+  async presentBackgroundChatNotification(notification: PushNotificationData) {
+    await this.ensureNotificationPermissions();
+    return this.scheduleLocalNotification({
+      ...notification,
+      sound: notification.sound ?? 'default',
+      priority: notification.priority ?? 'high',
+      categoryId: notification.categoryId ?? 'team_chat',
+    });
   }
 
   // Clear all notifications

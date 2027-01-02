@@ -101,6 +101,8 @@ export async function ackSecureChatRead(chatId: number, throughMessageId: number
   if (!canAckSecureChatRead()) return;
   try {
     await api.ackChatRead(chatId, throughMessageId);
+    const { refreshSecureChatUnread } = await import('./secureChatUnread');
+    void refreshSecureChatUnread();
   } catch {
     /* non-fatal */
   }

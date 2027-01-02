@@ -27,6 +27,13 @@ export function composerMeasureText(text: string): string {
   return text.endsWith('\n') ? `${text}\u200b` : text;
 }
 
+/** Empty composer still sizes to a wrapping placeholder so Android does not clip it. */
+export function composerMeasureSource(value: string, placeholder?: string | null): string {
+  if (String(value).length > 0) return composerMeasureText(value);
+  const hint = String(placeholder ?? '').trim();
+  return hint || ' ';
+}
+
 /** Insert an @ mention trigger at the cursor, adding a separating space when needed. */
 export function insertMentionTrigger(text: string, cursor: number): { text: string; cursor: number } {
   const at = Math.max(0, Math.min(text.length, cursor));

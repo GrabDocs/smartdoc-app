@@ -2536,8 +2536,10 @@ function UserChatScreen() {
     searchInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: colors.surface,
+      backgroundColor: colors.isDark ? colors.surface : '#E4E8ED',
       borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.isDark ? colors.border : '#C5CDD6',
       paddingHorizontal: 12,
       paddingVertical: 8,
     },
@@ -2686,7 +2688,9 @@ function UserChatScreen() {
       backgroundColor: '#007AFF',
     },
     otherMessageBubble: {
-      backgroundColor: colors.surface,
+      backgroundColor: colors.isDark ? '#2f3338' : '#D5DAE1',
+      borderWidth: 1,
+      borderColor: colors.isDark ? '#3f444a' : '#B4BCC7',
     },
     messageText: {
       fontSize: 16, // WhatsApp standard size
@@ -2748,10 +2752,10 @@ function UserChatScreen() {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'flex-end',
-      backgroundColor: colors.surface,
+      backgroundColor: colors.isDark ? colors.surface : '#E4E8ED',
       borderRadius: 25,
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: colors.isDark ? colors.border : '#C5CDD6',
       padding: 4,
       gap: 4,
       shadowColor: '#000',

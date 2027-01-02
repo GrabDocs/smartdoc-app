@@ -16,7 +16,16 @@ import { ackOpenSecureChat, ackSecureChatDelivered, ackSecureChatThrough, latest
 import { ackSecureChatListDeliveries, receiveSecureChatMessage } from '../../utils/secureChatReceive';
 import {
   applySecureChatReceipts,
-  isSecureChatType,
+  chatListKey,
+  favoriteKeyForChat,
+  isFavoriteChat,
+  isSecureUserChat,
+  isChatGDPersistedContext,
+  migrateLegacyFavoriteKeys,
+  parseStoredFavoriteKeys,
+  resolvePersistedChatContextKey,
+  sanitizeCachedChatIdentity,
+  shouldPreserveLocalChatType,
   keepRecentlySentSecureMessages,
   normalizeSecureChatReceipt,
   restoreFailedSecureDraft,
@@ -141,6 +150,7 @@ import {
   removeChatsTabMessagesCache,
   type ChatsTabMessagesCache,
 } from '../../utils/chatsTabScreenCache';
+import { invalidateUserMessagesListCache } from '../../utils/userChatScreenCache';
 import {
   chatContextsStorageKey,
   chatListScreenKey,
@@ -482,8 +492,113 @@ const DEFAULT_CHAT_ASSISTANT: Chat = {
 // Storage keys are scoped per user via userScopedCache helpers.
 
 // Composite key to prevent AI chat and user chat ID collision in storage
-const getChatStorageKey = (chat: { type: string; id: number }) =>
-  (chat.type === 'user_direct' || chat.type === 'workspace' ? 'user_' : 'ai_') + chat.id;
+const getChatStorageKey = (chat: { type: string; id: number; source?: string | null }) =>
+  chatListKey(chat);
+
+function findChatRow(
+  list: Chat[],
+  chatId: number,
+  preferred?: { id: number; type?: string | null; source?: string | null } | null,
+): Chat | undefined {
+  const id = Number(chatId);
+  if (preferred && Number(preferred.id) === id) {
+    const keyed = list.find((chat) => chatListKey(chat) === chatListKey(preferred));
+    if (keyed) return keyed;
+  }
+  const matches = list.filter((chat) => Number(chat.id) === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function findChatForAction(
+  list: Chat[],
+  chatId: number,
+  chatKey?: string | null,
+): Chat | undefined {
+  if (chatKey) return list.find((chat) => chatListKey(chat) === chatKey);
+  const matches = list.filter((chat) => Number(chat.id) === Number(chatId));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function truncateChatFilename(name: string, maxLength: number = 40): string {
+  const nameWithoutExtension = removeFileExtension(name);
+  if (nameWithoutExtension.length <= maxLength) return nameWithoutExtension;
+  return nameWithoutExtension.substring(0, maxLength - 3) + '...';
+}
+
+function convertChatHistoryToListItem(history: any, bookmarks: Bookmark[]): Chat | null {
+  try {
+    const lastMessage = getAiHistoryListPreview(history);
+    let chatType: 'ai_assistant' | 'document_focused' | 'bookmark_focused' = 'ai_assistant';
+    const historyData = history as any;
+    const persistentContext = historyData.persistent_context || historyData.persistentContext;
+    if (historyData.selected_files && historyData.selected_files.length > 0) {
+      chatType = 'document_focused';
+    } else if (historyData.selected_bookmarks && historyData.selected_bookmarks.length > 0) {
+      chatType = 'bookmark_focused';
+    } else if (persistentContext?.context_file_ids?.length > 0 || persistentContext?.selected_files?.length > 0) {
+      chatType = 'document_focused';
+    } else if (persistentContext?.context_bookmark_ids?.length > 0 || persistentContext?.selected_bookmarks?.length > 0) {
+      chatType = 'bookmark_focused';
+    } else {
+      const title = String(history.title || '').toLowerCase();
+      if (title.includes('document') || title.includes('file') || title.includes('pdf') || title.includes('doc') || title.includes('chat about')) {
+        chatType = 'document_focused';
+      } else if (title.includes('bookmark') || title.includes('collection')) {
+        chatType = 'bookmark_focused';
+      }
+    }
+
+    const updatedAt = historyData.last_message_at || history.updated_at || history.created_at || '';
+    const createdAt = history.created_at || updatedAt || '';
+    const resolveTitle = (): string => {
+      if (chatType === 'document_focused') {
+        const ids = persistentContext?.context_file_ids || persistentContext?.selected_files || historyData.selected_files;
+        if (ids && ids.length > 0) {
+          const name = historyData.selected_file_names?.[0] || historyData.selected_file_name || `Document ${ids[0]}`;
+          return `Document: ${truncateChatFilename(name)}`;
+        }
+      }
+      return String(history.title || 'Untitled Chat');
+    };
+
+    const contextFileIds = persistentContext?.context_file_ids || persistentContext?.selected_files || historyData.selected_files;
+    const contextBookmarkIds = persistentContext?.context_bookmark_ids || persistentContext?.selected_bookmarks || historyData.selected_bookmarks;
+    const bookmarkId = contextBookmarkIds?.[0];
+    const bookmarkInList = bookmarkId != null ? bookmarks.find((bookmark) => bookmark.id === bookmarkId) : undefined;
+
+    return {
+      id: Number(history.id) || Math.random(),
+      title: resolveTitle(),
+      type: chatType,
+      source: 'llm' as const,
+      participants: [{ id: 1, username: 'ChatGD Assistant', email: 'ai@grabdocs.com' }],
+      last_message: String(lastMessage || 'No messages yet'),
+      updated_at: String(updatedAt),
+      created_at: String(createdAt),
+      unread_count: 0,
+      ...(historyData.last_message_at ? { last_message_at: String(historyData.last_message_at) } : {}),
+      document_context: contextFileIds && contextFileIds.length > 0
+        ? {
+            id: contextFileIds[0],
+            name: historyData.selected_file_names?.[0] || historyData.selected_file_name || `Document ${contextFileIds[0]}`,
+            type: 'other' as const,
+          }
+        : undefined,
+      bookmark_context: bookmarkId != null
+        ? (bookmarkInList || {
+            id: bookmarkId,
+            name: historyData.selected_bookmark_names?.[0] || historyData.selected_bookmark_name || String(history.title || 'Bookmark'),
+            description: '',
+            file_count: 0,
+            documents: [],
+          })
+        : undefined,
+    };
+  } catch (itemError) {
+    console.error('Error processing chat history item:', itemError);
+    return null;
+  }
+}
 
 /**
  * Parse chat activity timestamps for sorting.
@@ -558,6 +673,7 @@ const savePersistedChatContexts = async (
     const contextsToSave: Record<string, {
       type: string;
       title: string;
+      source?: 'user' | 'llm';
       document_context?: Document;
       bookmark_context?: Bookmark;
       participants?: ChatParticipant[];
@@ -570,20 +686,22 @@ const savePersistedChatContexts = async (
       const hasContext = chat.bookmark_context || chat.document_context || chat.workspace;
       const hasCorrectType = chat.type === 'document_focused' || 
                              chat.type === 'bookmark_focused' || 
-                             chat.type === 'user_direct' || 
-                             chat.type === 'workspace';
+                             isSecureUserChat(chat);
       
       if (hasContext || hasCorrectType) {
         // Determine the correct type based on context if type is wrong
         const correctType = chat.bookmark_context ? 'bookmark_focused' :
                            chat.document_context ? 'document_focused' :
-                           chat.workspace ? 'workspace' :
-                           chat.type === 'user_direct' ? 'user_direct' :
+                           isSecureUserChat(chat) && chat.workspace ? 'workspace' :
+                           isSecureUserChat(chat) && chat.type === 'user_direct' ? 'user_direct' :
+                           chat.source === 'llm' && (chat.type === 'user_direct' || chat.type === 'workspace')
+                             ? 'ai_assistant' :
                            chat.type;
         
         contextsToSave[getChatStorageKey(chat)] = {
           type: correctType,
           title: chat.title,
+          source: isSecureUserChat(chat) ? 'user' : 'llm',
           document_context: chat.document_context,
           bookmark_context: chat.bookmark_context,
           participants: chat.participants,
@@ -619,9 +737,7 @@ const loadPersistedChatContexts = async (
     const parsed = JSON.parse(stored);
     const contextsMap = new Map<string, any>();
     Object.entries(parsed).forEach(([chatId, context]) => {
-      // Support both legacy numeric keys and new composite keys
-      const key = String(chatId).startsWith('ai_') || String(chatId).startsWith('user_') ? chatId : Number(chatId);
-      contextsMap.set(String(key), context);
+      contextsMap.set(resolvePersistedChatContextKey(chatId, context as any), context);
     });
     return contextsMap;
   } catch (error) {
@@ -710,7 +826,7 @@ export default function ChatsScreen() {
     useCallback(() => {
       if (isSheet) return;
       const openId =
-        selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace')
+        selectedChat && isSecureUserChat(selectedChat)
           ? selectedChat.id
           : null;
       setOpenSecureChatId(openId, CHATS_TAB_OPEN_OWNER);
@@ -727,7 +843,7 @@ export default function ChatsScreen() {
       return;
     }
     const openId =
-      selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace')
+      selectedChat && isSecureUserChat(selectedChat)
         ? selectedChat.id
         : null;
     setOpenSecureChatId(openId, CHATGD_SHEET_OPEN_OWNER);
@@ -740,7 +856,7 @@ export default function ChatsScreen() {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       const chat = selectedChatRef.current;
-      if (!chat || (chat.type !== 'user_direct' && chat.type !== 'workspace')) return;
+      if (!chat || !isSecureUserChat(chat)) return;
       if (!isViewingOpenSecureChat(chat.id)) return;
       void ackOpenSecureChat(chat.id, secureMessagesRef.current);
     });
@@ -827,7 +943,7 @@ export default function ChatsScreen() {
   const [pendingSecureSends, setPendingSecureSends] = useState<Record<number, ChatMessage>>({});
   const pendingSecureChatIdsRef = useRef<Set<number>>(new Set());
   const confirmedSecureSendsRef = useRef<{ chatId: number; at: number; message: ChatMessage }[]>([]);
-  const isSecureChatOpen = isSecureChatType(selectedChat?.type);
+  const isSecureChatOpen = isSecureUserChat(selectedChat);
   const pendingSecureSend = isSecureChatOpen && selectedChat ? pendingSecureSends[Number(selectedChat.id)] : undefined;
   const sendingSecureMessage = !!pendingSecureSend;
   // True when the chat has no messages yet — used to center the input (ChatGPT-style empty state)
@@ -951,13 +1067,49 @@ export default function ChatsScreen() {
   const messageIdCounterRef = useRef<number>(0);
   const currentChatIdRef = useRef<number | null>(null); // Track current chat ID to handle chat_history_id updates
   const loadedChatIdRef = useRef<number | null>(null); // Track which chat's messages are currently loaded to prevent unnecessary reloads
+  const loadedChatKeyRef = useRef<string | null>(null);
   const selectedChatRef = useRef<Chat | null>(null); // Track selectedChat to preserve it across reloads
+  const chatsListRef = useRef<Chat[]>([]);
+  const historyCatalogReadyRef = useRef(false);
+  const userChatCatalogReadyRef = useRef(false);
+  chatsListRef.current = chats;
   const forwardedOpenChatIdRef = useRef<number | null>(null);
+  const threadCacheIdentity = (chatId: number, chat?: Chat | null) => {
+    const resolved =
+      chat && Number(chat.id) === Number(chatId)
+        ? chat
+        : selectedChatRef.current && Number(selectedChatRef.current.id) === Number(chatId)
+          ? selectedChatRef.current
+          : findChatRow(chatsListRef.current, Number(chatId), selectedChatRef.current);
+    const source = resolved && isSecureUserChat(resolved) ? 'user' as const : resolved ? 'llm' as const : null;
+    return {
+      chat: resolved || null,
+      source: source ?? 'llm',
+      key: resolved
+        ? chatListKey({ id: chatId, type: resolved.type, source: source ?? 'llm' })
+        : `unresolved_${chatId}`,
+    };
+  };
+  const markLoadedChat = (chatId: number | null, chat?: Chat | null) => {
+    loadedChatIdRef.current = chatId;
+    if (chatId == null) {
+      loadedChatKeyRef.current = null;
+      return;
+    }
+    loadedChatKeyRef.current = threadCacheIdentity(chatId, chat).key;
+  };
+  const isLoadedChat = (chatId: number, chat?: Chat | null) => {
+    if (loadedChatIdRef.current !== chatId) return false;
+    const identity = threadCacheIdentity(chatId, chat);
+    return loadedChatKeyRef.current === identity.key;
+  };
   /** Per-chat message cache with optional paging meta from the last history GET. */
-  const messageCacheRef = useRef<Map<number, ChatsTabMessagesCache<ChatMessage>>>(new Map());
-  const persistThreadCache = useCallback((chatId: number, messages: ChatMessage[], meta?: { hasMore?: boolean; capabilities?: unknown; pagination?: unknown }) => {
+  const messageCacheRef = useRef<Map<string, ChatsTabMessagesCache<ChatMessage>>>(new Map());
+  const persistThreadCache = useCallback((chatId: number, messages: ChatMessage[], meta?: { hasMore?: boolean; capabilities?: unknown; pagination?: unknown }, chat?: Chat | null) => {
     if (chatId <= 0) return;
-    const prev = messageCacheRef.current.get(chatId);
+    const identity = threadCacheIdentity(chatId, chat);
+    if (!identity.chat) return;
+    const prev = messageCacheRef.current.get(identity.key);
     const next: ChatsTabMessagesCache<ChatMessage> = {
       messages,
       timestamp: Date.now(),
@@ -965,15 +1117,16 @@ export default function ChatsScreen() {
       capabilities: meta?.capabilities ?? prev?.capabilities,
       pagination: meta?.pagination ?? prev?.pagination,
     };
-    if (messageCacheRef.current.size >= 40 && !messageCacheRef.current.has(chatId)) {
+    if (messageCacheRef.current.size >= 40 && !messageCacheRef.current.has(identity.key)) {
       const oldest = messageCacheRef.current.keys().next().value;
       if (oldest != null) messageCacheRef.current.delete(oldest);
     }
-    messageCacheRef.current.set(chatId, next);
+    messageCacheRef.current.set(identity.key, next);
     persistChatsTabMessagesCache(authUserId, chatId, messages, {
       hasMore: next.hasMore,
       capabilities: next.capabilities,
       pagination: next.pagination,
+      source: identity.source,
     });
   }, [authUserId]);
   const restoreCachedThread = (chatId: number, cached: ChatsTabMessagesCache<ChatMessage>) => {
@@ -989,8 +1142,11 @@ export default function ChatsScreen() {
   const hydrateThreadCaches = useCallback(async () => {
     const entries = await hydrateChatsTabMessagesCache<ChatMessage>(authUserId);
     entries.forEach((entry) => {
-      if (!messageCacheRef.current.has(entry.chatId)) {
-        messageCacheRef.current.set(entry.chatId, {
+      if (entry.source !== 'user' && entry.source !== 'llm') return;
+      const source = entry.source;
+      const key = chatListKey({ id: entry.chatId, source, type: source === 'user' ? 'user_direct' : 'ai_assistant' });
+      if (!messageCacheRef.current.has(key)) {
+        messageCacheRef.current.set(key, {
           messages: entry.messages,
           timestamp: entry.timestamp,
           hasMore: entry.hasMore ?? inferredChatsTabHasMore(entry),
@@ -1001,13 +1157,14 @@ export default function ChatsScreen() {
     });
   }, [authUserId]);
 
-  const restoreThreadForOpen = useCallback(async (chatId: number) => {
+  const restoreThreadForOpen = useCallback(async (chatId: number, chat?: Chat | null) => {
     if (chatId <= 0) return;
+    const identity = threadCacheIdentity(chatId, chat);
     await hydrateThreadCaches();
-    if (!messageCacheRef.current.get(chatId)) {
-      const disk = await readChatsTabMessagesCache<ChatMessage>(authUserId, chatId);
+    if (identity.chat && !messageCacheRef.current.get(identity.key)) {
+      const disk = await readChatsTabMessagesCache<ChatMessage>(authUserId, chatId, identity.source);
       if (disk?.messages) {
-        messageCacheRef.current.set(chatId, {
+        messageCacheRef.current.set(identity.key, {
           messages: disk.messages,
           timestamp: disk.timestamp || Date.now(),
           hasMore: disk.hasMore ?? inferredChatsTabHasMore(disk),
@@ -1016,11 +1173,12 @@ export default function ChatsScreen() {
         });
       }
     }
-    const cachedOpen = messageCacheRef.current.get(chatId);
+    const cachedOpen = messageCacheRef.current.get(identity.key);
     if (
       cachedOpen &&
       Date.now() - cachedOpen.timestamp < MESSAGE_CACHE_MS &&
-      Number(selectedChatRef.current?.id) === Number(chatId)
+      Number(selectedChatRef.current?.id) === Number(chatId) &&
+      (!selectedChatRef.current || chatListKey(selectedChatRef.current) === identity.key)
     ) {
       setMessages(restoreCachedThread(chatId, cachedOpen));
       setMessagesLoading(false);
@@ -1041,9 +1199,9 @@ export default function ChatsScreen() {
     const applyCachedList = () => {
       const cached = readChatsTabListCache<{ mergedChats?: Chat[]; userChats?: Chat[] }>(authUserId);
       const restored = cached?.mergedChats?.length
-        ? cached.mergedChats
+        ? cached.mergedChats.map(sanitizeCachedChatIdentity)
         : cached?.userChats?.length
-          ? [DEFAULT_CHAT_ASSISTANT, ...cached.userChats]
+          ? [DEFAULT_CHAT_ASSISTANT, ...cached.userChats.map((chat) => sanitizeCachedChatIdentity({ ...chat, source: 'user' as const }))]
           : null;
       if (!restored?.length) return false;
       setChats(restored);
@@ -1082,12 +1240,12 @@ export default function ChatsScreen() {
   useEffect(() => {
     const chatId = selectedChat?.id;
     if (!chatId || chatId <= 0 || messagesLoading) return;
-    if (loadedChatIdRef.current !== chatId) return;
+    if (!isLoadedChat(chatId, selectedChat)) return;
     const timer = setTimeout(() => {
-      persistThreadCache(chatId, messages);
+      persistThreadCache(chatId, messages, undefined, selectedChat);
     }, 250);
     return () => clearTimeout(timer);
-  }, [authUserId, messages, messagesLoading, persistThreadCache, selectedChat?.id]);
+  }, [authUserId, messages, messagesLoading, persistThreadCache, selectedChat?.id, selectedChat?.source, selectedChat?.type]);
 
   const MESSAGE_CACHE_MS = 24 * 60 * 60_000; // Session TTL so reopening a chat can show the last thread immediately
   /** Last time the full chat list was fetched. Used to debounce useFocusEffect reloads. */
@@ -1148,12 +1306,15 @@ export default function ChatsScreen() {
   const [chatContainerHeight, setChatContainerHeight] = useState(0);
   
   // Swipeable refs to manage open swipeables in chat list (only one open at a time)
-  const chatSwipeableRefs = useRef<Map<number, Swipeable>>(new Map());
+  const chatSwipeableRefs = useRef<Map<string, Swipeable>>(new Map());
   // Separate ref map for swipeables inside the history modal (avoids conflicts with main list)
-  const historySwipeableRefs = useRef<Map<number, Swipeable>>(new Map());
-  const swipingChatId = useRef<number | null>(null);
+  const historySwipeableRefs = useRef<Map<string, Swipeable>>(new Map());
+  const swipingChatId = useRef<string | null>(null);
   const [menuChatId, setMenuChatId] = useState<number | null>(null);
-  const [favoriteChatIds, setFavoriteChatIds] = useState<Set<number>>(new Set());
+  const [menuChatKey, setMenuChatKey] = useState<string | null>(null);
+  const [favoriteChatIds, setFavoriteChatIds] = useState<Set<string>>(new Set());
+  const favoriteChatIdsRef = useRef<Set<string>>(new Set());
+  favoriteChatIdsRef.current = favoriteChatIds;
   
   // Helper function to generate unique message IDs
   const generateUniqueMessageId = (): number => {
@@ -1323,8 +1484,8 @@ export default function ChatsScreen() {
   const [typingUsers, setTypingUsers] = useState<{ [userId: number]: string }>({});
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  /** Chat IDs where the user explicitly removed the document/bookmark/workspace context. Persisted so we don't restore on reload. */
-  const contextRemovedChatIdsRef = useRef<Set<number>>(new Set());
+  /** Chat list keys where the user explicitly removed document/bookmark context. Persisted so we don't restore on reload. */
+  const contextRemovedChatIdsRef = useRef<Set<string>>(new Set());
 
   // Load persisted "context explicitly removed" set on mount
   useEffect(() => {
@@ -1333,7 +1494,15 @@ export default function ChatsScreen() {
         const raw = await secureStorage.getItem(STORAGE_KEYS.CONTEXT_REMOVED_CHAT_IDS);
         if (raw) {
           const arr = JSON.parse(raw);
-          if (Array.isArray(arr)) contextRemovedChatIdsRef.current = new Set(arr.map((n: any) => Number(n)));
+          if (Array.isArray(arr)) {
+            contextRemovedChatIdsRef.current = new Set(
+              arr.flatMap((entry: unknown) => {
+                if (typeof entry === 'string' && /^(ai|user)_\d+$/.test(entry)) return [entry];
+                const id = Number(entry);
+                return Number.isFinite(id) ? [`ai_${id}`] : [];
+              }),
+            );
+          }
         }
       } catch (_) {}
     })();
@@ -1399,7 +1568,7 @@ export default function ChatsScreen() {
       
       // Don't show welcome message - just show empty chat
       setMessages([]);
-      loadedChatIdRef.current = documentChat.id; // Track that we've set empty messages for this chat
+      markLoadedChat(documentChat.id, documentChat); // Track that we've set empty messages for this chat
       
       // Clear the params to prevent re-triggering
       clearRouteParams();
@@ -1488,12 +1657,13 @@ export default function ChatsScreen() {
           : NaN;
     if (Number.isFinite(hid) && hid > 0) {
       setIsGoingBack(false);
-      const existing = chats.find((c) => Number(c.id) === hid);
+      const existing = chats.find((c) => Number(c.id) === hid && !isSecureUserChat(c));
       const handedOff: Chat = existing || {
         ...DEFAULT_CHAT_ASSISTANT,
         id: hid,
         title: typeof params.fileName === 'string' && params.fileName.trim() ? params.fileName : 'ChatGD',
         type: 'ai_assistant',
+        source: 'llm',
       };
       setSelectedChat(handedOff);
       selectedChatRef.current = handedOff;
@@ -1562,8 +1732,8 @@ export default function ChatsScreen() {
 
   useEffect(() => {
     const open = selectedChatRef.current;
-    if (!open || (open.type !== 'user_direct' && open.type !== 'workspace')) return;
-    const fresh = chats.find((c) => Number(c.id) === Number(open.id) && (c.type === 'user_direct' || c.type === 'workspace'));
+    if (!open || !isSecureUserChat(open)) return;
+    const fresh = chats.find((c) => Number(c.id) === Number(open.id) && isSecureUserChat(c));
     if (!fresh) return;
     if ((open.participants?.length || 0) === 0 || open.title === 'Chat' || open.title !== fresh.title) {
       const next = { ...open, ...fresh };
@@ -1674,7 +1844,7 @@ export default function ChatsScreen() {
         
         // Don't show welcome message - just show empty chat
         setMessages([]);
-        loadedChatIdRef.current = documentChat.id;
+        markLoadedChat(documentChat.id, documentChat);
         
         // Clear the params to prevent re-triggering (but context is already set)
         clearRouteParams();
@@ -1702,7 +1872,7 @@ export default function ChatsScreen() {
             
             // Update the chat with enriched context
             setChats(prev => prev.map(chat => 
-              chat.id === documentChat.id && chat.document_context
+              chatListKey(chat) === chatListKey(documentChat) && chat.document_context
                 ? { 
                     ...chat, 
                     document_context: enrichedDocumentContext,
@@ -1778,7 +1948,7 @@ export default function ChatsScreen() {
         });
         
         setMessages([]);
-        loadedChatIdRef.current = fallbackChat.id;
+        markLoadedChat(fallbackChat.id, fallbackChat);
         
         clearRouteParams();
         
@@ -1999,7 +2169,7 @@ export default function ChatsScreen() {
           socket.emit('join_user_room', { user_id: uid });
         }
         setSelectedChat(currentChat => {
-          if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
+          if (currentChat && isSecureUserChat(currentChat)) {
             socket.emit('join_chat_room', { chat_id: currentChat.id });
           }
           return currentChat;
@@ -2025,7 +2195,7 @@ export default function ChatsScreen() {
         if (incomingChatId != null) {
           setChats(prevChats => {
             const next = prevChats.map(chat =>
-              Number(chat.id) === Number(incomingChatId) && (chat.type === 'user_direct' || chat.type === 'workspace')
+              Number(chat.id) === Number(incomingChatId) && isSecureUserChat(chat)
                 ? {
                     ...chat,
                     last_message: secureChatPreview(data?.message).substring(0, 50),
@@ -2063,7 +2233,7 @@ export default function ChatsScreen() {
         }
         // Use state setter with function form to access latest selectedChat and messages
         setSelectedChat(currentChat => {
-          if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
+          if (currentChat && isSecureUserChat(currentChat)) {
             if (Number(data.chat_id) === Number(currentChat.id)) {
               // Get current userProfile from ref to ensure we have the latest value (not closure-stale)
               // Handle both formats: { id: ... } or { data: { id: ... } }
@@ -2091,7 +2261,7 @@ export default function ChatsScreen() {
                   return [...prev, liveMsg];
                 });
                 setChats(prevChats => prevChats.map(chat =>
-                  Number(chat.id) === liveChatId && isSecureChatType(chat.type) && chat.source !== 'llm'
+                  Number(chat.id) === liveChatId && isSecureUserChat(chat)
                     ? { ...chat, last_message_receipt_status: liveMsg.is_own_message ? liveMsg.receipt_status ?? 'sent' : null }
                     : chat,
                 ));
@@ -2159,7 +2329,7 @@ export default function ChatsScreen() {
                 // Update chat list when adding new message
                 setChats(prevChats => {
                   const next = prevChats.map(chat =>
-                    chat.id === data.chat_id
+                    chat.id === data.chat_id && isSecureUserChat(chat)
                       ? {
                           ...chat,
                           last_message: secureChatPreview(data.message).substring(0, 50),
@@ -2174,7 +2344,7 @@ export default function ChatsScreen() {
                       : chat,
                   );
                   next.forEach((c) => {
-                    if (c.id === data.chat_id) delete (c as any).last_message_at;
+                    if (c.id === data.chat_id && isSecureUserChat(c)) delete (c as any).last_message_at;
                   });
                   // Sort by activity so the chat rises when a message arrives while on the list
                   return [...next].sort((a, b) => {
@@ -2224,7 +2394,7 @@ export default function ChatsScreen() {
           if (!preview?.success || !Array.isArray(preview.messages)) return;
           const latest = preview.messages[preview.messages.length - 1] ?? null;
           const patch = previewPatch(latest, currentUserIdRef.current);
-          setChats((prev) => prev.map((chat) => (Number(chat.id) === chatId && isSecureChatType(chat.type) && chat.source !== 'llm' ? { ...chat, ...patch } : chat)));
+          setChats((prev) => prev.map((chat) => (Number(chat.id) === chatId && isSecureUserChat(chat) ? { ...chat, ...patch } : chat)));
         }).catch(() => {});
       });
 
@@ -2249,13 +2419,13 @@ export default function ChatsScreen() {
             const ownId = currentUserIdRef.current;
             const latestSender = latest.sender_id ?? latest.sender?.id;
             const openChat = selectedChatRef.current;
-            if (openChat && isSecureChatType(openChat.type) && Number(openChat.id) === Number(chatId)) {
+            if (openChat && isSecureUserChat(openChat) && Number(openChat.id) === Number(chatId)) {
               setMessages((prev) => applySecureChatReceipts(prev, freshMessages));
               setReceiptSheetRefreshToken((t) => t + 1);
             }
             setChats((prev) =>
               prev.map((chat) =>
-                chat.id === Number(chatId)
+                chat.id === Number(chatId) && isSecureUserChat(chat)
                   ? {
                       ...chat,
                       last_message_sender_id: latestSender ?? chat.last_message_sender_id,
@@ -2276,7 +2446,7 @@ export default function ChatsScreen() {
       socket.on('user_online', (data: any) => {
         const currentChat = selectedChatRef.current;
         const uid = currentUserIdRef.current;
-        if (currentChat && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
+        if (currentChat && isSecureUserChat(currentChat) && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
           setOtherUserOnline(true);
         }
       });
@@ -2284,7 +2454,7 @@ export default function ChatsScreen() {
       socket.on('user_offline', (data: any) => {
         const currentChat = selectedChatRef.current;
         const uid = currentUserIdRef.current;
-        if (currentChat && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
+        if (currentChat && isSecureUserChat(currentChat) && Number(data?.chat_id) === Number(currentChat.id) && Number(data?.user_id) !== Number(uid)) {
           setOtherUserOnline(false);
         }
       });
@@ -2292,7 +2462,7 @@ export default function ChatsScreen() {
       socket.on('chat_participants_status', (data: any) => {
         const currentChat = selectedChatRef.current;
         const uid = currentUserIdRef.current;
-        if (currentChat && Number(data?.chat_id) === Number(currentChat.id)) {
+        if (currentChat && isSecureUserChat(currentChat) && Number(data?.chat_id) === Number(currentChat.id)) {
           const hasOnlineParticipant = data.participants?.some((p: any) =>
             Number(p.user_id) !== Number(uid) && p.is_online
           );
@@ -2311,7 +2481,7 @@ export default function ChatsScreen() {
         
         // Use state setters with function form to access latest values
         setSelectedChat(currentChat => {
-          if (currentChat && (currentChat.type === 'user_direct' || currentChat.type === 'workspace')) {
+          if (currentChat && isSecureUserChat(currentChat)) {
             const userId = userProfileRef.current?.data?.id || userProfileRef.current?.id;
             if (incomingChatId === currentChat.id && incomingUserId !== userId) {
               setOtherUserOnline(true);
@@ -2437,7 +2607,7 @@ export default function ChatsScreen() {
         const chatId = selectedChat?.id;
         const needsRoom =
           chatId != null &&
-          (selectedChat?.type === 'user_direct' || selectedChat?.type === 'workspace');
+          isSecureUserChat(selectedChat);
         if (needsRoom && socketRef.current && isSocketConnected) {
           setOtherUserOnline(false);
           socketRef.current.emit('join_chat_room', { chat_id: chatId });
@@ -2527,10 +2697,10 @@ export default function ChatsScreen() {
           if (!favKey) return;
           const stored = await AsyncStorage.getItem(favKey);
           if (stored) {
-            const favoriteIds = JSON.parse(stored) as number[];
+            const favoriteKeys = parseStoredFavoriteKeys(JSON.parse(stored));
             setFavoriteChatIds(prev => {
               const next = new Set(prev);
-              favoriteIds.forEach(id => next.add(id));
+              favoriteKeys.forEach(key => next.add(key));
               return next;
             });
           }
@@ -2569,7 +2739,7 @@ export default function ChatsScreen() {
               // CRITICAL: Restore context after reloading messages to ensure it persists permanently
               // Find the updated chat from the chats list to get latest context
               setChats(prevChats => {
-                const updatedChat = prevChats.find(c => c.id === currentSelectedChat.id);
+                const updatedChat = prevChats.find(c => chatListKey(c) === chatListKey(currentSelectedChat));
                 if (updatedChat) {
                   // Restore context using the helper function
                   restoreChatContext(updatedChat);
@@ -3086,8 +3256,8 @@ export default function ChatsScreen() {
     const otherChats = validChats.filter(chat => chat.id !== -1);
     
     // Separate favorites and non-favorites
-    const favoriteChats = otherChats.filter(chat => favoriteChatIds.has(chat.id));
-    const nonFavoriteChats = otherChats.filter(chat => !favoriteChatIds.has(chat.id));
+    const favoriteChats = otherChats.filter(chat => isFavoriteChat(chat, favoriteChatIds, chats));
+    const nonFavoriteChats = otherChats.filter(chat => !isFavoriteChat(chat, favoriteChatIds, chats));
     
     // Sort favorites by last message timestamp
     const sortedFavorites = [...favoriteChats].sort((a, b) => getLastMessageTimestamp(b) - getLastMessageTimestamp(a));
@@ -3117,10 +3287,15 @@ export default function ChatsScreen() {
       document_context?: Chat['document_context'];
       workspace?: Chat['workspace'];
     },
+    identity?: Chat | null,
   ): Chat[] => {
     const nowIso = new Date().toISOString();
+    const selected = identity || selectedChatRef.current;
     const next = prev.map((chat) => {
       if (chat.id !== chatId) return chat;
+      if (selected && Number(selected.id) === chatId && chatListKey(chat) !== chatListKey(selected)) {
+        return chat;
+      }
       const updated: Chat = {
         ...chat,
         ...patch,
@@ -3149,12 +3324,22 @@ export default function ChatsScreen() {
       
       // Load persisted chat contexts from AsyncStorage FIRST (survives app restart)
       const persistedContexts = await loadPersistedChatContexts(authUserId);
+      let storedFavoriteKeys: string[] = [];
+      try {
+        const favKeyEarly = authUserId ? favoriteChatsStorageKey(authUserId) : null;
+        const storedFavorites = favKeyEarly ? await AsyncStorage.getItem(favKeyEarly) : null;
+        if (storedFavorites) storedFavoriteKeys = parseStoredFavoriteKeys(JSON.parse(storedFavorites));
+      } catch (_) { /* non-critical */ }
 
       // Parallel network: AI histories + user chats + favorites (was sequential; slowest path dominated load time)
       const { fetchChatHistories } = useChatStore.getState();
       let userChats: Chat[] = [];
       let rawUserChats: any[] = [];
       let userChatHasMore = false;
+      let userChatsFetchSucceeded = false;
+      let historiesFetchSucceeded = false;
+      let cachedHistoriesLoaded = false;
+      let cachedUserChatsLoaded = false;
       let serverFavoriteHistoryIds: number[] = [];
       let serverFavoriteChatIds: number[] = [];
       let aiPagination: { has_more: boolean; total: number } = { has_more: false, total: 0 };
@@ -3169,6 +3354,8 @@ export default function ChatsScreen() {
         serverFavoriteChatIds: number[];
         aiPagination: { has_more: boolean; total: number };
         userChatHasMore: boolean;
+        historiesLoaded?: boolean;
+        userChatsLoaded?: boolean;
         mergedChats?: Chat[];
       }
 
@@ -3181,13 +3368,20 @@ export default function ChatsScreen() {
       if (cachedChatData) {
         servedFromCache = true;
         if (cachedChatData.mergedChats?.length) {
-          setChats(cachedChatData.mergedChats);
+          setChats(cachedChatData.mergedChats.map(sanitizeCachedChatIdentity));
           setLoading(false);
         }
         // Populate chatStore with cached histories so the rest of the merge logic works unchanged
         useChatStore.setState({ histories: cachedChatData.histories });
-        userChats = cachedChatData.userChats;
+        userChats = (cachedChatData.userChats || []).map((chat) => ({
+          ...chat,
+          source: 'user' as const,
+        }));
         rawUserChats = cachedChatData.rawUserChats;
+        cachedUserChatsLoaded = cachedChatData.userChatsLoaded === true;
+        cachedHistoriesLoaded = cachedChatData.historiesLoaded === true;
+        userChatsFetchSucceeded = cachedUserChatsLoaded;
+        historiesFetchSucceeded = cachedHistoriesLoaded;
         serverFavoriteHistoryIds = cachedChatData.serverFavoriteHistoryIds;
         serverFavoriteChatIds = cachedChatData.serverFavoriteChatIds;
         aiPagination = cachedChatData.aiPagination;
@@ -3202,6 +3396,7 @@ export default function ChatsScreen() {
                 rawUserChats = (userChatsResponse as any).chats;
                 userChatHasMore = (userChatsResponse as any).pagination?.has_more ?? false;
                 userChats = rawUserChats.map(mapUserChatListRow);
+                userChatsFetchSucceeded = true;
                 void ackSecureChatListDeliveries(authUserId, rawUserChats);
               }
             } catch (userChatError) {
@@ -3219,6 +3414,66 @@ export default function ChatsScreen() {
           })(),
         ]);
 
+        const hasLegacyFavorites =
+          storedFavoriteKeys.some((key) => key.startsWith('legacy_')) ||
+          [...favoriteChatIdsRef.current].some((key) => key.startsWith('legacy_'));
+        historiesFetchSucceeded = !useChatStore.getState().error;
+        if (hasLegacyFavorites) {
+          let aiOffset = limit;
+          let userOffset = limit;
+          let userFillFailed = false;
+          let historyFillFailed = false;
+          while (aiPagination?.has_more || (userChatHasMore && userChatsFetchSucceeded && !userFillFailed)) {
+            if (aiPagination?.has_more && !historyFillFailed) {
+              const previousHistoryCount = (useChatStore.getState().histories || []).length;
+              let fetched = false;
+              for (let attempt = 0; attempt < 3 && !fetched; attempt += 1) {
+                aiPagination = await fetchChatHistories(limit, aiOffset);
+                fetched = !useChatStore.getState().error;
+              }
+              if (!fetched) {
+                historyFillFailed = true;
+                historiesFetchSucceeded = false;
+              } else {
+                const nextHistoryCount = (useChatStore.getState().histories || []).length;
+                if (nextHistoryCount <= previousHistoryCount) {
+                  aiPagination = { ...aiPagination, has_more: false };
+                } else {
+                  aiOffset += limit;
+                }
+              }
+            }
+            if (userChatHasMore && userChatsFetchSucceeded && !userFillFailed) {
+              let moreUsers: any = null;
+              for (let attempt = 0; attempt < 3 && !moreUsers; attempt += 1) {
+                try {
+                  const response = await api.getChats(limit, userOffset);
+                  if (response.success && (response as any).chats) moreUsers = response;
+                } catch (userChatError) {
+                  if (__DEV__) console.warn('Failed to load more user chats for favorites:', userChatError);
+                }
+              }
+              if (!moreUsers) {
+                userFillFailed = true;
+              } else {
+                const moreRaw = moreUsers.chats;
+                if (!moreRaw.length) {
+                  userChatHasMore = false;
+                } else {
+                  rawUserChats = [...rawUserChats, ...moreRaw];
+                  userChats = [...userChats, ...moreRaw.map(mapUserChatListRow)];
+                  userChatHasMore = moreUsers.pagination?.has_more ?? false;
+                  userOffset += limit;
+                  void ackSecureChatListDeliveries(authUserId, moreRaw);
+                }
+              }
+            }
+            if (historyFillFailed && userFillFailed) break;
+            if (historyFillFailed && !(userChatHasMore && userChatsFetchSucceeded && !userFillFailed)) break;
+            if (userFillFailed && !(aiPagination?.has_more && !historyFillFailed)) break;
+          }
+        }
+
         // Cache the raw API results so subsequent tab-focuses skip these 3 requests
         const { histories: freshHistories } = useChatStore.getState();
         if (CHAT_LIST_CACHE_KEY) {
@@ -3230,6 +3485,8 @@ export default function ChatsScreen() {
             serverFavoriteChatIds,
             aiPagination,
             userChatHasMore,
+            historiesLoaded: historiesFetchSucceeded,
+            userChatsLoaded: userChatsFetchSucceeded,
           };
           screenCache.set<ChatListCacheData>(CHAT_LIST_CACHE_KEY, nextCache);
           persistChatsTabListCache(authUserId, nextCache);
@@ -3237,6 +3494,7 @@ export default function ChatsScreen() {
       }
 
       const { histories, error, clearError } = useChatStore.getState();
+      const historiesError = !!error;
       if (error) {
         console.warn('AI chat history unavailable:', error, '- showing user chats and cached data');
         clearError();
@@ -3245,19 +3503,31 @@ export default function ChatsScreen() {
       // Merge server favorites (from web or mobile) so favorites sync across devices
       setFavoriteChatIds(prev => {
         const next = new Set(prev);
-        serverFavoriteHistoryIds.forEach(id => next.add(Number(id)));
-        serverFavoriteChatIds.forEach(id => next.add(Number(id)));
+        storedFavoriteKeys.forEach(key => next.add(key));
+        serverFavoriteHistoryIds.forEach(id => next.add(`ai_${Number(id)}`));
+        serverFavoriteChatIds.forEach(id => next.add(`user_${Number(id)}`));
         (histories || []).forEach((h: any) => {
-          if (h.is_favorite) next.add(Number(h.id));
+          if (h.is_favorite) next.add(`ai_${Number(h.id)}`);
         });
         rawUserChats.forEach((c: any) => {
-          if (c.is_favorite) next.add(Number(c.id));
+          if (c.is_favorite) next.add(`user_${Number(c.id)}`);
         });
+        const migrated = migrateLegacyFavoriteKeys(
+          next,
+          [...(userChats || []), ...((histories || []).map((h: any) => ({ id: Number(h.id), type: 'ai_assistant', source: 'llm' })))],
+          {
+            dropUnresolvedLegacy: true,
+            historyCatalogComplete: (servedFromCache ? cachedHistoriesLoaded : (!historiesError && historiesFetchSucceeded)) && aiPagination?.has_more !== true,
+            userCatalogComplete: (servedFromCache ? cachedUserChatsLoaded : userChatsFetchSucceeded) && !userChatHasMore,
+            serverHistoryFavoriteIds: serverFavoriteHistoryIds,
+            serverChatFavoriteIds: serverFavoriteChatIds,
+          },
+        );
         const favKey = authUserId ? favoriteChatsStorageKey(authUserId) : null;
         if (favKey) {
-          void AsyncStorage.setItem(favKey, JSON.stringify(Array.from(next)));
+          void AsyncStorage.setItem(favKey, JSON.stringify(Array.from(migrated)));
         }
-        return next;
+        return migrated;
       });
       
       // Convert chat histories to the expected format, excluding any existing "ChatGD Assistant" chats
@@ -3267,141 +3537,7 @@ export default function ChatsScreen() {
         if (Array.isArray(histories)) {
           convertedChats = histories
             .filter(history => history && history.id !== -1) // Only filter out the actual default chat (ID -1)
-            .map(history => {
-              try {
-                const lastMessage = getAiHistoryListPreview(history);
-                
-                // Determine chat type based on selected context
-                let chatType: 'ai_assistant' | 'document_focused' | 'bookmark_focused' | 'workspace' | 'user_direct' = 'ai_assistant';
-                
-                const historyData = history as any; // Type assertion for backend data
-                
-                // Debug: Log the first few chats to see what data we're getting
-                if (history.id <= 5) {
-                  if (__DEV__) console.log('🔍 Chat data for ID', history.id, ':', {
-                    title: history.title,
-                    selected_files: historyData.selected_files,
-                    selected_bookmarks: historyData.selected_bookmarks,
-                    selected_workspaces: historyData.selected_workspaces,
-                    selected_users: historyData.selected_users
-                  });
-                }
-                
-                // Determine chat type: top-level selected_* first, then persistent_context (backend often stores only there), then title heuristic
-                const persistentContext = historyData.persistent_context || historyData.persistentContext;
-                if (historyData.selected_files && historyData.selected_files.length > 0) {
-                  chatType = 'document_focused';
-                } else if (historyData.selected_bookmarks && historyData.selected_bookmarks.length > 0) {
-                  chatType = 'bookmark_focused';
-                } else if (historyData.selected_workspaces && historyData.selected_workspaces.length > 0) {
-                  chatType = 'workspace';
-                } else if (historyData.selected_users && historyData.selected_users.length > 0) {
-                  chatType = 'user_direct';
-                } else if (persistentContext?.context_file_ids?.length > 0 || persistentContext?.selected_files?.length > 0) {
-                  chatType = 'document_focused';
-                } else if (persistentContext?.context_bookmark_ids?.length > 0 || persistentContext?.selected_bookmarks?.length > 0) {
-                  chatType = 'bookmark_focused';
-                } else {
-                  // Fallback: infer from title
-                  const title = String(history.title || '').toLowerCase();
-                  if (title.includes('document') || title.includes('file') || title.includes('pdf') || title.includes('doc') || title.includes('chat about')) {
-                    chatType = 'document_focused';
-                  } else if (title.includes('bookmark') || title.includes('collection')) {
-                    chatType = 'bookmark_focused';
-                  } else if (title.includes('workspace') || title.includes('team')) {
-                    chatType = 'workspace';
-                  } else if (title.includes('user') || title.includes('direct') || title.includes('message')) {
-                    chatType = 'user_direct';
-                  }
-                }
-                
-                // Debug: Log the determined chat type
-                if (history.id <= 5) {
-                }
-                
-                // Handle timestamp formatting for chat timestamps
-                // Use last_message_at for chat listings (when last message was sent)
-                // Use created_at for chat creation time
-                let updatedAt = (history as any).last_message_at || history.updated_at || history.created_at || '';
-                let createdAt = history.created_at || updatedAt || '';
-                
-                // Don't add timezone indicators - treat as local time
-                // The backend timestamps are already in the correct format
-                
-                // For document_focused: title is "Document: {filename}" when we have file context; else use history.title
-                // For user_direct: title is recipient name (backend Secure Messaging titles; fallback if missing)
-                const resolveTitle = (): string => {
-                  if (chatType === 'document_focused') {
-                    const pc = historyData.persistent_context || historyData.persistentContext;
-                    const ids = pc?.context_file_ids || pc?.selected_files || historyData.selected_files;
-                    if (ids && ids.length > 0) {
-                      const name = historyData.selected_file_names?.[0] || historyData.selected_file_name || `Document ${ids[0]}`;
-                      return `Document: ${truncateFilename(name)}`;
-                    }
-                  }
-                  if (chatType === 'user_direct') {
-                    const t = history.title?.trim();
-                    if (t) return t;
-                    if (historyData.selected_user_names?.[0]) return historyData.selected_user_names[0];
-                    return 'Secure message';
-                  }
-                  return String(history.title || 'Untitled Chat');
-                };
-
-                return {
-                  id: Number(history.id) || Math.random(),
-                  title: resolveTitle(),
-                  type: chatType,
-                  source: 'llm' as const,
-                  participants: [{ id: 1, username: 'ChatGD Assistant', email: 'ai@grabdocs.com' }],
-                  last_message: String(lastMessage || 'No messages yet'),
-                  updated_at: String(updatedAt),
-                  created_at: String(createdAt),
-                  unread_count: 0,
-                  ...((history as any).last_message_at
-                    ? { last_message_at: String((history as any).last_message_at) }
-                    : {}),
-                  // Store context data for future use
-                  // Priority: persistent_context (most up-to-date) > selected_files/selected_bookmarks (initial context)
-                  document_context: (() => {
-                    const persistentContext = historyData.persistent_context || historyData.persistentContext;
-                    const contextFileIds = persistentContext?.context_file_ids || persistentContext?.selected_files || historyData.selected_files;
-                    if (contextFileIds && contextFileIds.length > 0) {
-                      return {
-                        id: contextFileIds[0],
-                        name: historyData.selected_file_names?.[0] || historyData.selected_file_name || `Document ${contextFileIds[0]}`,
-                        type: 'other' as const
-                      };
-                    }
-                    return undefined;
-                  })(),
-                  bookmark_context: (() => {
-                    const persistentContext = historyData.persistent_context || historyData.persistentContext;
-                    const contextBookmarkIds = persistentContext?.context_bookmark_ids || persistentContext?.selected_bookmarks || historyData.selected_bookmarks;
-                    if (contextBookmarkIds && contextBookmarkIds.length > 0) {
-                      const bookmarkId = contextBookmarkIds[0];
-                      // Try to find bookmark in loaded bookmarks list first
-                      const bookmarkInList = bookmarks.find(b => b.id === bookmarkId);
-                      if (bookmarkInList) {
-                        return bookmarkInList;
-                      }
-                      // Fallback to basic bookmark object
-                      return {
-                        id: bookmarkId,
-                        name: historyData.selected_bookmark_names?.[0] || historyData.selected_bookmark_name || String(history.title || 'Bookmark'),
-                        description: '',
-                        file_count: 0,
-                        documents: []
-                      };
-                    }
-                    return undefined;
-                  })()
-                };
-              } catch (itemError) {
-                console.error('Error processing chat history item:', itemError);
-                return null;
-              }
-            })
+            .map(history => convertChatHistoryToListItem(history, bookmarks))
             .filter(Boolean) as Chat[]; // Remove null items
         }
       } catch (conversionError) {
@@ -3482,7 +3618,7 @@ export default function ChatsScreen() {
 
       // CRITICAL: Use composite key to prevent AI chat histories and user chats from colliding
       // They can have overlapping numeric IDs from different backends - e.g. AI chat 95 (bookmark) vs user chat 95
-      const getChatKey = (c: Chat) => (c.type === 'user_direct' || c.type === 'workspace' ? 'user_' : 'ai_') + c.id;
+      const getChatKey = (c: Chat) => chatListKey(c);
 
       // CRITICAL: Preserve document_focused type and document_context from existing local state
       // Build map from: 1) Persisted AsyncStorage contexts, 2) Current in-memory state (uses composite keys)
@@ -3508,12 +3644,17 @@ export default function ChatsScreen() {
                              (context.type as any);
           
           // Create a minimal Chat object from persisted context
-          const persistedKey = String(chatId);
-          existingChatsMap.set(persistedKey, {
+          const rawPersistedKey = String(chatId);
+          const looksLikeChatGDContext = isChatGDPersistedContext(context);
+          const persistedKey = resolvePersistedChatContextKey(rawPersistedKey, context);
+          if (!persistedKey.startsWith('ai_') && !persistedKey.startsWith('user_')) return;
+          existingChatsMap.set(persistedKey, sanitizeCachedChatIdentity({
             id: parseIdFromKey(persistedKey),
             title: context.title,
-            type: correctType,
-            source: persistedKey.startsWith('user_') ? 'user' as const : 'llm' as const,
+            type: looksLikeChatGDContext && (correctType === 'user_direct' || correctType === 'workspace') ? 'ai_assistant' : correctType,
+            source: context.source === 'user' || context.source === 'llm'
+              ? context.source
+              : persistedKey.startsWith('user_') ? 'user' as const : 'llm' as const,
             participants: context.participants || [],
             last_message: '',
             // No fake "now" — stubs must not beat API last_message_at on reload
@@ -3522,7 +3663,7 @@ export default function ChatsScreen() {
             document_context: context.document_context,
             bookmark_context: context.bookmark_context,
             workspace: context.workspace
-          });
+          }));
           
         }
       });
@@ -3531,41 +3672,49 @@ export default function ChatsScreen() {
       // CRITICAL: Include temporary chats (id -2) with context so they appear in the list
       // ALSO: Include ANY chat that has context, even if type isn't set correctly yet
       chats.forEach(chat => {
-        if (chat.type === 'document_focused' || 
-            chat.type === 'bookmark_focused' || 
-            chat.type === 'user_direct' || 
-            chat.type === 'workspace') {
-          existingChatsMap.set(getChatKey(chat), chat);
-        } else if (chat.id === -2 && (chat.bookmark_context || chat.document_context || chat.workspace)) {
-          existingChatsMap.set(getChatKey(chat), chat);
-        } else if (chat.bookmark_context || chat.document_context || chat.workspace) {
+        const localChat = sanitizeCachedChatIdentity(chat);
+        if (localChat.type === 'document_focused' || 
+            localChat.type === 'bookmark_focused' || 
+            isSecureUserChat(localChat)) {
+          existingChatsMap.set(getChatKey(localChat), localChat);
+        } else if (localChat.id === -2 && (localChat.bookmark_context || localChat.document_context || localChat.workspace)) {
+          existingChatsMap.set(getChatKey(localChat), localChat);
+        } else if (localChat.bookmark_context || localChat.document_context || localChat.workspace) {
           // CRITICAL: Include chats that have context even if type isn't set correctly
           // This catches cases where context exists but type was lost
           const chatWithCorrectType: Chat = {
-            ...chat,
-            type: (chat.bookmark_context ? 'bookmark_focused' :
-                  chat.document_context ? 'document_focused' :
-                  chat.workspace ? 'workspace' :
-                  chat.type) as 'ai_assistant' | 'user_direct' | 'workspace' | 'document_focused' | 'bookmark_focused'
+            ...localChat,
+            type: (localChat.bookmark_context ? 'bookmark_focused' :
+                  localChat.document_context ? 'document_focused' :
+                  isSecureUserChat(localChat) && localChat.workspace ? 'workspace' :
+                  localChat.type) as 'ai_assistant' | 'user_direct' | 'workspace' | 'document_focused' | 'bookmark_focused'
           };
-          existingChatsMap.set(getChatKey(chat), chatWithCorrectType);
+          existingChatsMap.set(getChatKey(chatWithCorrectType), chatWithCorrectType);
         }
       });
       
       // CRITICAL: Also check AsyncStorage for any chats that might have been saved with real IDs
       persistedContexts.forEach((context: any, chatId: string) => {
         const key = String(chatId);
-        if (!existingChatsMap.has(key) && (context.bookmark_context || context.document_context || context.workspace)) {
+        const looksLikeChatGDContext = isChatGDPersistedContext(context);
+        const persistedKey = resolvePersistedChatContextKey(key, context);
+        if (
+          (persistedKey.startsWith('ai_') || persistedKey.startsWith('user_')) &&
+          !existingChatsMap.has(persistedKey) &&
+          (context.bookmark_context || context.document_context || context.workspace)
+        ) {
           const correctType = context.bookmark_context ? 'bookmark_focused' :
                              context.document_context ? 'document_focused' :
-                             context.workspace ? 'workspace' :
+                             context.source === 'user' && context.workspace ? 'workspace' :
                              (context.type as any);
           
-          existingChatsMap.set(key, {
-            id: parseIdFromKey(key),
+          existingChatsMap.set(persistedKey, sanitizeCachedChatIdentity({
+            id: parseIdFromKey(persistedKey),
             title: context.title,
-            type: correctType,
-            source: key.startsWith('user_') ? 'user' as const : 'llm' as const,
+            type: looksLikeChatGDContext && (correctType === 'user_direct' || correctType === 'workspace') ? 'ai_assistant' : correctType,
+            source: context.source === 'user' || context.source === 'llm'
+              ? context.source
+              : persistedKey.startsWith('user_') ? 'user' as const : 'llm' as const,
             participants: context.participants || [],
             last_message: '',
             updated_at: '',
@@ -3573,7 +3722,7 @@ export default function ChatsScreen() {
             document_context: context.document_context,
             bookmark_context: context.bookmark_context,
             workspace: context.workspace
-          });
+          }));
           
         }
       });
@@ -3593,15 +3742,13 @@ export default function ChatsScreen() {
       
       // Remove duplicates based on composite key, preserving local document/bookmark context
       const uniqueChatsMap = new Map<string, Chat>();
-      allChatsCombined.forEach(chat => {
+      allChatsCombined.forEach((rawChat) => {
+        const chat = sanitizeCachedChatIdentity(rawChat);
         const key = getChatKey(chat);
         if (!uniqueChatsMap.has(key)) {
           // Check if we have local context for this chat
           const localChat = existingChatsMap.get(key);
-          if (localChat && (localChat.type === 'document_focused' || 
-                            localChat.type === 'bookmark_focused' || 
-                            localChat.type === 'user_direct' || 
-                            localChat.type === 'workspace')) {
+          if (localChat && shouldPreserveLocalChatType(localChat, chat)) {
             // Preserve type and context from local state
             // Backend might not return persistent_context consistently
             uniqueChatsMap.set(key, {
@@ -3636,8 +3783,15 @@ export default function ChatsScreen() {
           } else {
             // CRITICAL: Always check persisted contexts and current state for EVERY chat
             // This ensures we don't lose context even if it's not in existingChatsMap yet
-            let persistedContext = persistedContexts.get(getChatKey(chat)) ?? persistedContexts.get(String(chat.id));
-            let currentStateChat = chats.find(c => c.id === chat.id);
+            let persistedContext = persistedContexts.get(getChatKey(chat));
+            if (
+              !persistedContext &&
+              !isSecureUserChat(chat) &&
+              isChatGDPersistedContext(persistedContexts.get(String(chat.id)))
+            ) {
+              persistedContext = persistedContexts.get(String(chat.id));
+            }
+            let currentStateChat = chats.find(c => chatListKey(c) === chatListKey(chat));
             
             // CRITICAL: If we didn't find context for this chat ID, try multiple strategies:
             // 1. Check if there's a context saved for ID -2 (temporary ID)
@@ -3679,21 +3833,21 @@ export default function ChatsScreen() {
             if (chat.id > 0 && chat.id !== -1) { // Don't process default chat (-1)
               // CRITICAL: If we have bookmark/document context from ANY source, preserve it and fix the type
               // Priority: persistedContext > currentStateChat > backend chat
-              if (hasBookmarkContext) {
+              if (hasBookmarkContext && chat.source !== 'user') {
                 uniqueChatsMap.set(key, {
                   ...chat,
                   type: 'bookmark_focused',
                   bookmark_context: bookmarkContext,
                   title: persistedContext?.title || currentStateChat?.title || chat.title || (bookmarkContext?.name ? `Chat about ${bookmarkContext.name}` : `Bookmark: ${bookmarkContext?.name || 'Collection'}`)
                 });
-              } else if (hasDocumentContext) {
+              } else if (hasDocumentContext && chat.source !== 'user') {
                 uniqueChatsMap.set(key, {
                   ...chat,
                   type: 'document_focused',
                   document_context: documentContext,
                   title: persistedContext?.title || currentStateChat?.title || chat.title || (documentContext?.name ? `Document: ${truncateFilename(documentContext.name)}` : chat.title)
                 });
-              } else if (hasWorkspace) {
+              } else if (hasWorkspace && isSecureUserChat(chat)) {
                 uniqueChatsMap.set(key, {
                   ...chat,
                   type: 'workspace',
@@ -3753,10 +3907,7 @@ export default function ChatsScreen() {
           if (newTimestamp > existingTimestamp) {
             // Check if we should preserve local context
             const localChat = existingChatsMap.get(key);
-            if (localChat && (localChat.type === 'document_focused' || 
-                              localChat.type === 'bookmark_focused' || 
-                              localChat.type === 'user_direct' || 
-                              localChat.type === 'workspace')) {
+            if (localChat && shouldPreserveLocalChatType(localChat, chat)) {
               uniqueChatsMap.set(key, {
                 ...chat,
                 type: localChat.type,
@@ -3801,13 +3952,16 @@ export default function ChatsScreen() {
       // Sort all chats by last message timestamp (most recent first), but keep ChatGD Assistant at top
       // Prefer fresher in-memory activity (e.g. just sent a message) over stale API/cache timestamps
       const localByKey = new Map<string, Chat>();
-      chats.forEach((c) => localByKey.set(getChatKey(c), c));
+      chats.forEach((c) => {
+        const local = sanitizeCachedChatIdentity(c);
+        localByKey.set(getChatKey(local), local);
+      });
 
       const allChatsArray = Array.from(uniqueChatsMap.values()).map((chat) => {
         const local = localByKey.get(getChatKey(chat));
         if (!local) return chat;
         // User chats: trust API timestamps on reload (in-memory may carry stale inflated times).
-        if (chat.type === 'user_direct' || chat.type === 'workspace') return chat;
+        if (isSecureUserChat(chat)) return chat;
         if (
           chatHasLocalActivity(local) &&
           getLastMessageTimestamp(local) > getLastMessageTimestamp(chat)
@@ -3858,27 +4012,27 @@ export default function ChatsScreen() {
         }
         
         // If chat has bookmark_context but wrong type, fix it
-        if (chat.bookmark_context && chat.type !== 'bookmark_focused') {
+        if (chat.bookmark_context && chat.type !== 'bookmark_focused' && chat.source !== 'user') {
           return {
             ...chat,
             type: 'bookmark_focused' as const
           };
         }
         // If chat has document_context but wrong type, fix it
-        if (chat.document_context && chat.type !== 'document_focused') {
+        if (chat.document_context && chat.type !== 'document_focused' && chat.source !== 'user') {
           return {
             ...chat,
             type: 'document_focused' as const
           };
         }
         // If chat has workspace but wrong type, fix it
-        if (chat.workspace && chat.type !== 'workspace') {
+        if (chat.workspace && chat.type !== 'workspace' && isSecureUserChat(chat)) {
           return {
             ...chat,
             type: 'workspace' as const
           };
         }
-        return chat;
+        return sanitizeCachedChatIdentity(chat);
       });
       
       // When opening from bookmark: prefer existing backend chat (so we can load its messages); remove duplicate -2
@@ -3898,7 +4052,8 @@ export default function ChatsScreen() {
 
       // CRITICAL: Log bookmark chats to verify they're being preserved
       const bookmarkChats = chatsToSet.filter(c => c.type === 'bookmark_focused' || c.bookmark_context);
-      setChats(chatsToSet);
+      const sanitizedChatsToSet = chatsToSet.map(sanitizeCachedChatIdentity);
+      setChats(sanitizedChatsToSet);
       if (offset === 0 && CHAT_LIST_CACHE_KEY) {
         const prevCache = screenCache.get<ChatListCacheData>(CHAT_LIST_CACHE_KEY, CHAT_LIST_CACHE_MS);
         const nextCache: ChatListCacheData = {
@@ -3909,7 +4064,9 @@ export default function ChatsScreen() {
           serverFavoriteChatIds: prevCache?.serverFavoriteChatIds || serverFavoriteChatIds,
           aiPagination: prevCache?.aiPagination || aiPagination,
           userChatHasMore: prevCache?.userChatHasMore ?? userChatHasMore,
-          mergedChats: chatsToSet,
+          historiesLoaded: prevCache?.historiesLoaded ?? historiesFetchSucceeded,
+          userChatsLoaded: prevCache?.userChatsLoaded ?? userChatsFetchSucceeded,
+          mergedChats: sanitizedChatsToSet,
         };
         screenCache.set<ChatListCacheData>(CHAT_LIST_CACHE_KEY, nextCache);
         persistChatsTabListCache(authUserId, nextCache);
@@ -3925,17 +4082,17 @@ export default function ChatsScreen() {
           loadMessages(bookmarkChatToSelect.id, true);
         } else {
           setMessages([]);
-          loadedChatIdRef.current = bookmarkChatToSelect.id;
+          markLoadedChat(bookmarkChatToSelect.id, bookmarkChatToSelect);
         }
       } else {
         // When returning to ChatGD tab: restore selected chat from fresh list so bookmark/document chats stay open
         const currentSelected = selectedChatRef.current;
         if (currentSelected && currentSelected.id != null && currentSelected.id !== -1) {
-          const chatInNewList = chatsToSet.find(c => c.id === currentSelected.id && c.type === currentSelected.type);
+          const chatInNewList = chatsToSet.find(c => chatListKey(c) === chatListKey(currentSelected));
           if (chatInNewList) {
             setSelectedChat(chatInNewList);
             selectedChatRef.current = chatInNewList;
-            if (chatInNewList.type === 'user_direct' || chatInNewList.type === 'workspace') {
+            if (isSecureUserChat(chatInNewList)) {
               const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
               if (sheetOpen) {
                 setOpenSecureChatId(chatInNewList.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
@@ -3955,10 +4112,17 @@ export default function ChatsScreen() {
       });
 
       // Store pagination state so the "Load More" button knows whether more data is available
+      if (servedFromCache) {
+        if (cachedHistoriesLoaded) historyCatalogReadyRef.current = true;
+        if (cachedUserChatsLoaded) userChatCatalogReadyRef.current = true;
+      } else {
+        historyCatalogReadyRef.current = !historiesError && historiesFetchSucceeded;
+        userChatCatalogReadyRef.current = userChatsFetchSucceeded;
+      }
       setHasMoreAiChats(aiPagination?.has_more ?? false);
-      setAiChatOffset(limit); // next offset is the number of items we just loaded
+      setAiChatOffset((useChatStore.getState().histories || []).length || limit);
       setHasMoreUserChats(userChatHasMore);
-      setUserChatOffset(limit);
+      setUserChatOffset(userChats.length || limit);
 
     } catch (error) {
       console.error('Failed to load chats:', error);
@@ -3984,13 +4148,17 @@ export default function ChatsScreen() {
       const { fetchChatHistories } = useChatStore.getState();
       let newAiOffset = aiChatOffset;
       let newUserOffset = userChatOffset;
+      let nextHasMoreAi = hasMoreAiChats;
+      let nextHasMoreUser = hasMoreUserChats;
+      const appendedChats: Chat[] = [];
 
       await Promise.all([
         // Load next page of AI/LLM chats
         hasMoreAiChats
           ? (async () => {
               const pagination = await fetchChatHistories(CHATS_PAGE_SIZE, aiChatOffset);
-              setHasMoreAiChats(pagination?.has_more ?? false);
+              nextHasMoreAi = pagination?.has_more ?? false;
+              setHasMoreAiChats(nextHasMoreAi);
               newAiOffset = aiChatOffset + CHATS_PAGE_SIZE;
               setAiChatOffset(newAiOffset);
             })()
@@ -4004,12 +4172,14 @@ export default function ChatsScreen() {
                 if (res.success && (res as any).chats) {
                   void ackSecureChatListDeliveries(authUserId, (res as any).chats);
                   const moreUserChats: Chat[] = ((res as any).chats as any[]).map(mapUserChatListRow);
+                  appendedChats.push(...moreUserChats);
                   setChats(prev => {
-                    const existing = new Set(prev.map(c => `${c.type}-${c.id}`));
-                    const deduped = moreUserChats.filter(c => !existing.has(`${c.type}-${c.id}`));
+                    const existing = new Set(prev.map((c) => chatListKey(c)));
+                    const deduped = moreUserChats.filter(c => !existing.has(chatListKey(c)));
                     return sortChatsByLastMessage([...prev, ...deduped]);
                   });
-                  setHasMoreUserChats((res as any).pagination?.has_more ?? false);
+                  nextHasMoreUser = (res as any).pagination?.has_more ?? false;
+                  setHasMoreUserChats(nextHasMoreUser);
                   newUserOffset = userChatOffset + CHATS_PAGE_SIZE;
                   setUserChatOffset(newUserOffset);
                 }
@@ -4028,30 +4198,43 @@ export default function ChatsScreen() {
         try {
           const newAiChats: Chat[] = newHistories
             .filter(h => h && h.id !== -1)
-            .map((history: any) => {
-              const lastMessage = getAiHistoryListPreview(history);
-              return {
-                id: Number(history.id),
-                title: String(history.title || 'Untitled Chat'),
-                type: 'ai_assistant' as const,
-                source: 'llm' as const,
-                participants: [{ id: 1, username: 'ChatGD Assistant', email: 'ai@grabdocs.com' }],
-                last_message: lastMessage,
-                updated_at: String(history.last_message_at || history.updated_at || history.created_at || ''),
-                created_at: String(history.created_at || history.updated_at || ''),
-                unread_count: 0,
-                ...(history.last_message_at ? { last_message_at: String(history.last_message_at) } : {}),
-              } as Chat;
-            });
+            .map((history: any) => convertChatHistoryToListItem(history, bookmarks))
+            .filter(Boolean) as Chat[];
+          appendedChats.push(...newAiChats);
           setChats(prev => {
-            const getChatKey = (c: Chat) => (c.type === 'user_direct' || c.type === 'workspace' ? 'user_' : 'ai_') + c.id;
-            const existing = new Set(prev.map(getChatKey));
-            const deduped = newAiChats.filter(c => !existing.has(getChatKey(c)));
+            const existing = new Set(prev.map((c) => chatListKey(c)));
+            const deduped = newAiChats.filter(c => !existing.has(chatListKey(c)));
             return sortChatsByLastMessage([...prev, ...deduped]);
           });
         } catch (err) {
           if (__DEV__) console.warn('loadMoreChats: AI chat conversion failed', err);
         }
+      }
+
+      if (!nextHasMoreAi || !nextHasMoreUser) {
+        const favKey = authUserId ? favoriteChatsStorageKey(authUserId) : null;
+        let storedFavoriteKeys: string[] = [];
+        try {
+          const storedFavorites = favKey ? await AsyncStorage.getItem(favKey) : null;
+          if (storedFavorites) storedFavoriteKeys = parseStoredFavoriteKeys(JSON.parse(storedFavorites));
+        } catch (_) { /* non-critical */ }
+        setFavoriteChatIds((prev) => {
+          const next = new Set(prev);
+          storedFavoriteKeys.forEach((key) => next.add(key));
+          const migrated = migrateLegacyFavoriteKeys(
+            next,
+            [...chatsListRef.current, ...appendedChats],
+            {
+              dropUnresolvedLegacy: true,
+              historyCatalogComplete: historyCatalogReadyRef.current && !nextHasMoreAi && !useChatStore.getState().error,
+              userCatalogComplete: userChatCatalogReadyRef.current && !nextHasMoreUser,
+            },
+          );
+          if (favKey) {
+            void AsyncStorage.setItem(favKey, JSON.stringify(Array.from(migrated)));
+          }
+          return migrated;
+        });
       }
     } catch (error) {
       console.error('loadMoreChats failed:', error);
@@ -4416,7 +4599,10 @@ export default function ChatsScreen() {
     const shouldSkipReloadDueToRecentSend = timeSinceLastMessage < 3000;
     
     const isCurrentlyStreaming = isStreamingRef.current || isStreamCompleteRef.current;
-    if (!forceReload && loadedChatIdRef.current === chatId && messages.length > 0) {
+    const openingChat = selectedChatRef.current && Number(selectedChatRef.current.id) === Number(chatId)
+      ? selectedChatRef.current
+      : findChatRow(chatsListRef.current, Number(chatId), selectedChatRef.current) || null;
+    if (!forceReload && isLoadedChat(chatId, openingChat) && messages.length > 0) {
       if (isCurrentlyStreaming) {
         return;
       }
@@ -4429,7 +4615,7 @@ export default function ChatsScreen() {
     // CRITICAL: If messages are empty but we think this chat is loaded, force reload
     // This handles the case when user navigates away and back - messages were cleared but loadedChatIdRef might still match
     // BUT: Don't force reload if a message was just sent (to prevent duplicates)
-    if (!forceReload && loadedChatIdRef.current === chatId && messages.length === 0) {
+    if (!forceReload && isLoadedChat(chatId, openingChat) && messages.length === 0) {
       if (shouldSkipReloadDueToRecentSend) {
         return;
       }
@@ -4448,11 +4634,12 @@ export default function ChatsScreen() {
     
     // Show cached messages immediately (if available and not streaming) so the UI
     // is responsive when switching between chats while the network fetch runs.
-    if (chatId > 0 && !isStreamingRef.current) {
-      if (!messageCacheRef.current.get(chatId)) {
-        const disk = await readChatsTabMessagesCache<ChatMessage>(authUserId, chatId);
+    const openingIdentity = threadCacheIdentity(chatId, openingChat);
+    if (chatId > 0 && !isStreamingRef.current && openingIdentity.chat) {
+      if (!messageCacheRef.current.get(openingIdentity.key)) {
+        const disk = await readChatsTabMessagesCache<ChatMessage>(authUserId, chatId, openingIdentity.source);
         if (disk?.messages) {
-          messageCacheRef.current.set(chatId, {
+          messageCacheRef.current.set(openingIdentity.key, {
             messages: disk.messages,
             timestamp: disk.timestamp || Date.now(),
             hasMore: disk.hasMore,
@@ -4461,27 +4648,27 @@ export default function ChatsScreen() {
           });
         }
       }
-      const cachedEntry = messageCacheRef.current.get(chatId);
+      const cachedEntry = messageCacheRef.current.get(openingIdentity.key);
       if (cachedEntry && Date.now() - cachedEntry.timestamp < MESSAGE_CACHE_MS) {
         setMessages(restoreCachedThread(chatId, cachedEntry));
         setMessagesLoading(false);
-        loadedChatIdRef.current = chatId;
+        markLoadedChat(chatId, openingChat);
         // Continue below to refresh in background (don't return)
       } else if (cachedEntry) {
-        messageCacheRef.current.delete(chatId);
-        removeChatsTabMessagesCache(authUserId, chatId);
+        messageCacheRef.current.delete(openingIdentity.key);
+        removeChatsTabMessagesCache(authUserId, chatId, openingIdentity.source);
       }
     }
 
     // Bare ChatGD assistant (-1): no network; never flip messagesLoading on — avoids empty↔loading UI flicker.
     if (chatId === -1) {
       setMessages([]);
-      loadedChatIdRef.current = chatId;
+      markLoadedChat(chatId, openingChat);
       setMessagesLoading(false);
       return;
     }
 
-    const cachedVisible = chatId > 0 && !!messageCacheRef.current.get(chatId);
+    const cachedVisible = chatId > 0 && !!messageCacheRef.current.get(openingIdentity.key);
     if (!cachedVisible) setMessagesLoading(true);
     // Declared outside try — `catch` is a sibling block and cannot see bindings from inside `try`.
     let chatIdForApi = chatId;
@@ -4491,11 +4678,21 @@ export default function ChatsScreen() {
       // FIRST: Check the chat type from the local chats array (or selectedChatRef when loaded via context)
       // When opening user/workspace chat via context, the chat may not be in chats yet - use selectedChatRef
       let resolvedChatId = chatId;
-      const chat = chats.find(c => c.id === chatId);
       const selectedForId = selectedChatRef.current && Number(selectedChatRef.current.id) === Number(chatId)
         ? selectedChatRef.current
         : null;
-      let effectiveChat = chat || selectedForId;
+      const chat = selectedForId
+        ? chats.find((c) => chatListKey(c) === chatListKey(selectedForId)) || selectedForId
+        : findChatRow(chats, chatId, openingChat);
+      let effectiveChat = selectedForId || chat;
+      if (!effectiveChat) {
+        const matches = chats.filter((c) => Number(c.id) === Number(chatId));
+        if (matches.length > 1) {
+          setMessagesLoading(false);
+          return;
+        }
+        if (matches.length === 1) effectiveChat = matches[0];
+      }
       // A chat opened after forwarding wins over an AI chat that shares its id.
       const preferSecureChat = !!selectedForId && forwardedOpenChatIdRef.current === Number(chatId) && chatSupportsMessageActions(selectedForId);
       if (preferSecureChat) effectiveChat = selectedForId;
@@ -4504,7 +4701,7 @@ export default function ChatsScreen() {
       // Same treatment as id=-1; avoids a useless backend call that would briefly set messagesLoading=true
       if (chatId === -2 && !effectiveChat?.bookmark_context && !effectiveChat?.document_context) {
         setMessages([]);
-        loadedChatIdRef.current = chatId;
+        markLoadedChat(chatId, effectiveChat);
         setMessagesLoading(false);
         return;
       }
@@ -4581,13 +4778,15 @@ export default function ChatsScreen() {
       
       // Determine if this is an AI chat based on type or store presence
       // CRITICAL: Use effectiveChat (chat from list OR selectedChatRef) so user/workspace chats loaded via context still load messages
-      const isAIChat = !preferSecureChat && chatExistsInStore || 
+      const isAIChat = isSecureUserChat(effectiveChat)
+        ? false
+        : (!preferSecureChat && chatExistsInStore && !chats.some((c) => Number(c.id) === Number(chatIdForApi) && isSecureUserChat(c))) ||
                        (effectiveChat && (effectiveChat.type === 'ai_assistant' || effectiveChat.type === 'document_focused' || effectiveChat.type === 'bookmark_focused')) ||
-                       (!effectiveChat); // If no chat found, assume AI chat (safer default)
+                       (!effectiveChat && chats.filter((c) => Number(c.id) === Number(chatIdForApi)).length === 0);
       
       // Only use user-chat endpoint for actual user/workspace chats that are NOT AI chats
       // Use effectiveChat so when opening existing workspace/user chat (including via context), messages load
-      if (!isAIChat && effectiveChat && (effectiveChat.type === 'user_direct' || effectiveChat.type === 'workspace')) {
+      if (!isAIChat && isSecureUserChat(effectiveChat)) {
           // Load user chat messages using web endpoint (same as web chat.tsx)
           try {
             const loadStartedAt = Date.now();
@@ -4597,14 +4796,14 @@ export default function ChatsScreen() {
               // Use auth user id first (available immediately); fallback to profile so sent messages are always on the right on first open
               const userId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
               const chatMeta = (response as any).chat || (response as any).data?.chat;
-              if (chatMeta && Number(selectedChatRef.current?.id) === Number(chatIdForApi)) {
+              if (chatMeta && selectedChatRef.current && isSecureUserChat(selectedChatRef.current) && Number(selectedChatRef.current.id) === Number(chatIdForApi)) {
                 const mapped = mapUserChatListRow({
                   ...(selectedChatRef.current || {}),
                   ...chatMeta,
                   id: chatIdForApi,
                   display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
                 });
-                setSelectedChat((prev) => (prev && Number(prev.id) === Number(chatIdForApi) ? { ...prev, ...mapped } : prev));
+                setSelectedChat((prev) => (prev && isSecureUserChat(prev) && Number(prev.id) === Number(chatIdForApi) ? { ...prev, ...mapped } : prev));
                 selectedChatRef.current = selectedChatRef.current
                   ? { ...selectedChatRef.current, ...mapped }
                   : mapped;
@@ -4622,7 +4821,7 @@ export default function ChatsScreen() {
               );
               const keepsShownRows = messages.length > 0 && (
                 Date.now() - lastMessageSentTimeRef.current < 3000 ||
-                !(forceReload || (loadedChatIdRef.current !== null && loadedChatIdRef.current !== chatIdForApi))
+                !(forceReload || (loadedChatIdRef.current !== null && !isLoadedChat(Number(chatIdForApi), effectiveChat)))
               );
               const deduplicatedMessages = secureActionsRef.current
                 ? secureActionsRef.current.ingestHistory(
@@ -4640,11 +4839,11 @@ export default function ChatsScreen() {
               const messagesAreEmpty = messages.length === 0;
               
               // CRITICAL: When switching chats or force reloading, REPLACE messages (don't merge)
-              const isSwitchingChats = loadedChatIdRef.current !== null && loadedChatIdRef.current !== chatIdForApi;
+              const isSwitchingChats = loadedChatIdRef.current !== null && !isLoadedChat(Number(chatIdForApi), effectiveChat);
               const shouldReplace = forceReload || isSwitchingChats || messagesAreEmpty;
               
               if ((isCurrentlyStreaming || recentlyCompleted) && !messagesAreEmpty && !shouldReplace) {
-                loadedChatIdRef.current = chatIdForApi;
+                markLoadedChat(Number(chatIdForApi), effectiveChat);
                 const loadedThroughId = latestSecureChatMessageId(deduplicatedMessages);
                 if (loadedThroughId) {
                   void ackSecureChatDelivered(chatIdForApi, loadedThroughId);
@@ -4652,7 +4851,7 @@ export default function ChatsScreen() {
                 if (isViewingOpenSecureChat(chatIdForApi)) {
                   void ackOpenSecureChat(chatIdForApi, deduplicatedMessages);
                   setChats(prev => prev.map(chat =>
-                    chat.id === chatIdForApi && (chat.type === 'user_direct' || chat.type === 'workspace')
+                    chat.id === chatIdForApi && isSecureUserChat(chat)
                       ? { ...chat, unread_count: 0 }
                       : chat
                   ));
@@ -4686,7 +4885,8 @@ export default function ChatsScreen() {
                 }
                 if (Number(chatIdForApi) > 0) {
                   const cache = messageCacheRef.current;
-                  if (cache.size >= 40 && !cache.has(Number(chatIdForApi))) {
+                  const cacheKey = threadCacheIdentity(Number(chatIdForApi), effectiveChat).key;
+                  if (cache.size >= 40 && !cache.has(cacheKey)) {
                     const oldest = cache.keys().next().value;
                     if (oldest != null) cache.delete(oldest);
                   }
@@ -4694,7 +4894,7 @@ export default function ChatsScreen() {
                     hasMore: !!(response as any).pagination?.has_more,
                     capabilities: (response as any).capabilities,
                     pagination: (response as any).pagination,
-                  });
+                  }, effectiveChat);
                 }
               } else {
                 // Same chat, merge messages (for updates while viewing the same chat)
@@ -4732,15 +4932,16 @@ export default function ChatsScreen() {
               if (!shouldReplace && Number(chatIdForApi) > 0) {
                 persistThreadCache(
                   Number(chatIdForApi),
-                  messageCacheRef.current.get(Number(chatIdForApi))?.messages || deduplicatedMessages,
+                  messageCacheRef.current.get(threadCacheIdentity(Number(chatIdForApi), effectiveChat).key)?.messages || deduplicatedMessages,
                   {
                     hasMore: !!(response as any).pagination?.has_more,
                     capabilities: (response as any).capabilities,
                     pagination: (response as any).pagination,
                   },
+                  effectiveChat,
                 );
               }
-              loadedChatIdRef.current = chatIdForApi; // Track that we've loaded this chat
+              markLoadedChat(Number(chatIdForApi), effectiveChat); // Track that we've loaded this chat
               const throughLoadedId = latestSecureChatMessageId(deduplicatedMessages);
               if (throughLoadedId) {
                 void ackSecureChatDelivered(chatIdForApi, throughLoadedId);
@@ -4748,14 +4949,14 @@ export default function ChatsScreen() {
               if (isViewingOpenSecureChat(chatIdForApi)) {
                 void ackOpenSecureChat(chatIdForApi, deduplicatedMessages);
                 setChats(prev => prev.map(chat =>
-                  chat.id === chatIdForApi && (chat.type === 'user_direct' || chat.type === 'workspace')
+                  chat.id === chatIdForApi && isSecureUserChat(chat)
                     ? { ...chat, unread_count: 0 }
                     : chat
                 ));
               }
             } else {
               setMessages([]);
-              loadedChatIdRef.current = chatIdForApi; // Track even empty chats to prevent reloads
+              markLoadedChat(Number(chatIdForApi), effectiveChat); // Track even empty chats to prevent reloads
             }
           } catch (error: any) {
             console.error(`❌ Failed to load messages for chat ${chatId}:`, error.message || error);
@@ -4817,11 +5018,11 @@ export default function ChatsScreen() {
                   const messagesAreEmpty = messages.length === 0;
                   
                   // CRITICAL: When switching chats or force reloading, REPLACE messages (don't merge)
-                  const isSwitchingChats = loadedChatIdRef.current !== null && loadedChatIdRef.current !== chatIdForApi;
+                  const isSwitchingChats = loadedChatIdRef.current !== null && !isLoadedChat(Number(chatIdForApi), effectiveChat);
                   const shouldReplace = forceReload || isSwitchingChats || messagesAreEmpty;
                   
                   if ((isCurrentlyStreaming || recentlyCompleted) && !messagesAreEmpty && !shouldReplace) {
-                    loadedChatIdRef.current = chatIdForApi;
+                    markLoadedChat(Number(chatIdForApi), effectiveChat);
                     return;
                   }
                   
@@ -4859,24 +5060,29 @@ export default function ChatsScreen() {
                       return mergedMessages;
                     });
                   }
-                  loadedChatIdRef.current = chatIdForApi; // Track that we've loaded this chat
+                  markLoadedChat(Number(chatIdForApi), effectiveChat); // Track that we've loaded this chat
                 } else {
                   setMessages([]);
-                  loadedChatIdRef.current = chatIdForApi; // Track even empty chats to prevent reloads
+                  markLoadedChat(Number(chatIdForApi), effectiveChat); // Track even empty chats to prevent reloads
                 }
               } catch (storeError) {
                 console.error(`❌ Failed to load from chat store for chat ${chatId}:`, storeError);
                 setMessages([]);
-                loadedChatIdRef.current = chatIdForApi; // Track even on error to prevent infinite retries
+                markLoadedChat(Number(chatIdForApi), effectiveChat); // Track even on error to prevent infinite retries
                 // Refresh the chat list to remove stale chat IDs
                 loadChats();
               }
             } else {
               setMessages([]);
-              loadedChatIdRef.current = chatIdForApi; // Track even empty chats to prevent reloads
+              markLoadedChat(Number(chatIdForApi), effectiveChat); // Track even empty chats to prevent reloads
             }
           }
           return;
+      }
+
+      if (!isAIChat) {
+        setMessagesLoading(false);
+        return;
       }
       
       // If chat is an AI chat, or not found in local list, or exists in chat store, use chat store
@@ -4900,7 +5106,7 @@ export default function ChatsScreen() {
       // This prevents showing messages from a different chat (use resolved id)
       const historyId = storeHistory ? (typeof storeHistory.id === 'string' ? parseInt(String(storeHistory.id), 10) : Number(storeHistory.id)) : null;
       const targetId = typeof chatIdForApi === 'string' ? parseInt(String(chatIdForApi), 10) : Number(chatIdForApi);
-      const historyMatches = historyId !== null && !isNaN(historyId) && !isNaN(targetId) && historyId === targetId;
+      const historyMatches = historyId !== null && !isNaN(historyId) && !isNaN(targetId) && historyId === targetId && isAIChat;
       
       if (storeHistory && storeHistory.messages.length > 0 && historyMatches) {
         // Convert chat store messages to the expected format; merge references into assistant messages
@@ -4966,7 +5172,7 @@ export default function ChatsScreen() {
         if ((isCurrentlyStreaming || recentlyCompleted) && !messagesAreEmpty) {
           console.log(`⏸️ [loadMessages] Streaming active or recently completed - skipping message update to preserve streamed content`);
           // Don't update messages while streaming or right after - streaming interval will handle updates
-          loadedChatIdRef.current = chatIdForApi; // Still track that we've loaded this chat
+          markLoadedChat(Number(chatIdForApi), effectiveChat); // Still track that we've loaded this chat
           return;
         }
         
@@ -4977,7 +5183,7 @@ export default function ChatsScreen() {
         
         // CRITICAL: When switching chats or force reloading, REPLACE messages (don't merge)
         // This prevents messages from one chat appearing in another
-        const isSwitchingChats = loadedChatIdRef.current !== null && loadedChatIdRef.current !== chatIdForApi;
+        const isSwitchingChats = loadedChatIdRef.current !== null && !isLoadedChat(Number(chatIdForApi), effectiveChat);
         const shouldReplace = forceReload || isSwitchingChats || messages.length === 0;
         
         if (shouldReplace) {
@@ -4987,11 +5193,12 @@ export default function ChatsScreen() {
           // Cache the freshly loaded messages for instant display next time this chat is opened
           if (chatIdForApi > 0) {
             const cache = messageCacheRef.current;
-            if (cache.size >= 40 && !cache.has(chatIdForApi)) {
+            const cacheKey = threadCacheIdentity(Number(chatIdForApi), effectiveChat).key;
+            if (cache.size >= 40 && !cache.has(cacheKey)) {
               const oldest = cache.keys().next().value;
               if (oldest != null) cache.delete(oldest);
             }
-            persistThreadCache(chatIdForApi, deduplicatedMessages);
+            persistThreadCache(chatIdForApi, deduplicatedMessages, undefined, effectiveChat);
           }
         } else {
           // Same chat, merge messages (for updates while viewing the same chat)
@@ -5041,7 +5248,7 @@ export default function ChatsScreen() {
             return mergedMessages;
           });
         }
-        loadedChatIdRef.current = chatIdForApi; // Track that we've loaded this chat
+        markLoadedChat(Number(chatIdForApi), effectiveChat); // Track that we've loaded this chat
         // Ensure retry/more-sources have a base chat_history_id even when no message has been sent.
         if (!lastStreamFiltersRef.current?.chat_history_id && chatIdForApi > 0) {
           lastStreamFiltersRef.current = { ...(lastStreamFiltersRef.current || {}), chat_history_id: chatIdForApi };
@@ -5053,7 +5260,7 @@ export default function ChatsScreen() {
         }
         // For empty chats, don't show any welcome message - just show empty chat
         setMessages([]);
-        loadedChatIdRef.current = chatIdForApi; // Track even empty chats to prevent reloads
+        markLoadedChat(Number(chatIdForApi), effectiveChat); // Track even empty chats to prevent reloads
       }
     } catch (error: any) {
       console.error('Failed to load messages:', error);
@@ -5065,11 +5272,11 @@ export default function ChatsScreen() {
         if (messages.length > 0) {
           // User has messages loaded — preserve the conversation and swallow the error silently
           console.warn(`⚠️ Chat ${chatId} 404 during background refresh — keeping existing messages`);
-          loadedChatIdRef.current = chatIdForApi;
+          markLoadedChat(Number(chatIdForApi), openingChat);
         } else {
           // No messages loaded yet — this chat truly doesn't exist; go back to the list
           console.warn(`⚠️ Chat ${chatId} not found — deselecting and refreshing list`);
-          loadedChatIdRef.current = chatIdForApi;
+          markLoadedChat(Number(chatIdForApi), openingChat);
           setSelectedChat(null);
           selectedChatRef.current = null;
           loadChats();
@@ -5077,7 +5284,7 @@ export default function ChatsScreen() {
       } else {
         // Show error message for other errors - but preserve existing messages if any
         // Only replace if we don't have messages for this chat
-        if (loadedChatIdRef.current !== chatIdForApi || messages.length === 0) {
+        if (!isLoadedChat(Number(chatIdForApi), openingChat) || messages.length === 0) {
           const errorMessage: ChatMessage = {
             id: generateUniqueMessageId(),
             content: 'Failed to load messages. Please try again.',
@@ -5086,7 +5293,7 @@ export default function ChatsScreen() {
             created_at: new Date().toISOString(),
           };
           setMessages([errorMessage]);
-          loadedChatIdRef.current = chatIdForApi; // Track even on error
+          markLoadedChat(Number(chatIdForApi), openingChat); // Track even on error
         }
       }
     } finally {
@@ -5933,7 +6140,7 @@ export default function ChatsScreen() {
             }
             if (returnedChatId !== currentChatId) {
               console.log('🔄 Backend returned new chat_history_id:', returnedChatId, 'updating selectedChat from', currentChatId);
-              loadedChatIdRef.current = returnedChatId;
+              markLoadedChat(returnedChatId, selectedChatRef.current);
               console.log('✅ Updated loadedChatIdRef to prevent message reload:', returnedChatId);
               setSelectedChat(prev => {
                 if (prev) {
@@ -5946,18 +6153,18 @@ export default function ChatsScreen() {
                     hasWorkspace: !!updatedChat.workspace
                   });
                   setChats(prevChats => {
-                    const chatsWithoutOld = prevChats.filter(chat => chat.id !== currentChatId);
+                    const chatsWithoutOld = prevChats.filter(chat => !(chat.id === currentChatId && !isSecureUserChat(chat)));
                     const updatedWithActivity: Chat = {
                       ...updatedChat,
                       updated_at: new Date().toISOString(),
                       last_message:
                         updatedChat.last_message ||
                         (contentBufferRef.current || '').substring(0, 50) ||
-                        prevChats.find((c) => c.id === currentChatId)?.last_message ||
+                        prevChats.find((c) => c.id === currentChatId && !isSecureUserChat(c))?.last_message ||
                         '',
                     };
                     delete (updatedWithActivity as any).last_message_at;
-                    const merged = [...chatsWithoutOld.filter((c) => c.id !== returnedChatId), updatedWithActivity];
+                    const merged = [...chatsWithoutOld.filter((c) => !(c.id === returnedChatId && !isSecureUserChat(c))), updatedWithActivity];
                     const sorted = sortChatsByLastMessage(merged);
                     console.log('🔄 [ID UPDATE] Updated chats list with new ID:', {
                       removedId: currentChatId, addedId: returnedChatId,
@@ -6273,6 +6480,63 @@ export default function ChatsScreen() {
     (!!newMessage.trim() || attachedFiles.length > 0) &&
     !(attachedFiles.length > 0 && attachmentsBlockingSend);
 
+  /** Open the Secure Messaging chat for an @user or @workspace mention from ChatGD. */
+  const openSecureChatFromMention = async (mention: { type: string; id: number | string; name?: string; data?: any }): Promise<Chat | null> => {
+    const mentionId = Number(mention.id);
+    if (!Number.isFinite(mentionId) || mentionId <= 0) {
+      Alert.alert('Error', 'Could not start that conversation.');
+      return null;
+    }
+    if (mention.type === 'user') {
+      const myId = currentUserIdRef.current;
+      if (myId != null && String(mentionId) === String(myId)) {
+        Alert.alert('Error', 'You cannot start a chat with yourself');
+        return null;
+      }
+    }
+    try {
+      const response = await api.startUserChat(
+        mention.type === 'workspace'
+          ? { type: 'workspace', workspace_id: mentionId }
+          : { type: 'direct', user_id: mentionId },
+      );
+      if (!response.success || !(response as any).chat) {
+        Alert.alert('Error', 'Failed to start secure message');
+        return null;
+      }
+      const raw = (response as any).chat;
+      const mapped = mapUserChatListRow({
+        ...raw,
+        display_name:
+          raw.display_name ||
+          mention.name ||
+          mention.data?.name ||
+          mention.data?.username ||
+          (mention.type === 'workspace' ? 'Workspace Chat' : 'Secure message'),
+      });
+      const nextChat: Chat = {
+        ...mapped,
+        workspace:
+          mention.type === 'workspace'
+            ? ({ id: mentionId, name: mention.name || mapped.title, slug: '' } as Workspace)
+            : mapped.workspace,
+      };
+      setChats((prev) => {
+        const without = prev.filter((chat) => chatListKey(chat) !== chatListKey(nextChat));
+        return sortChatsByLastMessage([nextChat, ...without]);
+      });
+      setSelectedChat(nextChat);
+      selectedChatRef.current = nextChat;
+      markLoadedChat(null);
+      invalidateUserMessagesListCache(authUserId);
+      invalidateChatsTabListCache(authUserId);
+      return nextChat;
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'Failed to start secure message');
+      return null;
+    }
+  };
+
   /** Send a direct or workspace message. The request settles here, so nothing waits on AI stream events. */
   const sendSecureMessage = async (chat: Chat, messageText: string) => {
     const chatId = Number(chat.id);
@@ -6290,7 +6554,7 @@ export default function ChatsScreen() {
 
     const isStillOpen = () => {
       const open = selectedChatRef.current;
-      return !!open && isSecureChatType(open.type) && Number(open.id) === chatId;
+      return !!open && isSecureUserChat(open) && Number(open.id) === chatId;
     };
     const rawUserId = currentUserIdRef.current ?? userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
     const userId = rawUserId != null && Number.isFinite(Number(rawUserId)) ? Number(rawUserId) : undefined;
@@ -6360,7 +6624,7 @@ export default function ChatsScreen() {
         setMessages((prev) => {
           const echoed = prev.find((m) => Number(m.id) === Number(sent.id));
           const next = upsertSentSecureMessage(prev, echoed ? mergeSecureMessage(echoed, sent) : sent);
-          persistThreadCache(chatId, next);
+          persistThreadCache(chatId, next, undefined, chat);
           return next;
         });
         AccessibilityInfo.announceForAccessibility('Message sent');
@@ -6372,7 +6636,9 @@ export default function ChatsScreen() {
         updated_at: sent.created_at,
         last_message_sender_id: sent.sender_id ?? undefined,
         last_message_receipt_status: sent.receipt_status,
-      }));
+      }, chat));
+      invalidateUserMessagesListCache(authUserId);
+      invalidateChatsTabListCache(authUserId);
       clearNetworkFailures();
     } catch (error: any) {
       const replyError = secureActionsRef.current?.restoreReply(chatId, replyTo, error);
@@ -6433,7 +6699,7 @@ export default function ChatsScreen() {
   const sendMessage = async (overrideText?: string) => {
     
     const messageText = (overrideText ?? newMessage).trim();
-    const hasSecureAttachments = isSecureChatType(selectedChat?.type) && attachedFiles.length > 0;
+    const hasSecureAttachments = isSecureUserChat(selectedChat) && attachedFiles.length > 0;
     if (!selectedChat || (!messageText && !hasSecureAttachments)) {
       if (__DEV__) console.log('⚠️ [CHATS-WEB] Cannot send - missing chat or empty message:', {
         hasSelectedChat: !!selectedChat,
@@ -6479,8 +6745,16 @@ export default function ChatsScreen() {
     const canProceed = await confirmSend();
     if (!canProceed) return;
 
-    if (isSecureChatType(selectedChat.type)) {
+    if (isSecureUserChat(selectedChat)) {
       await sendSecureMessage(selectedChat, messageText);
+      return;
+    }
+
+    if (selectedMention?.type === 'user' || selectedMention?.type === 'workspace') {
+      const mentionChat = await openSecureChatFromMention(selectedMention);
+      if (!mentionChat) return;
+      await loadMessages(mentionChat.id, true);
+      await sendSecureMessage(mentionChat, messageText);
       return;
     }
     
@@ -6577,7 +6851,7 @@ export default function ChatsScreen() {
         }
         
         // Check if context was explicitly removed for this chat
-        const ctxRemoved = selectedChat.id != null && selectedChat.id !== -1 && contextRemovedChatIdsRef.current.has(Number(selectedChat.id));
+        const ctxRemoved = selectedChat.id != null && selectedChat.id !== -1 && contextRemovedChatIdsRef.current.has(chatListKey(selectedChat));
         // Use ref as fallback so we have latest chat (avoids stale closure when navigating from bookmark)
         const effectiveChat = selectedChatRef.current || selectedChat;
         
@@ -6812,7 +7086,7 @@ export default function ChatsScreen() {
           
           setChats(prev => {
             // Check if chat exists in list
-            const existingChat = prev.find(chat => chat.id === chatIdToUpdate);
+            const existingChat = prev.find(chat => chat.id === chatIdToUpdate && !isSecureUserChat(chat));
             if (existingChat) {
               // Update existing chat - CRITICAL: Preserve bookmark_context, document_context, workspace, and type
               // This ensures bookmark chats stay purple and document chats stay green after sending messages
@@ -6823,7 +7097,7 @@ export default function ChatsScreen() {
                 document_context: existingChat.document_context,
                 workspace: existingChat.workspace,
                 type: existingChat.type,
-              });
+              }, existingChat);
             } else {
               // Chat doesn't exist in list yet (might be a new chat)
               // CRITICAL: Don't reload chat list - it clears messages!
@@ -6956,7 +7230,7 @@ export default function ChatsScreen() {
     // Check if user explicitly removed context for this chat
     // CRITICAL: Don't check for temporary chats (id -2) - they're newly created and context should always be restored
     const isTemporaryChat = chat.id === -2;
-    const explicitlyRemoved = !isTemporaryChat && chat.id != null && chat.id !== -1 && contextRemovedChatIdsRef.current.has(Number(chat.id));
+    const explicitlyRemoved = !isTemporaryChat && chat.id != null && chat.id !== -1 && contextRemovedChatIdsRef.current.has(chatListKey(chat));
     if (explicitlyRemoved) {
       console.log('🚫 Context explicitly removed by user for chat:', chat.id);
       setSelectedMention(null);
@@ -7014,7 +7288,7 @@ export default function ChatsScreen() {
     // Verify currentHistory matches this chat
     const historyId = currentHistory ? (typeof currentHistory.id === 'string' ? parseInt(String(currentHistory.id), 10) : Number(currentHistory.id)) : null;
     const chatId = typeof chat.id === 'string' ? parseInt(String(chat.id), 10) : Number(chat.id);
-    const historyMatches = historyId !== null && !isNaN(historyId) && !isNaN(chatId) && historyId === chatId;
+    const historyMatches = historyId !== null && !isNaN(historyId) && !isNaN(chatId) && historyId === chatId && !isSecureUserChat(chat);
     
     if (persistentContext && historyMatches) {
         // Restore context from persistent_context (backend stored context)
@@ -7126,7 +7400,7 @@ export default function ChatsScreen() {
         // Also update the chat in the chats list and persist IMMEDIATELY
         setChats(prev => {
           const updated = prev.map(chat => 
-            chat.id === selectedChat.id ? updatedChat : chat
+            chatListKey(chat) === chatListKey(selectedChat) ? updatedChat : chat
           );
           
           // CRITICAL: Save immediately to AsyncStorage
@@ -7167,7 +7441,7 @@ export default function ChatsScreen() {
         // Also update the chat in the chats list and persist
         setChats(prev => {
           const updated = prev.map(chat => 
-            chat.id === selectedChat.id ? updatedChat : chat
+            chatListKey(chat) === chatListKey(selectedChat) ? updatedChat : chat
           );
           savePersistedChatContexts(authUserId,updated);
           return updated;
@@ -7187,7 +7461,7 @@ export default function ChatsScreen() {
     // being unexpectedly killed mid-stream.
     const previousChatId = selectedChat?.id;
     const newChatId = chat.id;
-    if (previousChatId !== newChatId) {
+    if (!selectedChat || chatListKey(selectedChat) !== chatListKey(chat)) {
       // Abort any ongoing requests when switching chats
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -7218,7 +7492,7 @@ export default function ChatsScreen() {
       // Clear messages immediately to prevent cross-chat contamination
       console.log(`🔄 Switching from chat ${previousChatId} to ${newChatId} - clearing messages and context`);
       setMessages([]);
-      loadedChatIdRef.current = null;
+      markLoadedChat(null);
       setSelectedMention(null);
       setAttachedFiles([]);
       setShowAttachMenu(false);
@@ -7262,7 +7536,7 @@ export default function ChatsScreen() {
     
     // CRITICAL: Ensure chat's document_context, bookmark_context, and type are preserved from chats list
     // This ensures document_focused chats maintain their green icon and context
-    const chatWithContext = chats.find(c => c.id === chat.id);
+    const chatWithContext = chats.find(c => chatListKey(c) === chatListKey(chat));
     
     // CRITICAL: Always check if chat has context and preserve it, even if type is wrong
     let chatToSelect: Chat;
@@ -7276,9 +7550,9 @@ export default function ChatsScreen() {
         // ALWAYS set type based on context, not what backend says
         type: chatWithContext.bookmark_context ? 'bookmark_focused' :
               chatWithContext.document_context ? 'document_focused' :
-              chatWithContext.workspace ? 'workspace' :
-              chatWithContext.type === 'bookmark_focused' || chatWithContext.type === 'document_focused' || chatWithContext.type === 'workspace' ? chatWithContext.type :
-              chat.type === 'bookmark_focused' || chat.type === 'document_focused' || chat.type === 'workspace' ? chat.type :
+              (isSecureUserChat(chatWithContext) || isSecureUserChat(chat)) && chatWithContext.workspace ? 'workspace' :
+              chatWithContext.type === 'bookmark_focused' || chatWithContext.type === 'document_focused' || (isSecureUserChat(chatWithContext) && chatWithContext.type === 'workspace') ? chatWithContext.type :
+              chat.type === 'bookmark_focused' || chat.type === 'document_focused' || (isSecureUserChat(chat) && chat.type === 'workspace') ? chat.type :
               'ai_assistant' // Fallback only if no context
       };
       console.log(`🔍 Selecting chat ${chat.id} with context:`, {
@@ -7293,7 +7567,7 @@ export default function ChatsScreen() {
         ...chat,
         type: chat.bookmark_context ? 'bookmark_focused' :
               chat.document_context ? 'document_focused' :
-              chat.workspace ? 'workspace' :
+              isSecureUserChat(chat) && chat.workspace ? 'workspace' :
               chat.type
       };
       console.log(`🔍 Selecting chat ${chat.id} with context from chat object:`, {
@@ -7312,8 +7586,7 @@ export default function ChatsScreen() {
       const bookmarkId = chatToSelect.bookmark_context.id;
       let realChat = chats.find(c =>
         c.id > 0 &&
-        c.type !== 'user_direct' &&
-        c.type !== 'workspace' &&
+        !isSecureUserChat(c) &&
         (c.bookmark_context?.id === bookmarkId || (c as any).bookmark_context?.id === bookmarkId)
       );
       if (realChat) {
@@ -7326,7 +7599,7 @@ export default function ChatsScreen() {
       }
     }
     
-    if (chatToSelect.type === 'user_direct' && chatToSelect.id > 0) {
+    if (isSecureUserChat(chatToSelect) && chatToSelect.type === 'user_direct' && chatToSelect.id > 0) {
       await hydrateLinkedClientsCache(authUserId, 'user_chat', chatToSelect.id);
     }
     setSelectedChat(chatToSelect);
@@ -7334,17 +7607,17 @@ export default function ChatsScreen() {
     selectedChatRef.current = chatToSelect;
     initialPinRef.current = true;
     setMessagesListVisible(false);
-    const cachedOpen = chatToSelect.id > 0 ? messageCacheRef.current.get(chatToSelect.id) : null;
+    const cachedOpen = chatToSelect.id > 0 ? messageCacheRef.current.get(chatListKey(chatToSelect)) : null;
     if (cachedOpen && Date.now() - cachedOpen.timestamp < MESSAGE_CACHE_MS) {
       setMessages(restoreCachedThread(chatToSelect.id, cachedOpen));
       setMessagesLoading(false);
     } else if (chatToSelect.id > 0) {
-      void restoreThreadForOpen(chatToSelect.id);
+      void restoreThreadForOpen(chatToSelect.id, chatToSelect);
     }
-    if (chatToSelect.type === 'user_direct') {
+    if (isSecureUserChat(chatToSelect) && chatToSelect.type === 'user_direct') {
       void hydrateLinkedClientsCache(authUserId, 'user_chat', chatToSelect.id);
     }
-    if (chatToSelect.type === 'user_direct' || chatToSelect.type === 'workspace') {
+    if (isSecureUserChat(chatToSelect)) {
       const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
       if (sheetOpen) {
         setOpenSecureChatId(chatToSelect.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
@@ -7381,7 +7654,7 @@ export default function ChatsScreen() {
   chatsRef.current = chats;
 
   const isSameSecureChat = (chat: Chat, chatId: number) =>
-    Number(chat.id) === chatId && isSecureChatType(chat.type) && chat.source !== 'llm';
+    Number(chat.id) === chatId && isSecureUserChat(chat);
 
   const forwardedChatRow = (target: ForwardedChat): Chat => {
     const latest = target.messages[target.messages.length - 1];
@@ -7390,7 +7663,7 @@ export default function ChatsScreen() {
     const existing =
       chatsRef.current.find((c) => isSameSecureChat(c, target.chatId)) ||
       cachedList?.mergedChats?.find((c) => isSameSecureChat(c, target.chatId)) ||
-      cachedList?.userChats?.find((c) => Number(c.id) === target.chatId);
+      cachedList?.userChats?.find((c) => Number(c.id) === target.chatId && (c.source === 'user' || isSecureUserChat(c) || !c.source));
     if (existing) return { ...existing, ...patch };
     const now = new Date().toISOString();
     const isWorkspace = target.chatType === 'workspace';
@@ -7441,15 +7714,20 @@ export default function ChatsScreen() {
             ? { ...entry, message: removeDeletedMessage([entry.message], messageId)[0] }
             : entry,
         );
-      // The cache is keyed by bare id, which AI chats can share.
-      const cached = messageCacheRef.current.get(chatId);
+      const openChat = selectedChatRef.current;
+      const secureOpen = openChat && isSecureUserChat(openChat) && Number(openChat.id) === Number(chatId)
+        ? openChat
+        : null;
+      const cacheChat = secureOpen || ({ id: chatId, type: 'user_direct', source: 'user' } as Chat);
+      const cacheKey = chatListKey(cacheChat);
+      const cached = messageCacheRef.current.get(cacheKey);
       if (cached) {
         const nextMessages = removeDeletedMessage(cached.messages, messageId);
         persistThreadCache(chatId, nextMessages, {
           hasMore: cached.hasMore,
           capabilities: cached.capabilities,
           pagination: cached.pagination,
-        });
+        }, cacheChat);
       }
       setReceiptSheet((open) => (open && open.chatId === chatId && open.messageId === messageId ? null : open));
     },
@@ -7461,8 +7739,8 @@ export default function ChatsScreen() {
       const rows = targets.map(forwardedChatRow);
       invalidateChatsTabListCache(authUserId);
       rows.forEach((row) => {
-        messageCacheRef.current.delete(row.id);
-        removeChatsTabMessagesCache(authUserId, Number(row.id));
+        messageCacheRef.current.delete(chatListKey(row));
+        removeChatsTabMessagesCache(authUserId, Number(row.id), 'user');
       });
       setChats((prev) => {
         const next = prev.map((chat) => {
@@ -7489,14 +7767,14 @@ export default function ChatsScreen() {
           return null;
         }
       })).then((freshRows) => {
-        const fresh = new Map(freshRows.filter((row): row is Chat => !!row).map((row) => [Number(row.id), row]));
+        const fresh = new Map(freshRows.filter((row): row is Chat => !!row).map((row) => [chatListKey(row), row]));
         if (!fresh.size) return;
         setChats((prev) => prev.map((chat) => {
-          const row = fresh.get(Number(chat.id));
+          const row = fresh.get(chatListKey(chat));
           return row && isSameSecureChat(chat, Number(row.id)) ? { ...chat, ...row } : chat;
         }));
         setSelectedChat((cur) => {
-          const row = cur ? fresh.get(Number(cur.id)) : undefined;
+          const row = cur && isSecureUserChat(cur) ? fresh.get(chatListKey(cur)) : undefined;
           return cur && row ? { ...cur, ...row } : cur;
         });
       });
@@ -7506,7 +7784,7 @@ export default function ChatsScreen() {
       forwardedOpenChatIdRef.current = target.chatId;
       setIsGoingBack(false);
       setMessages([]);
-      loadedChatIdRef.current = null;
+      markLoadedChat(null);
       lastMessageSentTimeRef.current = 0;
       setSelectedMention(null);
       setShowMentionModal(false);
@@ -7519,14 +7797,14 @@ export default function ChatsScreen() {
       currentChatIdRef.current = target.chatId;
       initialPinRef.current = true;
       setMessagesListVisible(false);
-      const cachedOpen = chat.id > 0 ? messageCacheRef.current.get(chat.id) : null;
+      const cachedOpen = chat.id > 0 ? messageCacheRef.current.get(chatListKey(chat)) : null;
       if (cachedOpen && Date.now() - cachedOpen.timestamp < MESSAGE_CACHE_MS) {
         setMessages(restoreCachedThread(chat.id, cachedOpen));
         setMessagesLoading(false);
       } else if (chat.id > 0) {
-        void restoreThreadForOpen(chat.id);
+        void restoreThreadForOpen(chat.id, chat);
       }
-      if (chat.type === 'user_direct') {
+      if (isSecureUserChat(chat) && chat.type === 'user_direct') {
         void hydrateLinkedClientsCache(authUserId, 'user_chat', chat.id);
       }
       const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
@@ -7536,14 +7814,14 @@ export default function ChatsScreen() {
       if (!chat.participants?.length) {
         void api.getChatMessages(chat.id, { quiet: true }).then((response: any) => {
           const chatMeta = response?.chat || response?.data?.chat;
-          if (!chatMeta || Number(selectedChatRef.current?.id) !== Number(chat.id)) return;
+          if (!chatMeta || !selectedChatRef.current || !isSecureUserChat(selectedChatRef.current) || chatListKey(selectedChatRef.current) !== chatListKey(chat)) return;
           const mapped = mapUserChatListRow({
             ...(selectedChatRef.current || {}),
             ...chatMeta,
             id: chat.id,
             display_name: chatMeta.display_name || selectedChatRef.current?.title || chatMeta.title,
           });
-          setSelectedChat((prev) => (prev && Number(prev.id) === Number(chat.id) ? { ...prev, ...mapped } : prev));
+          setSelectedChat((prev) => (prev && isSecureUserChat(prev) && chatListKey(prev) === chatListKey(chat) ? { ...prev, ...mapped } : prev));
           selectedChatRef.current = selectedChatRef.current
             ? { ...selectedChatRef.current, ...mapped }
             : mapped;
@@ -7626,7 +7904,7 @@ export default function ChatsScreen() {
       // CRITICAL: Use functional update to ensure we have the latest state
       // Also save to AsyncStorage immediately to prevent race conditions with useFocusEffect
       setChats(prev => {
-        const existingChat = prev.find(chat => chat.id === selectedChat.id);
+        const existingChat = prev.find(chat => chatListKey(chat) === chatListKey(selectedChat));
         
         console.log('🔙 [GOBACK] Found existing chat in list:', {
           chatId: selectedChat.id,
@@ -7640,7 +7918,7 @@ export default function ChatsScreen() {
         if (existingChat) {
           // Update existing chat - CRITICAL: Always preserve bookmark/document context from selectedChat
           updatedChats = prev.map(chat => {
-            if (chat.id === selectedChat.id) {
+            if (chatListKey(chat) === chatListKey(selectedChat)) {
               // ALWAYS use selectedChat's context and type - it's the most up-to-date
               const updatedChat = {
                 ...chat,
@@ -7651,8 +7929,8 @@ export default function ChatsScreen() {
                 // ALWAYS use selectedChat's type if it's a context chat, otherwise preserve existing
                 type: selectedChat.bookmark_context ? 'bookmark_focused' :
                       selectedChat.document_context ? 'document_focused' :
-                      selectedChat.workspace ? 'workspace' :
-                      selectedChat.type === 'bookmark_focused' || selectedChat.type === 'document_focused' || selectedChat.type === 'workspace' ? selectedChat.type :
+                      isSecureUserChat(selectedChat) && selectedChat.workspace ? 'workspace' :
+                      selectedChat.type === 'bookmark_focused' || selectedChat.type === 'document_focused' || (isSecureUserChat(selectedChat) && selectedChat.type === 'workspace') ? selectedChat.type :
                       chat.type,
                 // Preserve title from selectedChat if it's more descriptive
                 title: selectedChat.title || chat.title
@@ -7693,8 +7971,8 @@ export default function ChatsScreen() {
         // This prevents race conditions where useFocusEffect calls loadChats() before save completes
         console.log(`💾 Saving ${updatedChats.length} chats to AsyncStorage, including chat ${selectedChat.id} with bookmark context:`, {
           chatId: selectedChat.id,
-          type: updatedChats.find(c => c.id === selectedChat.id)?.type,
-          hasBookmark: !!updatedChats.find(c => c.id === selectedChat.id)?.bookmark_context
+          type: updatedChats.find(c => chatListKey(c) === chatListKey(selectedChat))?.type,
+          hasBookmark: !!updatedChats.find(c => chatListKey(c) === chatListKey(selectedChat))?.bookmark_context
         });
         
         // CRITICAL: Save to AsyncStorage and keep flag set for 3 seconds
@@ -7741,7 +8019,7 @@ export default function ChatsScreen() {
     setMessages([]);
     initialPinRef.current = false;
     setMessagesListVisible(true);
-    loadedChatIdRef.current = null; // Clear loaded chat ID when leaving chat
+    markLoadedChat(null); // Clear loaded chat ID when leaving chat
     
     // When leaving a placeholder bookmark/document chat (-2): refresh list to get real chat from backend
     // Backend creates chat history on first message but may not return chat_history_id in polling response
@@ -7832,7 +8110,7 @@ export default function ChatsScreen() {
     // Validate all required fields exist before emitting to prevent server errors
     const userId = userProfileRef.current?.data?.id || userProfileRef.current?.id;
     if (selectedChat && 
-        (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace') && 
+        isSecureUserChat(selectedChat) && 
         socketRef.current && 
         userId && 
         selectedChat.id != null) {
@@ -7954,8 +8232,8 @@ export default function ChatsScreen() {
       (selectedChat.document_context && selectedMention.type === 'file' && selectedMention.id === selectedChat.document_context.id) ||
       (selectedChat.bookmark_context && selectedMention.type === 'bookmark' && selectedMention.id === selectedChat.bookmark_context.id)
     );
-    if (chatId != null && isBuiltInContext) {
-      contextRemovedChatIdsRef.current.add(chatId);
+    if (chatId != null && isBuiltInContext && selectedChat) {
+      contextRemovedChatIdsRef.current.add(chatListKey(selectedChat));
       secureStorage.setItem(STORAGE_KEYS.CONTEXT_REMOVED_CHAT_IDS, JSON.stringify([...contextRemovedChatIdsRef.current]));
     }
     setSelectedMention(null);
@@ -7999,6 +8277,9 @@ export default function ChatsScreen() {
   const messageInputPlaceholder = useMemo(() => {
     const chat = selectedChat;
     if (!chat) return CHATGD_DEFAULT_INPUT_PLACEHOLDER;
+    if (isSecureUserChat(chat)) {
+      return 'Type a message...';
+    }
     if (chat.type === 'document_focused') {
       const n = chat.document_context?.name?.trim();
       if (n)
@@ -8075,7 +8356,7 @@ export default function ChatsScreen() {
     // Ensure ChatGD Assistant always remains first
     // Check if a chat with the same ID already exists before adding
     setChats(prev => {
-      const existingChat = prev.find(chat => chat.id === newChat.id);
+      const existingChat = prev.find(chat => chatListKey(chat) === chatListKey(newChat));
       if (existingChat) {
         // Chat already exists, just select it instead of creating a duplicate
         console.log(`⚠️ Chat ${newChat.id} already exists, selecting existing chat instead of creating duplicate`);
@@ -8097,7 +8378,7 @@ export default function ChatsScreen() {
     setMessages([]);
     initialPinRef.current = true;
     setMessagesListVisible(false);
-    loadedChatIdRef.current = null; // Reset loaded chat ID so loadMessages will load for new chat
+    markLoadedChat(null); // Reset loaded chat ID so loadMessages will load for new chat
     
     // Load welcome message for the new chat
     loadMessages(newChat.id);
@@ -8209,6 +8490,7 @@ export default function ChatsScreen() {
                 id: (response as any).chat.id,
                 title: (response as any).chat.display_name || `${selectedWorkspace.name} Team Chat`,
                 type: 'workspace',
+                source: 'user' as const,
                 participants: (response as any).chat.participants || [],
                 last_message: secureChatPreview((response as any).chat.latest_message) || 'Start a team conversation',
                 updated_at: (response as any).chat.last_message_at || new Date().toISOString(),
@@ -8253,6 +8535,7 @@ export default function ChatsScreen() {
                 id: (response as any).chat.id,
                 title: (response as any).chat.display_name || ((selectedUser as any).first_name || (selectedUser as any).last_name || selectedUser.username || 'User'),
                 type: 'user_direct',
+                source: 'user' as const,
                 participants: (response as any).chat.participants || [selectedUser],
                 last_message: secureChatPreview((response as any).chat.latest_message) || 'Start a conversation',
                 updated_at: (response as any).chat.last_message_at || new Date().toISOString(),
@@ -8332,7 +8615,7 @@ export default function ChatsScreen() {
       } else {
         // For other chat types, check by ID
         setChats(prev => {
-          const existingChat = prev.find(chat => chat.id === newChat.id);
+          const existingChat = prev.find(chat => chatListKey(chat) === chatListKey(newChat));
           if (existingChat) {
             if (newChat.id === -2 && newChat.type === 'ai_assistant') {
               // Replace the stale placeholder with the fresh new chat so context is reset
@@ -8351,7 +8634,11 @@ export default function ChatsScreen() {
       setShowNewChatModal(false);
       setSelectedChat(newChat);
       selectedChatRef.current = newChat;
-      if (newChat.type === 'user_direct' || newChat.type === 'workspace') {
+      if (isSecureUserChat(newChat)) {
+        invalidateUserMessagesListCache(authUserId);
+        invalidateChatsTabListCache(authUserId);
+      }
+      if (isSecureUserChat(newChat)) {
         const sheetOpen = !isSheet || (!!chatGDSheet?.visible && !chatGDSheet.minimized);
         if (sheetOpen) {
           setOpenSecureChatId(newChat.id, isSheet ? CHATGD_SHEET_OPEN_OWNER : CHATS_TAB_OPEN_OWNER);
@@ -8361,7 +8648,7 @@ export default function ChatsScreen() {
       // Clear messages and reset loading so the new chat opens with a blank centered input
       setMessages([]);
       setMessagesLoading(false);
-      loadedChatIdRef.current = null; // Reset so loadMessages can load fresh when needed
+      markLoadedChat(null); // Reset so loadMessages can load fresh when needed
       
       // Set selectedMention based on the context type so it appears in the conversation window
       if (newChat.document_context) {
@@ -8385,7 +8672,7 @@ export default function ChatsScreen() {
           name: newChat.workspace.name,
           data: newChat.workspace
         });
-      } else if (newChat.type === 'user_direct' && selectedUser) {
+      } else if (isSecureUserChat(newChat) && newChat.type === 'user_direct' && selectedUser) {
         setSelectedMention({
           type: 'user',
           id: selectedUser.id,
@@ -8626,7 +8913,7 @@ export default function ChatsScreen() {
       if (item.document_context && item.document_context.id) {
         return { name: 'document-text' as const, color: '#34C759' };
       }
-      if (item.workspace && item.workspace.id) {
+      if (isSecureUserChat(item) && item.workspace && item.workspace.id) {
         return { name: 'business' as const, color: '#FF9500' };
       }
       
@@ -8637,9 +8924,13 @@ export default function ChatsScreen() {
         case 'bookmark_focused':
           return { name: 'bookmark' as const, color: '#AF52DE' };
         case 'workspace':
-          return { name: 'business' as const, color: '#FF9500' };
+          return isSecureUserChat(item)
+            ? { name: 'business' as const, color: '#FF9500' }
+            : { name: 'chatbubbles' as const, color: '#007AFF' };
         case 'user_direct':
-          return { name: 'person' as const, color: '#FF3B30' };
+          return isSecureUserChat(item)
+            ? { name: 'person' as const, color: '#FF3B30' }
+            : { name: 'chatbubbles' as const, color: '#007AFF' };
         case 'ai_assistant':
           // Continue to check chatStore
           break;
@@ -8669,10 +8960,10 @@ export default function ChatsScreen() {
             if (historyData.selected_files?.length > 0) {
               return { name: 'document-text' as const, color: '#34C759' };
             }
-            if (historyData.selected_workspaces?.length > 0) {
+            if (isSecureUserChat(item) && historyData.selected_workspaces?.length > 0) {
               return { name: 'business' as const, color: '#FF9500' };
             }
-            if (historyData.selected_users?.length > 0) {
+            if (isSecureUserChat(item) && historyData.selected_users?.length > 0) {
               return { name: 'person' as const, color: '#FF3B30' };
             }
             
@@ -8687,11 +8978,11 @@ export default function ChatsScreen() {
                 return { name: 'document-text' as const, color: '#34C759' };
               }
               // Check for workspace context
-              if (persistentContext.context_workspace_ids?.length > 0 || persistentContext.selected_workspaces?.length > 0) {
+              if (isSecureUserChat(item) && (persistentContext.context_workspace_ids?.length > 0 || persistentContext.selected_workspaces?.length > 0)) {
                 return { name: 'business' as const, color: '#FF9500' };
               }
               // Check for user context
-              if (persistentContext.context_user_ids?.length > 0 || persistentContext.selected_users?.length > 0) {
+              if (isSecureUserChat(item) && (persistentContext.context_user_ids?.length > 0 || persistentContext.selected_users?.length > 0)) {
                 return { name: 'person' as const, color: '#FF3B30' };
               }
             }
@@ -8714,7 +9005,7 @@ export default function ChatsScreen() {
     const safeUnreadCount = Number(item.unread_count || 0);
     // Unread badge only for receiver: for user/workspace chats, hide when last message was sent by current user
     const currentUserId = userProfileRef.current?.data?.id ?? userProfileRef.current?.id;
-    const isUserOrWorkspaceChat = item.type === 'user_direct' || item.type === 'workspace';
+    const isUserOrWorkspaceChat = isSecureUserChat(item);
     const lastMessageIsFromMe = item.last_message_sender_id != null && currentUserId != null && item.last_message_sender_id === currentUserId;
     const showUnreadBadge = safeUnreadCount > 0 && (!isUserOrWorkspaceChat || !lastMessageIsFromMe);
 
@@ -8722,24 +9013,24 @@ export default function ChatsScreen() {
       <Swipeable
         ref={(ref) => {
           if (ref) {
-            chatSwipeableRefs.current.set(item.id, ref);
+            chatSwipeableRefs.current.set(chatListKey(item), ref);
           } else {
-            chatSwipeableRefs.current.delete(item.id);
+            chatSwipeableRefs.current.delete(chatListKey(item));
           }
         }}
-        renderRightActions={() => renderChatMenuAction(item.id)}
+        renderRightActions={() => renderChatMenuAction(item)}
         onSwipeableWillOpen={() => {
-          swipingChatId.current = item.id;
+          swipingChatId.current = chatListKey(item);
           // Close other swipeables when one opens
-          chatSwipeableRefs.current.forEach((ref, id) => {
-            if (id !== item.id && ref) {
+          chatSwipeableRefs.current.forEach((ref, key) => {
+            if (key !== chatListKey(item) && ref) {
               ref.close();
             }
           });
         }}
         onSwipeableClose={() => {
           // Reset swipe flag immediately when closing
-          if (swipingChatId.current === item.id) {
+          if (swipingChatId.current === chatListKey(item)) {
             swipingChatId.current = null;
           }
         }}
@@ -8755,7 +9046,7 @@ export default function ChatsScreen() {
             activeOpacity={0.7}
             onPress={() => {
               // Don't open chat if we just swiped this specific chat
-              if (swipingChatId.current !== item.id) {
+              if (swipingChatId.current !== chatListKey(item)) {
                 selectChat(item);
               }
             }}
@@ -8777,7 +9068,7 @@ export default function ChatsScreen() {
                 <Text style={dynamicStyles.chatTitle} numberOfLines={1} ellipsizeMode="tail">
                   {safeTitle}
                 </Text>
-                {favoriteChatIds.has(item.id) && (
+                {isFavoriteChat(item, favoriteChatIds, chats) && (
                   <Ionicons name="star" size={16} color="#FFD700" style={{ marginLeft: 6 }} />
                 )}
               </View>
@@ -8895,7 +9186,7 @@ export default function ChatsScreen() {
   };
 
   // Delete chat handler
-  const handleDeleteChat = async (chatId: number) => {
+  const handleDeleteChat = async (chatId: number, chatKey?: string | null) => {
     Alert.alert(
       'Delete Chat',
       'Are you sure you want to delete this chat?',
@@ -8911,20 +9202,42 @@ export default function ChatsScreen() {
                 Alert.alert('Error', 'Cannot delete the Start New chat');
                 return;
               }
-              
-              // Use chatStore to delete
-              const success = await useChatStore.getState().deleteChatHistory(chatId);
+
+              const target = findChatForAction(chats, chatId, chatKey);
+              if (!target) {
+                Alert.alert('Error', 'Could not find that chat');
+                return;
+              }
+              const deletingSecureChat = isSecureUserChat(target);
+              const success = deletingSecureChat
+                ? (await api.deleteUserChat(chatId))?.success !== false
+                : await useChatStore.getState().deleteChatHistory(chatId);
               
               if (success) {
                 invalidateChatsTabListCache(authUserId);
+                if (deletingSecureChat) invalidateUserMessagesListCache(authUserId);
                 // Remove from local chats list
-                setChats(prev => prev.filter(chat => chat.id !== chatId));
+                setChats(prev => prev.filter(chat => target ? chatListKey(chat) !== chatListKey(target) : (chatKey ? chatListKey(chat) !== chatKey : chat.id !== chatId)));
+                messageCacheRef.current.delete(chatKey || chatListKey({ id: chatId, source: deletingSecureChat ? 'user' : 'llm', type: deletingSecureChat ? 'user_direct' : 'ai_assistant' }));
+                removeChatsTabMessagesCache(authUserId, chatId, deletingSecureChat ? 'user' : 'llm');
                 
                 // If this was the selected chat, clear selection
-                if (selectedChat?.id === chatId) {
+                if (selectedChat && (target ? chatListKey(selectedChat) === chatListKey(target) : (chatKey ? chatListKey(selectedChat) === chatKey : selectedChat.id === chatId))) {
                   setSelectedChat(null);
                   setMessages([]);
                 }
+                setFavoriteChatIds((prev) => {
+                  const next = new Set(prev);
+                  if (chatKey) next.delete(chatKey);
+                  next.delete(`legacy_${chatId}`);
+                  if (!chatKey) {
+                    next.delete(`ai_${chatId}`);
+                    next.delete(`user_${chatId}`);
+                  }
+                  const favKey = authUserId ? favoriteChatsStorageKey(authUserId) : null;
+                  if (favKey) void AsyncStorage.setItem(favKey, JSON.stringify(Array.from(next)));
+                  return next;
+                });
                 
                 // Close any open swipeables
                 chatSwipeableRefs.current.forEach(ref => {
@@ -8945,12 +9258,14 @@ export default function ChatsScreen() {
   };
 
   // Handle add/remove favorite (syncs with web via PUT /api/v1/mobile/chat/unified-history/<id>/favorite)
-  const handleToggleFavorite = async (chatId: number) => {
-    const chat = chats.find(c => c.id === chatId);
+  const handleToggleFavorite = async (chatId: number, chatKey?: string | null) => {
+    const chat = findChatForAction(chats, chatId, chatKey);
+    if (!chat) return;
     // Use source to determine unified ID: 'user' = UserChat (user_<id>), 'llm' or missing = ChatHistory (llm_<id>)
     // Type alone is unreliable: LLM chats can have selected_users/workspaces and get typed as user_direct/workspace
-    const unifiedId = chat?.source === 'user' ? `user_${chatId}` : `llm_${chatId}`;
-    const isFavorite = favoriteChatIds.has(chatId);
+    const unifiedId = isSecureUserChat(chat) ? `user_${chatId}` : `llm_${chatId}`;
+    const favoriteKey = favoriteKeyForChat(chat);
+    const isFavorite = isFavoriteChat(chat, favoriteChatIds, chats);
     const nextFavorite = !isFavorite;
 
     try {
@@ -8960,10 +9275,11 @@ export default function ChatsScreen() {
       }
 
       const newFavorites = new Set(favoriteChatIds);
+      newFavorites.delete(`legacy_${chatId}`);
       if (nextFavorite) {
-        newFavorites.add(chatId);
+        newFavorites.add(favoriteKey);
       } else {
-        newFavorites.delete(chatId);
+        newFavorites.delete(favoriteKey);
       }
       const favKey = authUserId ? favoriteChatsStorageKey(authUserId) : null;
       if (favKey) {
@@ -8972,21 +9288,23 @@ export default function ChatsScreen() {
       setFavoriteChatIds(newFavorites);
 
       setMenuChatId(null);
-      chatSwipeableRefs.current.get(chatId)?.close();
-      historySwipeableRefs.current.get(chatId)?.close();
+      setMenuChatKey(null);
+      chatSwipeableRefs.current.get(favoriteKey)?.close();
+      historySwipeableRefs.current.get(favoriteKey)?.close();
     } catch (error: any) {
       Alert.alert('Error', error.message || 'Failed to update favorite');
     }
   };
 
   // Render menu action for chat swipeable (main list - uses RectButton for gesture handler compatibility)
-  const renderChatMenuAction = (chatId: number) => {
+  const renderChatMenuAction = (chat: Chat) => {
     return (
       <View style={dynamicStyles.menuActionContainer}>
         <RectButton
           style={dynamicStyles.menuActionButton}
           onPress={() => {
-            setMenuChatId(chatId);
+            setMenuChatId(chat.id);
+            setMenuChatKey(chatListKey(chat));
           }}
         >
           <Ionicons name="ellipsis-vertical" size={24} color="#fff" />
@@ -8999,13 +9317,14 @@ export default function ChatsScreen() {
   // Render menu action for chat swipeable inside the history sheet. Uses Pressable (better touch
   // handling in nested gesture contexts). Keep history open so Favorite/Delete appears on this
   // screen (in-sheet overlay, not a nested RN Modal).
-  const renderHistoryMenuAction = (chatId: number) => {
+  const renderHistoryMenuAction = (chat: Chat) => {
     return (
       <View style={dynamicStyles.menuActionContainer}>
         <Pressable
           style={({ pressed }) => [dynamicStyles.menuActionButton, pressed && { opacity: 0.7 }]}
           onPress={() => {
-            setMenuChatId(chatId);
+            setMenuChatId(chat.id);
+            setMenuChatKey(chatListKey(chat));
           }}
         >
           <Ionicons name="ellipsis-vertical" size={24} color="#fff" />
@@ -9319,8 +9638,6 @@ export default function ChatsScreen() {
         // User/workspace: we never add an empty assistant message, but guard anyway.
         // Footer shows only after streaming is done, below the bubble. No copy/like/dislike/citation for user/workspace.
         if (!item.is_deleted && !hasContent && !(item.attachments && item.attachments.length > 0)) return null;
-        const messagePairIndex = Math.floor(globalIndex / 2);
-        const queryText = globalIndex > 0 ? messages[globalIndex - 1]?.content : undefined;
         const showFooter = !isStreamingActive && !item.is_preview;
         return wrapSecureRow(item, msgLabel, (
           <View
@@ -9341,21 +9658,15 @@ export default function ChatsScreen() {
                 {secureItem ? renderSecureHeader(item, false) : null}
                 {isSecureChatOpen ? renderSecureAttachments(item, false) : null}
                 {renderMessageContent(item.content, false, item.is_preview, secureItem)}
+                {showFooter ? (
+                  <Text style={[dynamicStyles.messageTime, dynamicStyles.otherMessageTime]}>
+                    {formatMessageTime(item.created_at)}
+                  </Text>
+                ) : null}
               </View>
               {item.is_edited ? (
                 <ChatMessageStatusLabel edited color={colors.textSecondary || '#666'} />
               ) : null}
-              {showFooter && (
-                <ChatMessageFooter
-                  chatHistoryId={selectedChat?.id}
-                  messagePairIndex={messagePairIndex}
-                  queryText={queryText}
-                  responseText={item.content}
-                  createdAt={item.created_at}
-                  citations={item.citations}
-                  showActions={false}
-                />
-              )}
             </View>
             </View>
           </View>
@@ -9367,6 +9678,7 @@ export default function ChatsScreen() {
   const closeHistoryModal = useCallback(() => {
     historySheet.close();
     setMenuChatId(null);
+    setMenuChatKey(null);
   }, [historySheet.close]);
 
   const handleConversationHeaderBack = useCallback(() => {
@@ -9426,10 +9738,10 @@ export default function ChatsScreen() {
             alignItems: 'center',
             margin: 12,
             paddingHorizontal: 10,
-            backgroundColor: colors.surface,
+            backgroundColor: colors.isDark ? colors.surface : '#E4E8ED',
             borderRadius: 10,
             borderWidth: 1,
-            borderColor: colors.border,
+            borderColor: colors.isDark ? colors.border : '#C5CDD6',
           }}>
             <Ionicons name="search" size={18} color="#666" style={{ marginRight: 6 }} />
             <TextInput
@@ -9459,7 +9771,7 @@ export default function ChatsScreen() {
             <FlatList
               data={filteredChats}
               ListEmptyComponent={renderEmptyChats()}
-              keyExtractor={(item, index) => item ? `history-${item.type}-${item.id}-${index}` : `history-${index}`}
+              keyExtractor={(item, index) => item ? `history-${chatListKey(item)}-${index}` : `history-${index}`}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 88 }}
               onEndReached={() => {
@@ -9478,17 +9790,17 @@ export default function ChatsScreen() {
                 const getChatIconForHistory = () => {
                   if (item.bookmark_context) return { name: 'bookmark' as const, color: '#AF52DE' };
                   if (item.document_context?.id) return { name: 'document-text' as const, color: '#34C759' };
-                  if (item.workspace?.id) return { name: 'business' as const, color: '#FF9500' };
+                  if (isSecureUserChat(item) && item.workspace?.id) return { name: 'business' as const, color: '#FF9500' };
                   switch (item.type) {
                     case 'document_focused': return { name: 'document-text' as const, color: '#34C759' };
                     case 'bookmark_focused': return { name: 'bookmark' as const, color: '#AF52DE' };
-                    case 'workspace': return { name: 'business' as const, color: '#FF9500' };
-                    case 'user_direct': return { name: 'person' as const, color: '#FF3B30' };
+                    case 'workspace': return isSecureUserChat(item) ? { name: 'business' as const, color: '#FF9500' } : { name: 'chatbubbles' as const, color: '#007AFF' };
+                    case 'user_direct': return isSecureUserChat(item) ? { name: 'person' as const, color: '#FF3B30' } : { name: 'chatbubbles' as const, color: '#007AFF' };
                     default: return { name: 'chatbubbles' as const, color: '#007AFF' };
                   }
                 };
                 const { name: iconName, color } = getChatIconForHistory();
-                const isActive = selectedChat?.id === item.id;
+                const isActive = !!selectedChat && chatListKey(selectedChat) === chatListKey(item);
                 // Skip swipe for virtual/placeholder chats (id < 0)
                 const canSwipe = item.id > 0;
                 const rowContent = (
@@ -9517,7 +9829,7 @@ export default function ChatsScreen() {
                         <Text style={{ fontSize: 15, fontWeight: '500', color: colors.text, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">
                           {item.title || 'Untitled Chat'}
                         </Text>
-                        {favoriteChatIds.has(item.id) && (
+                        {isFavoriteChat(item, favoriteChatIds, chats) && (
                           <Ionicons name="star" size={14} color="#FFD700" style={{ marginLeft: 4 }} />
                         )}
                       </View>
@@ -9540,19 +9852,19 @@ export default function ChatsScreen() {
                 return (
                   <Swipeable
                     ref={(ref) => {
-                      if (ref) historySwipeableRefs.current.set(item.id, ref);
-                      else historySwipeableRefs.current.delete(item.id);
+                      if (ref) historySwipeableRefs.current.set(chatListKey(item), ref);
+                      else historySwipeableRefs.current.delete(chatListKey(item));
                     }}
-                    renderRightActions={() => renderHistoryMenuAction(item.id)}
+                    renderRightActions={() => renderHistoryMenuAction(item)}
                     onSwipeableWillOpen={() => {
-                      swipingChatId.current = item.id;
+                      swipingChatId.current = chatListKey(item);
                       // Close other open rows in the history list
-                      historySwipeableRefs.current.forEach((ref, id) => {
-                        if (id !== item.id && ref) ref.close();
+                      historySwipeableRefs.current.forEach((ref, key) => {
+                        if (key !== chatListKey(item) && ref) ref.close();
                       });
                     }}
                     onSwipeableClose={() => {
-                      if (swipingChatId.current === item.id) swipingChatId.current = null;
+                      if (swipingChatId.current === chatListKey(item)) swipingChatId.current = null;
                     }}
                     overshootRight={false}
                     rightThreshold={40}
@@ -9563,7 +9875,7 @@ export default function ChatsScreen() {
                     <GHTouchableOpacity
                       activeOpacity={0.7}
                       onPress={() => {
-                        if (swipingChatId.current !== item.id) {
+                        if (swipingChatId.current !== chatListKey(item)) {
                           closeHistoryModal();
                           selectChat(item);
                         }
@@ -9654,7 +9966,7 @@ export default function ChatsScreen() {
           data={filteredChats}
           ListEmptyComponent={renderEmptyChats()}
           renderItem={renderChatItem}
-          keyExtractor={(item, index) => item ? `${item.type}-${item.id}-${index}` : `${index}-${Math.random()}`}
+          keyExtractor={(item, index) => item ? `${chatListKey(item)}-${index}` : `${index}-${Math.random()}`}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
@@ -9744,11 +10056,11 @@ export default function ChatsScreen() {
             headerChat?.type === 'ai_assistant' ? 'Start New' :
             headerChat?.type === 'document_focused' ? 'Document Chat' :
             headerChat?.type === 'bookmark_focused' ? 'Bookmark Chat' :
-            headerChat?.type === 'workspace' ? 'Workspace Chat' :
-            headerChat?.type === 'user_direct' ? 'Direct Message' : 'Chat'
+            headerChat && isSecureUserChat(headerChat) && headerChat.type === 'workspace' ? 'Workspace Chat' :
+            headerChat && isSecureUserChat(headerChat) && headerChat.type === 'user_direct' ? 'Direct Message' : 'Chat'
           }
           subtitleContent={
-            headerChat && (headerChat.type === 'user_direct' || headerChat.type === 'workspace') ? (
+            headerChat && isSecureUserChat(headerChat) ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
                 {(headerChat.participants?.length || 0) > 0 ? (
                 <View
@@ -9787,7 +10099,7 @@ export default function ChatsScreen() {
           actionButtonStyle={dynamicStyles.searchTypeButton}
         />
       )}
-      {isSheet && headerChat && (headerChat.type === 'user_direct' || headerChat.type === 'workspace') ? (
+      {isSheet && headerChat && isSecureUserChat(headerChat) ? (
         <View
           style={{
             flexDirection: 'row',
@@ -9819,7 +10131,7 @@ export default function ChatsScreen() {
               }}
             />
           ) : null}
-          {headerChat.type === 'user_direct' ? (
+          {isSecureUserChat(headerChat) && headerChat.type === 'user_direct' ? (
             <ClientsButton itemType="user_chat" itemId={headerChat.id} compact allowCreate />
           ) : null}
         </View>
@@ -9892,16 +10204,7 @@ export default function ChatsScreen() {
                 if (secureActionsRef.current && !secureActionsRef.current.shouldAutoScroll()) return;
                 scrollToLastMessage(false);
               }}
-              ListFooterComponent={
-                // Typing Indicator for user chats
-                selectedChat && (selectedChat.type === 'user_direct' || selectedChat.type === 'workspace') && Object.keys(typingUsers).length > 0 ? (
-                  <View style={dynamicStyles.typingIndicator}>
-                    <Text style={dynamicStyles.typingText}>
-                      {Object.values(typingUsers).join(', ')} {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} typing...
-                    </Text>
-                  </View>
-                ) : null
-              }
+              ListFooterComponent={undefined}
               contentContainerStyle={dynamicStyles.messagesContent}
               refreshControl={
                 <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
@@ -10135,9 +10438,9 @@ export default function ChatsScreen() {
                 ? Number(currentChatIdRef.current)
                 : null;
           const itemType =
-            selectedChat?.type === 'user_direct'
+            selectedChat && isSecureUserChat(selectedChat) && selectedChat.type === 'user_direct'
               ? 'user_chat'
-              : selectedChat?.type === 'workspace'
+              : selectedChat && isSecureUserChat(selectedChat) && selectedChat.type === 'workspace'
                 ? null
                 : hid
                   ? 'chat_history'
@@ -10216,6 +10519,14 @@ export default function ChatsScreen() {
                 <Text style={{ color: colors.primary, fontWeight: '700', marginTop: 4 }}>Retry</Text>
               </TouchableOpacity>
             ) : null}
+          </View>
+        ) : null}
+
+        {isSecureChatOpen && Object.keys(typingUsers).length > 0 ? (
+          <View style={dynamicStyles.typingIndicator}>
+            <Text style={dynamicStyles.typingText}>
+              {Object.values(typingUsers).join(', ')} {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} typing...
+            </Text>
           </View>
         ) : null}
 
@@ -10902,7 +11213,9 @@ export default function ChatsScreen() {
       backgroundColor: '#007AFF',
     },
     otherBubble: {
-      backgroundColor: colors.surface,
+      backgroundColor: colors.isDark ? '#2f3338' : '#D5DAE1',
+      borderWidth: 1,
+      borderColor: colors.isDark ? '#3f444a' : '#B4BCC7',
     },
   messageText: {
     fontSize: 16, // WhatsApp standard size
@@ -11063,10 +11376,10 @@ export default function ChatsScreen() {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'flex-end',
-      backgroundColor: colors.surface,
+      backgroundColor: colors.isDark ? colors.surface : '#E4E8ED',
       borderRadius: 25,
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: colors.isDark ? colors.border : '#C5CDD6',
       padding: 4,
       gap: 4,
       shadowColor: '#000',
@@ -11359,12 +11672,12 @@ export default function ChatsScreen() {
   // Show chat list or individual chat based on selection
   const renderChatMenuContent = (opts?: { inSheet?: boolean }) => {
     if (!menuChatId) return null;
-    const menuChat = chats.find((c) => c.id === menuChatId);
+    const menuChat = findChatForAction(chats, menuChatId, menuChatKey);
     const closeMenu = () => {
-      const id = menuChatId;
       setMenuChatId(null);
-      if (opts?.inSheet && id != null) {
-        historySwipeableRefs.current.get(id)?.close();
+      setMenuChatKey(null);
+      if (opts?.inSheet && menuChatKey) {
+        historySwipeableRefs.current.get(menuChatKey)?.close();
       }
     };
 
@@ -11411,27 +11724,30 @@ export default function ChatsScreen() {
           <TouchableOpacity
             style={dynamicStyles.chatMenuItem}
             onPress={() => {
-              handleToggleFavorite(menuChatId);
+              handleToggleFavorite(menuChatId, menuChatKey);
             }}
             activeOpacity={0.7}
           >
             <Ionicons
-              name={favoriteChatIds.has(menuChatId) ? "star" : "star-outline"}
+              name={menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "star" : "star-outline"}
               size={20}
-              color={favoriteChatIds.has(menuChatId) ? "#FFD700" : "#007AFF"}
+              color={menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "#FFD700" : "#007AFF"}
             />
             <Text style={dynamicStyles.chatMenuItemText}>
-              {favoriteChatIds.has(menuChatId) ? "Remove from Favorite" : "Add to Favorite"}
+              {menuChat && isFavoriteChat(menuChat, favoriteChatIds, chats) ? "Remove from Favorite" : "Add to Favorite"}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={dynamicStyles.chatMenuItem}
             onPress={() => {
               setMenuChatId(null);
-              chatSwipeableRefs.current.get(menuChatId)?.close();
-              historySwipeableRefs.current.get(menuChatId)?.close();
+              setMenuChatKey(null);
+              if (menuChatKey) {
+                chatSwipeableRefs.current.get(menuChatKey)?.close();
+                historySwipeableRefs.current.get(menuChatKey)?.close();
+              }
               setTimeout(() => {
-                handleDeleteChat(menuChatId);
+                handleDeleteChat(menuChatId, menuChatKey);
               }, 300);
             }}
             activeOpacity={0.7}
@@ -11453,7 +11769,7 @@ export default function ChatsScreen() {
         visible={menuChatId !== null}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setMenuChatId(null)}
+        onRequestClose={() => { setMenuChatId(null); setMenuChatKey(null); }}
       >
         {renderChatMenuContent()}
       </Modal>

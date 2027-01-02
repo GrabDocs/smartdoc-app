@@ -160,6 +160,18 @@ function rememberCachedChatId(userId: string | number, chatId: number): void {
   persistJson(messagesIndexDiskKey(userId), next);
 }
 
+export function invalidateUserMessagesListCache(
+  userId: string | number | null | undefined,
+): void {
+  if (userId == null) return;
+  (['active', 'archived'] as UserMessagesListMode[]).forEach((mode) => {
+    const key = userMessagesListCacheKey(userId, mode);
+    if (key) screenCache.invalidate(key);
+    const diskKey = listDiskKey(userId, mode);
+    if (diskKey) void AsyncStorage.removeItem(diskKey).catch(() => {});
+  });
+}
+
 export function invalidateUserChatMessagesCache(
   userId: string | number | null | undefined,
   chatId: number,

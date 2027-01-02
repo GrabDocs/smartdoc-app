@@ -4,6 +4,7 @@ import {
   historyResponseFromMessagesCache,
   hydrateUserChatScreenCache,
   invalidateUserChatMessagesCache,
+  invalidateUserMessagesListCache,
   readUserChatMessagesCache,
   readUserMessagesListCache,
   resetUserChatScreenCacheHydrationForTests,
@@ -112,5 +113,15 @@ describe('user chat screen cache', () => {
     const second = hydrateUserChatScreenCache(7);
     await Promise.all([first, second]);
     expect(readUserMessagesListCache(7, 'active')?.chats).toEqual([{ id: 1, title: 'Jane' }]);
+  });
+
+  it('drops the secure messaging list cache after a ChatGD user chat is created', () => {
+    writeUserMessagesListCache(7, 'active', {
+      chats: [{ id: 1, title: 'Jane' }],
+      hasMore: false,
+      offset: 20,
+    });
+    invalidateUserMessagesListCache(7);
+    expect(readUserMessagesListCache(7, 'active')).toBeNull();
   });
 });

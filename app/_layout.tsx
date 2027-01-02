@@ -67,16 +67,17 @@ import { AuthProvider, useAuth } from './context/auth';
 import { LimitErrorProvider } from '../contexts/LimitErrorContext';
 import { getNotificationScreen, parseNotificationPath, initializePushNotifications, pushNotificationService, isJoinRequestNotificationAction, executeJoinRequestNotificationAction, isEmailReplyNotificationAction, getEmailReplyComposeScreen, isReachMeetingStartedNotificationType, getReachMeetingJoinPath, MEETING_STATUS_CHANGED_EVENT } from './services/pushNotifications';
 import ReachMeetingStartedBanner from './components/ReachMeetingStartedBanner';
-import SecureChatBanner from './components/SecureChatBanner';
 import { io, type Socket } from 'socket.io-client';
 import { API_BASE_URL, STORAGE_KEYS } from '../constants/Config';
 import { secureStorage } from '../utils/storage';
 import {
   OPEN_SECURE_CHAT_EVENT,
-  getOpenSecureChatId,
   parseSecureChatId,
-  shouldShowSecureChatBanner,
 } from '../utils/openSecureChat';
+import {
+  noteRemoteSecureChatPush,
+  shouldPresentBackgroundSecureChatNotification,
+} from '../utils/backgroundSecureChatNotification';
 import { isOwnSecureChatMessage, liveSecureChatBannerCopy } from '../utils/secureChatLiveBanner';
 import { playIncomingSecureChatSound } from '../utils/secureChatMessageSound';
 import {
@@ -84,7 +85,7 @@ import {
   receiveSecureChatMessage,
   syncSecureChatDelivery,
 } from '../utils/secureChatReceive';
-import { resetAppIconBadge } from '../utils/appIconBadge';
+import { getAppIconBadgeCount, isAppIconBadgeReady, reapplyAppIconBadge, resetAppIconBadge } from '../utils/appIconBadge';
 import { refreshAppIconBadge, refreshSecureChatUnread } from '../utils/secureChatUnread';
 import IncomingShareBridge from '../components/incoming/IncomingShareBridge';
 import {
@@ -137,10 +138,6 @@ function RootLayoutNav() {
     notificationId?: number;
     /** Epoch ms when the meeting-start event was received / created — banner auto-hides after 30 min. */
     startedAtMs: number;
-  } | null>(null);
-  const [secureChatBanner, setSecureChatBanner] = useState<{
-    chatId: number | null;
-    message: string;
   } | null>(null);
   const dismissedMeetingIdsRef = useRef<Set<string>>(new Set());
   // Latest authenticated user, readable from notification listener callbacks without re-registering.
@@ -215,7 +212,6 @@ function RootLayoutNav() {
   useEffect(() => {
     if (!user) {
       setMeetingStartedBanner(null);
-      setSecureChatBanner(null);
       resetAppIconBadge();
       return;
     }
@@ -230,6 +226,7 @@ function RootLayoutNav() {
           void pushNotificationService.setBadgeCount(content.badge);
         }
         void refreshAppIconBadge();
+        if (type === 'badge_update') return;
 
         if (type === 'meeting_status_changed' || isReachMeetingStartedNotificationType(type)) {
           DeviceEventEmitter.emit(MEETING_STATUS_CHANGED_EVENT, data);
@@ -237,6 +234,7 @@ function RootLayoutNav() {
 
         if (type === 'chat_message') {
           const chatId = parseSecureChatId(data.chat_id ?? data.conversation_id);
+          noteRemoteSecureChatPush(chatId);
           // A push is only a wake-up. Fetch the message, persist it, then ACK delivery.
           if (chatId && userRef.current?.id != null) {
             void fetchChatAndAckDelivery(userRef.current.id, chatId);
@@ -247,17 +245,6 @@ function RootLayoutNav() {
               message_id: data.message_id ?? data.messageId,
             });
           }
-          if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
-          const message =
-            (typeof content.body === 'string' && content.body.trim()) ||
-            (typeof content.title === 'string' && content.title.trim()) ||
-            'You have a new secure message.';
-          setSecureChatBanner((prev) => {
-            if (prev && prev.chatId != null && chatId != null && prev.chatId === chatId) {
-              return prev.message ? prev : { chatId, message };
-            }
-            return { chatId, message };
-          });
           return;
         }
 
@@ -296,39 +283,51 @@ function RootLayoutNav() {
     };
   }, [user, maybeShowMeetingStartedBanner]);
 
-  useEffect(() => {
-    const sub = DeviceEventEmitter.addListener(OPEN_SECURE_CHAT_EVENT, (chatId: number | null) => {
-      setSecureChatBanner((prev) => {
-        if (!prev) return prev;
-        if (prev.chatId != null && chatId != null && prev.chatId === chatId) return null;
-        return prev;
-      });
-    });
-    return () => {
-      sub.remove();
-    };
-  }, []);
-
-  // Live Secure Messaging: show the in-app banner even when a push is delayed or unavailable.
+  // Live Secure Messaging: in-app sound while open; OS sound, alert, and badge while closed.
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
     let socket: Socket | null = null;
 
-    const presentLiveBanner = (payload: any) => {
+    const handleLiveChatAlert = (payload: any) => {
       if (cancelled || !userRef.current) return;
-      if (AppState.currentState === 'background') return;
       if (isOwnSecureChatMessage(payload, userRef.current.id)) return;
       const chatId = parseSecureChatId(payload?.chat_id ?? payload?.message?.chat_id);
-      void playIncomingSecureChatSound(payload);
-      if (!shouldShowSecureChatBanner(chatId, getOpenSecureChatId())) return;
-      const message = liveSecureChatBannerCopy(payload);
-      setSecureChatBanner((prev) => {
-        if (prev && prev.chatId != null && chatId != null && prev.chatId === chatId) {
-          return prev;
+      const messageId = payload?.message?.id ?? payload?.message_id;
+      if (AppState.currentState === 'active') {
+        void playIncomingSecureChatSound(payload);
+        return;
+      }
+      if (
+        !shouldPresentBackgroundSecureChatNotification({
+          appState: AppState.currentState,
+          chatId,
+          messageId,
+        })
+      ) {
+        return;
+      }
+      const body = liveSecureChatBannerCopy(payload);
+      void (async () => {
+        await refreshAppIconBadge();
+        const badge = isAppIconBadgeReady()
+          ? getAppIconBadgeCount()
+          : await pushNotificationService.getBadgeCount();
+        if (isAppIconBadgeReady()) {
+          await pushNotificationService.setBadgeCount(badge);
         }
-        return { chatId, message };
-      });
+        await pushNotificationService.presentBackgroundChatNotification({
+          title: 'New secure message',
+          body,
+          identifier: chatId != null ? `secure_chat:${chatId}` : undefined,
+          badge: badge > 0 ? badge : undefined,
+          data: {
+            type: 'chat_message',
+            chat_id: chatId,
+            message_id: messageId,
+          },
+        });
+      })();
     };
 
     void (async () => {
@@ -368,8 +367,8 @@ function RootLayoutNav() {
         });
         socket.on('new_chat_message', receiveLiveChatMessage);
         socket.on('chat_notification', receiveLiveChatMessage);
-        socket.on('new_chat_message', presentLiveBanner);
-        socket.on('chat_notification', presentLiveBanner);
+        socket.on('new_chat_message', handleLiveChatAlert);
+        socket.on('chat_notification', handleLiveChatAlert);
         socket.on('new_chat_message', () => {
           void refreshSecureChatUnread();
         });
@@ -409,7 +408,9 @@ function RootLayoutNav() {
       if (state === 'active') {
         void refreshAppIconBadge();
         if (user?.id != null) void syncSecureChatDelivery(user.id);
+        return;
       }
+      void refreshAppIconBadge();
     });
     return () => {
       openSub.remove();
@@ -587,9 +588,13 @@ function RootLayoutNav() {
     if (!user) return;
     let mounted = true;
     initializePushNotifications().then((token) => {
-      if (mounted && token) {
+      if (!mounted) return;
+      if (token) {
         apiClient.registerPushToken(token).catch(() => {});
       }
+      // Badge writes need notification permission; reapply after that prompt finishes.
+      reapplyAppIconBadge();
+      void refreshAppIconBadge();
     });
     return () => { mounted = false; };
   }, [user]);
@@ -938,7 +943,7 @@ function RootLayoutNav() {
         <View />
       </Pressable>
       {/* Persistent Network Indicator - hidden on meeting screen for full-screen UX */}
-      {!isMeetingScreen && !meetingStartedBanner && !secureChatBanner && (
+      {!isMeetingScreen && !meetingStartedBanner && (
         <SafeAreaView
           style={styles.networkIndicatorContainer}
           edges={['top']}
@@ -1040,21 +1045,6 @@ Go to Settings → Security & 2FA to turn it on."
           message={meetingStartedBanner.message}
           onJoin={handleMeetingStartedJoin}
           onDismiss={handleMeetingStartedDismiss}
-        />
-      )}
-      {secureChatBanner && !meetingStartedBanner && !isMeetingScreen && !isJoinMeetingScreen && (
-        <SecureChatBanner
-          message={secureChatBanner.message}
-          onOpen={() => {
-            const chatId = secureChatBanner.chatId;
-            setSecureChatBanner(null);
-            if (chatId != null) {
-              router.push(`/user-chat?chatId=${chatId}` as any);
-            } else {
-              router.push('/user-chat' as any);
-            }
-          }}
-          onDismiss={() => setSecureChatBanner(null)}
         />
       )}
     </>

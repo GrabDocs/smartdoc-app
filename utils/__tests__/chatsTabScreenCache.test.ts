@@ -95,4 +95,42 @@ describe('chats tab screen cache', () => {
       ]),
     );
   });
+
+  it('keeps ChatGD and user-chat message caches separate when ids collide', async () => {
+    persistChatsTabMessagesCache(7, 11, [{ id: 1, content: 'AI thread' }], { source: 'llm' });
+    persistChatsTabMessagesCache(7, 11, [{ id: 2, content: 'User thread' }], { source: 'user' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(readChatsTabMessagesCache(7, 11, 'llm')).resolves.toMatchObject({
+      messages: [{ id: 1, content: 'AI thread' }],
+    });
+    await expect(readChatsTabMessagesCache(7, 11, 'user')).resolves.toMatchObject({
+      messages: [{ id: 2, content: 'User thread' }],
+    });
+    await expect(hydrateChatsTabMessagesCache(7)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ chatId: 11, source: 'llm', messages: [{ id: 1, content: 'AI thread' }] }),
+        expect.objectContaining({ chatId: 11, source: 'user', messages: [{ id: 2, content: 'User thread' }] }),
+      ]),
+    );
+  });
+
+  it('does not give a legacy numeric cache to ChatGD when a user-chat cache exists', async () => {
+    persistChatsTabMessagesCache(7, 11, [{ id: 9, content: 'Legacy mixed thread' }]);
+    persistChatsTabMessagesCache(7, 11, [{ id: 2, content: 'User thread' }], { source: 'user' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(readChatsTabMessagesCache(7, 11, 'llm')).resolves.toBeNull();
+    await expect(readChatsTabMessagesCache(7, 11, 'user')).resolves.toMatchObject({
+      messages: [{ id: 2, content: 'User thread' }],
+    });
+  });
+
+  it('does not give a legacy numeric cache to ChatGD or user chat when that is the only copy', async () => {
+    persistChatsTabMessagesCache(7, 11, [{ id: 9, content: 'Legacy mixed thread' }]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(readChatsTabMessagesCache(7, 11, 'llm')).resolves.toBeNull();
+    await expect(readChatsTabMessagesCache(7, 11, 'user')).resolves.toBeNull();
+    await expect(readChatsTabMessagesCache(7, 11)).resolves.toMatchObject({
+      messages: [{ id: 9, content: 'Legacy mixed thread' }],
+    });
+  });
 });

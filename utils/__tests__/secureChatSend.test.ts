@@ -1,6 +1,16 @@
 import {
   applySecureChatReceipts,
+  chatListKey,
+  favoriteKeyForChat,
+  isChatGDPersistedContext,
+  isFavoriteChat,
   isSecureChatType,
+  isSecureUserChat,
+  migrateLegacyFavoriteKeys,
+  resolvePersistedChatContextKey,
+  shouldPreserveLocalChatType,
+  parseStoredFavoriteKeys,
+  sanitizeCachedChatIdentity,
   keepRecentlySentSecureMessages,
   normalizeSecureChatReceipt,
   restoreFailedSecureDraft,
@@ -25,6 +35,115 @@ describe('secure chat send', () => {
     expect(isSecureChatType('workspace')).toBe(true);
     expect(isSecureChatType('ai_assistant')).toBe(false);
     expect(isSecureChatType(undefined)).toBe(false);
+  });
+
+  it('treats ChatGD histories as ChatGD even when typed as user chats', () => {
+    expect(isSecureUserChat({ type: 'user_direct', source: 'user' })).toBe(true);
+    expect(isSecureUserChat({ type: 'workspace', source: undefined })).toBe(true);
+    expect(isSecureUserChat({ type: 'user_direct', source: 'llm' })).toBe(false);
+    expect(isSecureUserChat({ type: 'ai_assistant', source: 'llm' })).toBe(false);
+  });
+
+  it('keys ChatGD histories and user chats separately when ids collide', () => {
+    expect(chatListKey({ id: 12, type: 'user_direct', source: 'user' })).toBe('user_12');
+    expect(chatListKey({ id: 12, type: 'user_direct', source: 'llm' })).toBe('ai_12');
+    expect(chatListKey({ id: 12, type: 'ai_assistant', source: 'llm' })).toBe('ai_12');
+  });
+
+  it('rewrites stale ChatGD cache rows that were typed as user chats', () => {
+    expect(sanitizeCachedChatIdentity({ id: 12, type: 'user_direct', source: 'llm' })).toEqual({
+      id: 12,
+      type: 'ai_assistant',
+      source: 'llm',
+    });
+    expect(sanitizeCachedChatIdentity({ id: 12, type: 'user_direct', source: 'user' }).type).toBe('user_direct');
+    expect(sanitizeCachedChatIdentity({
+      id: 12,
+      type: 'user_direct',
+      participants: [{ email: 'ai@grabdocs.com', username: 'ChatGD Assistant' }],
+    })).toEqual({
+      id: 12,
+      type: 'ai_assistant',
+      source: 'llm',
+      participants: [{ email: 'ai@grabdocs.com', username: 'ChatGD Assistant' }],
+    });
+    expect(sanitizeCachedChatIdentity({ id: 12, type: 'user_direct' })).toEqual({
+      id: 12,
+      type: 'user_direct',
+      source: 'user',
+    });
+  });
+
+  it('keeps ChatGD and user-chat favorites separate when ids collide', () => {
+    expect(parseStoredFavoriteKeys([12, '12', 'ai_12', 'user_13'])).toEqual([
+      'legacy_12',
+      'legacy_12',
+      'ai_12',
+      'user_13',
+    ]);
+    const favorites = new Set(['ai_12']);
+    expect(isFavoriteChat({ id: 12, type: 'ai_assistant', source: 'llm' }, favorites)).toBe(true);
+    expect(isFavoriteChat({ id: 12, type: 'user_direct', source: 'user' }, favorites)).toBe(false);
+    expect(isFavoriteChat({ id: 12, type: 'ai_assistant', source: 'llm' }, new Set(['legacy_12']))).toBe(false);
+    expect(isFavoriteChat({ id: 12, type: 'user_direct', source: 'user' }, new Set(['legacy_12']))).toBe(false);
+    expect(isFavoriteChat(
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      new Set(['legacy_12']),
+      [{ id: 12, type: 'ai_assistant', source: 'llm' }],
+    )).toBe(true);
+    expect(isFavoriteChat(
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      new Set(['legacy_12']),
+      [
+        { id: 12, type: 'ai_assistant', source: 'llm' },
+        { id: 12, type: 'user_direct', source: 'user' },
+      ],
+    )).toBe(false);
+    expect(shouldPreserveLocalChatType(
+      { type: 'user_direct', source: 'llm' },
+      { type: 'ai_assistant', source: 'llm' },
+    )).toBe(false);
+    expect(shouldPreserveLocalChatType(
+      { type: 'user_direct', source: 'user' },
+      { type: 'user_direct', source: 'user' },
+    )).toBe(true);
+    expect(shouldPreserveLocalChatType(
+      { type: 'document_focused', source: 'llm' },
+      { type: 'ai_assistant', source: 'llm' },
+    )).toBe(true);
+    expect(favoriteKeyForChat({ id: 12, type: 'user_direct', source: 'user' })).toBe('user_12');
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+    ])]).toEqual(['ai_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12', 'ai_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      { id: 12, type: 'user_direct', source: 'user' },
+    ], { dropUnresolvedLegacy: true })].sort()).toEqual(['ai_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+      { id: 12, type: 'user_direct', source: 'user' },
+    ], { dropUnresolvedLegacy: true })]).toEqual([]);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+    ], { dropUnresolvedLegacy: true, userCatalogComplete: false })]).toEqual(['legacy_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'ai_assistant', source: 'llm' },
+    ], { dropUnresolvedLegacy: true, userCatalogComplete: true })]).toEqual(['ai_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [
+      { id: 12, type: 'user_direct', source: 'user' },
+    ], { dropUnresolvedLegacy: true, historyCatalogComplete: false })]).toEqual(['legacy_12']);
+    expect([...migrateLegacyFavoriteKeys(['legacy_12'], [], {
+      dropUnresolvedLegacy: true,
+      serverHistoryFavoriteIds: [12],
+    })]).toEqual(['ai_12']);
+    expect(resolvePersistedChatContextKey(12, { type: 'workspace', workspace: { id: 1 } })).toBe('user_12');
+    expect(resolvePersistedChatContextKey(12, { type: 'document_focused', document_context: { id: 1 } })).toBe('ai_12');
+    expect(resolvePersistedChatContextKey('user_12', { type: 'ai_assistant', source: 'llm' })).toBe('ai_12');
+    expect(isChatGDPersistedContext({ type: 'workspace', workspace: { id: 1 } })).toBe(false);
+    expect(shouldPreserveLocalChatType(
+      { type: 'workspace', source: 'llm' },
+      { type: 'ai_assistant', source: 'llm' },
+    )).toBe(false);
   });
 
   it('adds a confirmed message to the conversation', () => {

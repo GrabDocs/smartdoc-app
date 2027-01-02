@@ -25,6 +25,217 @@ export function isSecureChatType(type: string | null | undefined): boolean {
   return type === 'user_direct' || type === 'workspace';
 }
 
+/** UserChat rows only. ChatGD histories can share a numeric id and must stay separate. */
+export function isSecureUserChat(
+  chat: { type?: string | null; source?: string | null } | null | undefined,
+): boolean {
+  if (!chat || chat.source === 'llm') return false;
+  return isSecureChatType(chat.type);
+}
+
+/** Composite list/storage key so ChatGD history N and UserChat N never collide. */
+export function chatListKey(chat: { id: number; type?: string | null; source?: string | null }): string {
+  return `${isSecureUserChat(chat) || chat.source === 'user' ? 'user' : 'ai'}_${chat.id}`;
+}
+
+function looksLikeChatGDAssistant(
+  chat: { participants?: Array<{ email?: string | null; username?: string | null }> | null } | null | undefined,
+): boolean {
+  return Array.isArray(chat?.participants) && chat.participants.some(
+    (participant) => participant?.email === 'ai@grabdocs.com' || participant?.username === 'ChatGD Assistant',
+  );
+}
+
+/** Old ChatGD cache rows could omit source or be typed as user chats; keep those as ChatGD histories. */
+export function sanitizeCachedChatIdentity<T extends {
+  type?: string | null;
+  source?: string | null;
+  participants?: Array<{ email?: string | null; username?: string | null }> | null;
+}>(chat: T): T {
+  if (!chat) return chat;
+  const chatGDType =
+    chat.type === 'ai_assistant' ||
+    chat.type === 'document_focused' ||
+    chat.type === 'bookmark_focused';
+  const treatAsChatGD =
+    chat.source === 'llm' ||
+    (chat.source !== 'user' && (chatGDType || looksLikeChatGDAssistant(chat)));
+  if (treatAsChatGD) {
+    const next = { ...chat, source: 'llm' as const };
+    if (next.type === 'user_direct' || next.type === 'workspace') {
+      return { ...next, type: 'ai_assistant' };
+    }
+    return next;
+  }
+  if (!chat.source && isSecureChatType(chat.type)) {
+    return { ...chat, source: 'user' as const };
+  }
+  return chat;
+}
+
+export function favoriteKeyForChat(chat: { id: number; type?: string | null; source?: string | null }): string {
+  return chatListKey(chat);
+}
+
+export function parseStoredFavoriteKeys(stored: unknown): string[] {
+  if (!Array.isArray(stored)) return [];
+  const keys: string[] = [];
+  stored.forEach((entry) => {
+    if (typeof entry === 'string') {
+      if (/^(ai|user|legacy)_\d+$/.test(entry)) keys.push(entry);
+      else if (/^\d+$/.test(entry)) keys.push(`legacy_${entry}`);
+      return;
+    }
+    if (typeof entry === 'number' && Number.isFinite(entry)) keys.push(`legacy_${entry}`);
+  });
+  return keys;
+}
+
+export function isFavoriteChat(
+  chat: { id: number; type?: string | null; source?: string | null },
+  favorites: Set<string>,
+  loadedChats?: Array<{ id: number; type?: string | null; source?: string | null }>,
+): boolean {
+  if (favorites.has(chatListKey(chat))) return true;
+  if (!favorites.has(`legacy_${chat.id}`) || !loadedChats?.length) return false;
+  const matches = loadedChats.filter((row) => Number(row.id) === Number(chat.id));
+  return matches.length === 1 && chatListKey(matches[0]) === chatListKey(chat);
+}
+
+export function shouldPreserveLocalChatType(
+  localChat: { type?: string | null; source?: string | null } | null | undefined,
+  incomingChat: { type?: string | null; source?: string | null } | null | undefined,
+): boolean {
+  if (!localChat || !incomingChat) return false;
+  if (localChat.type === 'document_focused' || localChat.type === 'bookmark_focused') {
+    return incomingChat.source !== 'user';
+  }
+  if (localChat.type === 'user_direct' || localChat.type === 'workspace') {
+    return isSecureUserChat(localChat) && isSecureUserChat(incomingChat);
+  }
+  return false;
+}
+
+export type PersistedChatContextLike = {
+  source?: string | null;
+  type?: string | null;
+  document_context?: unknown;
+  bookmark_context?: unknown;
+  workspace?: unknown;
+  participants?: Array<{ email?: string | null; username?: string | null }> | null;
+};
+
+export function isChatGDPersistedContext(context: PersistedChatContextLike | null | undefined): boolean {
+  if (!context) return false;
+  return (
+    context.source === 'llm' ||
+    context.type === 'ai_assistant' ||
+    context.type === 'document_focused' ||
+    context.type === 'bookmark_focused' ||
+    !!context.document_context ||
+    !!context.bookmark_context ||
+    looksLikeChatGDAssistant(context)
+  );
+}
+
+function isUserPersistedContext(context: PersistedChatContextLike | null | undefined): boolean {
+  if (!context || isChatGDPersistedContext(context)) return false;
+  return (
+    context.source === 'user' ||
+    context.type === 'user_direct' ||
+    context.type === 'workspace' ||
+    !!context.workspace
+  );
+}
+
+/** Rewrite old numeric context keys so ChatGD N and UserChat N stay separate. */
+export function resolvePersistedChatContextKey(
+  rawKey: string | number,
+  context: PersistedChatContextLike | null | undefined,
+): string {
+  const key = String(rawKey);
+  const composite = /^(ai|user)_(-?\d+)$/.exec(key);
+  if (composite) {
+    if (composite[1] === 'user' && isChatGDPersistedContext(context)) {
+      return `ai_${composite[2]}`;
+    }
+    return key;
+  }
+  if (isChatGDPersistedContext(context)) return `ai_${key}`;
+  if (isUserPersistedContext(context)) return `user_${key}`;
+  return key;
+}
+
+export function migrateLegacyFavoriteKeys(
+  favorites: Iterable<string>,
+  chats: Array<{ id: number; type?: string | null; source?: string | null }>,
+  opts?: {
+    dropUnresolvedLegacy?: boolean;
+    catalogsComplete?: boolean;
+    historyCatalogComplete?: boolean;
+    userCatalogComplete?: boolean;
+    serverHistoryFavoriteIds?: Iterable<number>;
+    serverChatFavoriteIds?: Iterable<number>;
+  },
+): Set<string> {
+  const source = new Set(favorites);
+  const next = new Set<string>();
+  const presence = new Map<number, { ai: boolean; user: boolean }>();
+  const historyCatalogComplete = opts?.historyCatalogComplete ?? opts?.catalogsComplete ?? true;
+  const userCatalogComplete = opts?.userCatalogComplete ?? opts?.catalogsComplete ?? true;
+  const serverHistoryFavoriteIds = new Set(
+    [...(opts?.serverHistoryFavoriteIds || [])].map((id) => Number(id)).filter((id) => Number.isFinite(id)),
+  );
+  const serverChatFavoriteIds = new Set(
+    [...(opts?.serverChatFavoriteIds || [])].map((id) => Number(id)).filter((id) => Number.isFinite(id)),
+  );
+  chats.forEach((chat) => {
+    const id = Number(chat.id);
+    const row = presence.get(id) || { ai: false, user: false };
+    if (isSecureUserChat(chat) || chat.source === 'user') row.user = true;
+    else row.ai = true;
+    presence.set(id, row);
+  });
+  source.forEach((key) => {
+    const legacy = /^legacy_(\d+)$/.exec(key);
+    if (!legacy) {
+      next.add(key);
+      return;
+    }
+    const id = Number(legacy[1]);
+    const row = presence.get(id);
+    const serverResolved = serverHistoryFavoriteIds.has(id) || serverChatFavoriteIds.has(id);
+    if (serverResolved) {
+      if (serverHistoryFavoriteIds.has(id)) next.add(`ai_${id}`);
+      if (serverChatFavoriteIds.has(id)) next.add(`user_${id}`);
+      return;
+    }
+    if (!row) {
+      if (!opts?.dropUnresolvedLegacy || !historyCatalogComplete || !userCatalogComplete) next.add(key);
+      return;
+    }
+    if (row.ai && row.user) {
+      if (!opts?.dropUnresolvedLegacy) next.add(key);
+      return;
+    }
+    if (row.ai && userCatalogComplete) {
+      next.add(`ai_${id}`);
+      return;
+    }
+    if (row.user && historyCatalogComplete) {
+      next.add(`user_${id}`);
+      return;
+    }
+    next.add(key);
+  });
+  if (opts?.dropUnresolvedLegacy && historyCatalogComplete && userCatalogComplete) {
+    [...next].forEach((key) => {
+      if (key.startsWith('legacy_')) next.delete(key);
+    });
+  }
+  return next;
+}
+
 export function normalizeSecureChatReceipt(status: unknown): SecureChatReceiptStatus {
   return status === 'delivered' || status === 'read' ? status : 'sent';
 }

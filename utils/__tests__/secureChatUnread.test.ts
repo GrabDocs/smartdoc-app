@@ -13,6 +13,7 @@ jest.mock('../appIconBadge', () => ({
   getSecureChatUnreadBadge: () => 0,
   setSecureChatUnreadBadge: jest.fn(),
   setBellUnreadBadge: jest.fn(),
+  reapplyAppIconBadge: jest.fn(),
 }));
 
 describe('secure chat unread badge', () => {

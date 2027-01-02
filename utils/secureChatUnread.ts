@@ -1,6 +1,10 @@
 import { DeviceEventEmitter } from 'react-native';
 import { apiService as api } from '../services/api';
-import { getSecureChatUnreadBadge, setBellUnreadBadge, setSecureChatUnreadBadge } from './appIconBadge';
+import {
+  getSecureChatUnreadBadge,
+  setBellUnreadBadge,
+  setSecureChatUnreadBadge,
+} from './appIconBadge';
 
 export const SECURE_CHAT_UNREAD_EVENT = 'secure_chat_unread';
 
@@ -32,7 +36,7 @@ async function fetchAllChats(archived: boolean): Promise<{ unread_count?: number
     const response = await api.getChats(CHAT_PAGE_SIZE, offset, archived);
     const chats = chatsFromResponse(response);
     all.push(...chats);
-    if (!responseHasMore(response, offset, CHAT_PAGE_SIZE, chats.length) || chats.length === 0) {
+    if (!responseHasMore(response, offset, CHAT_PAGE_SIZE, chats.length)) {
       break;
     }
     offset += CHAT_PAGE_SIZE;

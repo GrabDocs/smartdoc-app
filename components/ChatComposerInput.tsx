@@ -1,7 +1,6 @@
 import React, {
   forwardRef,
   useCallback,
-  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -23,7 +22,7 @@ import {
   CHAT_COMPOSER_MIN_HEIGHT,
   CHAT_COMPOSER_V_PAD,
   clampComposerHeight,
-  composerMeasureText,
+  composerMeasureSource,
   composerShouldScroll,
 } from '../utils/chatComposerMetrics';
 
@@ -54,6 +53,8 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
   function ChatComposerInput(
     {
       value = '',
+      placeholder,
+      placeholderTextColor,
       shellStyle,
       inputStyle,
       onComposerHeightChange,
@@ -81,13 +82,9 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
       [onComposerHeightChange]
     );
 
-    useEffect(() => {
-      if (!String(value).trim()) {
-        applyHeight(CHAT_COMPOSER_MIN_HEIGHT);
-      }
-    }, [value, applyHeight]);
-
     const text = String(value);
+    const measureText = composerMeasureSource(text, placeholder);
+    const showPlaceholderOverlay = text.length === 0 && !!placeholder;
     const clampedHeight = clampComposerHeight(inputHeight);
     const scrollAtMax = composerShouldScroll(clampedHeight);
 
@@ -126,12 +123,15 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
                 applyHeight(event.nativeEvent.layout.height);
               }}
             >
-              {composerMeasureText(text)}
+              {measureText}
             </Text>
           ) : null}
           <TextInput
             {...ANDROID_TEXT_INPUT_PROPS}
             {...rest}
+            placeholder={showPlaceholderOverlay ? '' : placeholder}
+            placeholderTextColor={placeholderTextColor}
+            accessibilityLabel={text.length === 0 && placeholder ? String(placeholder) : rest.accessibilityLabel}
             ref={innerRef}
             value={value}
             multiline
@@ -148,6 +148,24 @@ const ChatComposerInput = forwardRef<TextInput, ChatComposerInputProps>(
               },
             ]}
           />
+          {showPlaceholderOverlay ? (
+            <Text
+              pointerEvents="none"
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                inputStyle,
+                sharedTextStyle,
+                {
+                  position: 'absolute',
+                  width: measureWidth > 0 ? measureWidth : '100%',
+                  color: placeholderTextColor ?? '#999',
+                },
+              ]}
+            >
+              {placeholder}
+            </Text>
+          ) : null}
         </View>
       </View>
     );

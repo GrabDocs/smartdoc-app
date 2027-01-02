@@ -125,7 +125,7 @@ export async function persistReceivedSecureChatMessages(
     );
   }
 
-  const chatsTabCache = await readChatsTabMessagesCache<CachedChatMessage>(userId, chatId);
+  const chatsTabCache = await readChatsTabMessagesCache<CachedChatMessage>(userId, chatId, 'user');
   if (opts?.replace || chatsTabCache?.messages?.length) {
     persistChatsTabMessagesCache(
       userId,
@@ -135,6 +135,7 @@ export async function persistReceivedSecureChatMessages(
         hasMore: opts?.hasMore ?? chatsTabCache?.hasMore,
         capabilities: opts?.capabilities ?? chatsTabCache?.capabilities,
         pagination: opts?.pagination ?? chatsTabCache?.pagination,
+        source: 'user',
       },
     );
   }
